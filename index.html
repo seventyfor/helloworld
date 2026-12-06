@@ -29,7 +29,11 @@
           <button type="button" id="zoomOut">缩小</button>
           <button type="button" id="resetView">复位</button>
         </div>
-        <p class="hint">左键拖拽旋转，滚轮缩放，右键平移。可绕建筑转一整圈。</p>
+        <div class="row">
+          <button type="button" id="themeNight" class="active">黑夜</button>
+          <button type="button" id="themeDay">白天</button>
+        </div>
+        <p class="hint">左键拖拽旋转，滚轮以鼠标所在位置为中心缩放，右键平移。</p>
       </section>
 
       <section>
@@ -40,7 +44,8 @@
           <button type="button" data-floor="1">2 层</button>
           <button type="button" data-floor="2">3 层</button>
         </div>
-        <label class="check"><input type="checkbox" id="floorOcc" checked /> 楼板参与遮挡（关掉则只按墙体虚化）</label>
+        <label class="check"><input type="checkbox" id="occlusion" checked /> 遮挡虚线（关掉后所有边都是实线）</label>
+        <label class="check"><input type="checkbox" id="floorOcc" checked /> 楼板也参与遮挡</label>
       </section>
 
       <section>
@@ -51,7 +56,24 @@
           <button type="button" id="closeAll">全部关闭</button>
         </div>
         <div id="doorList"></div>
-        <button type="button" id="wheelBtn" class="wheel-btn">1-2 方向盘：箭头向上</button>
+        <button type="button" id="wheelBtn" class="wheel-btn">现实 1-2 方向盘：箭头向上</button>
+      </section>
+
+      <section>
+        <h2>现实与锚定</h2>
+        <div class="color-line">
+          <label class="color-field">现实<input type="color" id="realColor" value="#3d8bfd" aria-label="现实建筑颜色" /></label>
+          <label class="color-field">锚定<input type="color" id="anchorColor" value="#e07a3d" aria-label="锚定建筑颜色" /></label>
+        </div>
+        <div class="row">
+          <button type="button" id="makeAnchor">复制锚定建筑</button>
+          <button type="button" id="removeAnchor" disabled>移除锚定</button>
+        </div>
+        <div class="row">
+          <button type="button" id="anchorDoor">锚定 1-2 门</button>
+          <button type="button" id="anchorWheel">锚定方向盘</button>
+        </div>
+        <p class="hint">锚定建筑复制后固定不动。两边 1-2 门上的箭头会贴在同一位置，朝向相同，正反面也相同。任意一边的门或方向盘一变，现实建筑会马上转过去重新贴合。两栋重合时按住 Shift 再点击，选中的是锚定建筑。</p>
       </section>
 
       <section>
@@ -74,7 +96,7 @@
           <li><i class="line solid"></i>实线 · 视线直接看到</li>
           <li><i class="line dashed"></i>虚线 · 被墙或楼板挡住</li>
           <li><i class="swatch door"></i>普通房门</li>
-          <li><i class="swatch special"></i>1-2 特殊门（5 米）</li>
+          <li><i class="swatch special"></i>1-2 特殊门（宽 5 米，高至天花板）</li>
           <li><i class="swatch gate"></i>一层走廊东西大门</li>
           <li><i class="swatch handle"></i>外侧球形把手</li>
         </ul>
@@ -88,7 +110,7 @@
           <p>西为 x=0，东为 x=20；南为 z=0，北为 z=15。左=西，右=东。俯视时上为北、下为南。</p>
           <p>南侧自西向东：1 号 5×5、2 号 10×5、3 号 5×5。北侧自西向东：4、5、6、7 号各 5×5。中间走廊宽 5 米，贯通东西。每层高 5 米，共三层。</p>
           <p>普通门宽 1 米、高 2.1 米、厚 10 厘米。高度原文未写，按常见室内门取值。把手直径 10 厘米，在门外侧、门锁边的中点。</p>
-          <p>1 层 1 号与 2 号之间没有隔墙。1-2 门宽 5 米，靠西侧对齐，没有把手，门内中央有方向盘。箭头默认向上，点击后改为朝东（右），两态直接切换。</p>
+          <p>1 层 1 号与 2 号之间没有隔墙。1-2 门宽 5 米、高 5 米，顶到该层天花板，靠西侧对齐，没有把手。门内中央有方向盘。箭头默认向上，点击后改为朝东（右），两态直接切换。</p>
           <p>一层走廊东西两端各有一扇居中大门（原文「右剧综」按「有居中」理解），宽 2.5 米、高 3.2 米，不开启。</p>
         </div>
       </details>

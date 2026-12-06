@@ -140,7 +140,38 @@ button.active {
   border-color: #8a4a32;
 }
 
-.color-line { display: flex; gap: 8px; align-items: center; }
+.color-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.color-field { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+
+body.day {
+  color-scheme: light;
+  --bg: #d5e1ea;
+  --panel: #f5f8fb;
+  --panel-line: #d3dee7;
+  --text: #1b2833;
+  --muted: #5b6d7c;
+  --accent: #17668d;
+  --button: #e7eef4;
+  --button-hover: #d7e4ee;
+  --button-on: #c5e2f2;
+}
+
+body.day #viewport {
+  background: radial-gradient(1200px 700px at 50% 38%, #f8fbfd 0%, #d5e1ea 72%);
+}
+
+body.day #status { background: #ffffff; }
+body.day #compass {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: #b7c8d6;
+}
+body.day #rose span { color: #4d6272; }
+body.day #rose .n { color: #9a6b12; }
+body.day .room-label {
+  color: #173044;
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(40, 70, 95, 0.28);
+}
 
 #colorPicker {
   width: 36px;
@@ -265,3 +296,6 @@ summary {
 
 .label-2 { color: #e5f6d4; }
 .label-3 { color: #ffe7c4; }
+body.day .label-2 { color: #2d6a32; }
+body.day .label-3 { color: #8a5a12; }
+.anchor-label { border-style: dashed; }
