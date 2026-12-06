@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>透明三维房间</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="panel">
+      <header class="title">
+        <h1>透明三维房间</h1>
+        <p>20 × 15 × 15 米 · 三层 · 中间东西走廊</p>
+      </header>
+
+      <section>
+        <h2>视角</h2>
+        <div class="row">
+          <button type="button" data-view="persp" class="active">透视</button>
+          <button type="button" data-view="top">俯视</button>
+          <button type="button" data-view="south">南</button>
+          <button type="button" data-view="north">北</button>
+          <button type="button" data-view="east">东</button>
+          <button type="button" data-view="west">西</button>
+        </div>
+        <div class="row">
+          <button type="button" id="zoomIn">放大</button>
+          <button type="button" id="zoomOut">缩小</button>
+          <button type="button" id="resetView">复位</button>
+        </div>
+        <p class="hint">左键拖拽旋转，滚轮缩放，右键平移。可绕建筑转一整圈。</p>
+      </section>
+
+      <section>
+        <h2>楼层</h2>
+        <div class="row" id="floorToggle">
+          <button type="button" data-floor="all" class="active">全部</button>
+          <button type="button" data-floor="0">1 层</button>
+          <button type="button" data-floor="1">2 层</button>
+          <button type="button" data-floor="2">3 层</button>
+        </div>
+        <label class="check"><input type="checkbox" id="floorOcc" checked /> 楼板参与遮挡（关掉则只按墙体虚化）</label>
+      </section>
+
+      <section>
+        <h2>房门</h2>
+        <p class="hint">点击门扇，在关闭和向内打开 90° 之间切换，没有中间角度。一层东西大门固定不开启。</p>
+        <div class="row">
+          <button type="button" id="openAll">全部打开</button>
+          <button type="button" id="closeAll">全部关闭</button>
+        </div>
+        <div id="doorList"></div>
+        <button type="button" id="wheelBtn" class="wheel-btn">1-2 方向盘：箭头向上</button>
+      </section>
+
+      <section>
+        <h2>房间中心标记</h2>
+        <div class="color-line">
+          <input type="color" id="colorPicker" value="#ff3b30" aria-label="标记颜色" />
+          <div class="colors" id="palette"></div>
+        </div>
+        <div class="row">
+          <button type="button" id="modeMark" class="active">放置</button>
+          <button type="button" id="modeErase">擦除</button>
+          <button type="button" id="clearMarkers">全部擦除</button>
+        </div>
+        <p class="hint">点击房间，圆点打在该房间中心。再点圆点即可擦掉，也可以切换到擦除后点房间。</p>
+      </section>
+
+      <section>
+        <h2>图例</h2>
+        <ul class="legend">
+          <li><i class="line solid"></i>实线 · 视线直接看到</li>
+          <li><i class="line dashed"></i>虚线 · 被墙或楼板挡住</li>
+          <li><i class="swatch door"></i>普通房门</li>
+          <li><i class="swatch special"></i>1-2 特殊门（5 米）</li>
+          <li><i class="swatch gate"></i>一层走廊东西大门</li>
+          <li><i class="swatch handle"></i>外侧球形把手</li>
+        </ul>
+      </section>
+
+      <p id="status">就绪。拖拽旋转，点击房门或房间。</p>
+
+      <details>
+        <summary>尺寸与约定</summary>
+        <div class="hint notes">
+          <p>西为 x=0，东为 x=20；南为 z=0，北为 z=15。左=西，右=东。俯视时上为北、下为南。</p>
+          <p>南侧自西向东：1 号 5×5、2 号 10×5、3 号 5×5。北侧自西向东：4、5、6、7 号各 5×5。中间走廊宽 5 米，贯通东西。每层高 5 米，共三层。</p>
+          <p>普通门宽 1 米、高 2.1 米、厚 10 厘米。高度原文未写，按常见室内门取值。把手直径 10 厘米，在门外侧、门锁边的中点。</p>
+          <p>1 层 1 号与 2 号之间没有隔墙。1-2 门宽 5 米，靠西侧对齐，没有把手，门内中央有方向盘。箭头默认向上，点击后改为朝东（右），两态直接切换。</p>
+          <p>一层走廊东西两端各有一扇居中大门（原文「右剧综」按「有居中」理解），宽 2.5 米、高 3.2 米，不开启。</p>
+        </div>
+      </details>
+    </aside>
+
+    <div id="viewport">
+      <div id="compass" title="北向指示">
+        <div id="rose">
+          <span class="n">北</span>
+          <span class="e">东</span>
+          <span class="s">南</span>
+          <span class="w">西</span>
+        </div>
+      </div>
+      <div id="scalebar">网格 1 米</div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
