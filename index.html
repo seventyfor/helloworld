@@ -57,7 +57,7 @@
           <button type="button" id="closeAll">全部关闭</button>
         </div>
         <div id="doorList"></div>
-        <p class="hint">画面右下角：外是关门，内是开门，开是箭头向上，锁是箭头朝东。亮着的就是当前状态。</p>
+        <p class="hint">画面右下角：外是关门，内是开门，锁是箭头向上，开是箭头朝东。亮着的就是当前状态。</p>
       </section>
 
       <section>
@@ -133,15 +133,15 @@
           <span class="dock-label">现实</span>
           <button type="button" id="realOut" class="state-chip out" title="现实门关闭">外</button>
           <button type="button" id="realIn" class="state-chip in" title="现实门开启">内</button>
-          <button type="button" id="realUp" class="state-chip up" title="现实箭头向上">开</button>
-          <button type="button" id="realLock" class="state-chip lock" title="现实箭头朝东">锁</button>
+          <button type="button" id="realUp" class="state-chip lock" title="现实箭头向上，记为锁">锁</button>
+          <button type="button" id="realLock" class="state-chip up" title="现实箭头朝东，记为开">开</button>
         </div>
         <div class="dock-cluster anchor">
           <span class="dock-label">锚定</span>
           <button type="button" id="anchorOut" class="state-chip out" title="锚定门关闭" disabled>外</button>
           <button type="button" id="anchorIn" class="state-chip in" title="锚定门开启" disabled>内</button>
-          <button type="button" id="anchorUp" class="state-chip up" title="锚定箭头向上" disabled>开</button>
-          <button type="button" id="anchorLock" class="state-chip lock" title="锚定箭头朝东" disabled>锁</button>
+          <button type="button" id="anchorUp" class="state-chip lock" title="锚定箭头向上，记为锁" disabled>锁</button>
+          <button type="button" id="anchorLock" class="state-chip up" title="锚定箭头朝东，记为开" disabled>开</button>
         </div>
         <div class="dock-row">
           <button type="button" id="observerMode">平视</button>

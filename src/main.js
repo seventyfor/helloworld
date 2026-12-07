@@ -1603,7 +1603,7 @@ function activatePick(result) {
         return;
       }
       setArrowEast(door, !door.arrowEast);
-      setStatus(`${buildingName(door.building)}方向盘已${door.arrowEast ? '朝右' : '朝上'}，箭头保持贴合`);
+      setStatus(`${buildingName(door.building)}方向盘已${door.arrowEast ? '朝东（开）' : '向上（锁）'}，箭头保持贴合`);
       return;
     }
     if (type === 'door') {
@@ -2261,7 +2261,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
   if (chosen) {
     const { type, door } = chosen.object.userData;
     renderer.domElement.style.cursor = 'pointer';
-    if (type === 'wheel') setStatus(`${buildingName(door.building)}方向盘：点击切换箭头向上 / 朝东`);
+    if (type === 'wheel') setStatus(`${buildingName(door.building)}方向盘：点击切换箭头向上（锁）/ 朝东（开）`);
     else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开 90°'}`);
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
     return;
@@ -2359,11 +2359,11 @@ bindStateChip('realIn', 'real', (door, who) => {
 });
 bindStateChip('realUp', 'real', (door, who) => {
   setArrowEast(door, false);
-  setStatus(`${who}箭头已向上，并与另一栋贴合`);
+  setStatus(`${who}箭头已向上，记为锁，并与另一栋贴合`);
 });
 bindStateChip('realLock', 'real', (door, who) => {
   setArrowEast(door, true);
-  setStatus(`${who}箭头已朝东，并与另一栋贴合`);
+  setStatus(`${who}箭头已朝东，记为开，并与另一栋贴合`);
 });
 bindStateChip('anchorOut', 'anchor', (door, who) => {
   setDoorOpen(door, false);
@@ -2375,11 +2375,11 @@ bindStateChip('anchorIn', 'anchor', (door, who) => {
 });
 bindStateChip('anchorUp', 'anchor', (door, who) => {
   setArrowEast(door, false);
-  setStatus(`${who}箭头已向上，现实建筑已重新贴合`);
+  setStatus(`${who}箭头已向上，记为锁，现实建筑已重新贴合`);
 });
 bindStateChip('anchorLock', 'anchor', (door, who) => {
   setArrowEast(door, true);
-  setStatus(`${who}箭头已朝东，现实建筑已重新贴合`);
+  setStatus(`${who}箭头已朝东，记为开，现实建筑已重新贴合`);
 });
 document.getElementById('panelToggle').addEventListener('click', () => {
   const collapsed = document.body.classList.toggle('panel-collapsed');
