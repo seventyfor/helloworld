@@ -46,5 +46,5 @@ test('the ground-floor room 2 mark sits on the solid wall beside the wide door',
 test('upper room 2 doors moved west of the old 9.5..10.5 opening', () => {
   const span = openingSpan(doorPlacement(1, room(2)));
   assert.ok(span[1] < 10.5);
-  assert.equal(span[1] - span[0], 1);
+  assert.ok(Math.abs(span[1] - span[0] - 1.1) < 1e-6);
 });

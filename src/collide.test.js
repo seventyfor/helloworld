@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding } from './collide.js';
+import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, slide } from './collide.js';
 
 const room1 = {
   floor: 0,
@@ -19,6 +19,20 @@ test('a closed door blocks its opening and an open door swings clear', () => {
   assert.equal(circleHits(15.5, 5.12, open), false);
   assert.equal(circleHits(15, 4.5, open), true);
   assert.equal(circleHits(15, 4.5, closed), false);
+});
+
+test('an open sideways door still lets the body through the opening', () => {
+  const door = {
+    floor: 0, hingeX: 15, hingeZ: 5, closedDirX: 1, leafW: 1.08, open: true, openAngle: Math.PI / 2,
+  };
+  let x = 15.54;
+  let z = 6.2;
+  for (let i = 0; i < 20; i += 1) {
+    const next = slide(x, z, 0, -0.2, 0, [door]);
+    x = next.x;
+    z = next.z;
+  }
+  assert.ok(z < 4.5, `expected to pass the sideways door, still at z=${z}`);
 });
 
 test('gravity drops onto the floor underfoot and through empty space', () => {

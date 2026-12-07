@@ -76,6 +76,8 @@ export function openingSpan(spec) {
   return [Math.min(spec.hingeX, latch), Math.max(spec.hingeX, latch)];
 }
 
+const DOOR_W = 1.1;
+
 export function doorPlacement(floor, room) {
   const south = room.side === 'south';
   const z = south ? 5 : 10;
@@ -87,32 +89,32 @@ export function doorPlacement(floor, room) {
     };
   }
   if (room.room === 2) {
-    // Floors 2 and 3 sit opposite room 5. Match that door, x = 9..10.
+    // Floors 2 and 3 sit opposite room 5. Match that door.
     return {
       hingeX: 10, hingeZ: z, closedDirX: -1, openAngle: -Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
+      width: DOOR_W, outsideZ, special: false, handle: true,
     };
   }
   if (south && room.room === 1) {
     return {
       hingeX: room.x1, hingeZ: z, closedDirX: -1, openAngle: -Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
+      width: DOOR_W, outsideZ, special: false, handle: true,
     };
   }
   if (south && room.room === 3) {
     return {
       hingeX: room.x0, hingeZ: z, closedDirX: 1, openAngle: Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
+      width: DOOR_W, outsideZ, special: false, handle: true,
     };
   }
   if (!south && room.room === 7) {
     return {
       hingeX: room.x0, hingeZ: z, closedDirX: 1, openAngle: -Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
+      width: DOOR_W, outsideZ, special: false, handle: true,
     };
   }
   return {
     hingeX: room.x1, hingeZ: z, closedDirX: -1, openAngle: Math.PI / 2,
-    width: 1, outsideZ, special: false, handle: true,
+    width: DOOR_W, outsideZ, special: false, handle: true,
   };
 }

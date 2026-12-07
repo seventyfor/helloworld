@@ -53,7 +53,12 @@ function leafSegment(door) {
   const theta = door.open ? door.openAngle : 0;
   const x1 = door.hingeX + door.closedDirX * door.leafW * Math.cos(theta);
   const z1 = door.hingeZ - door.closedDirX * door.leafW * Math.sin(theta);
-  return [door.hingeX, door.hingeZ, x1, z1];
+  // Keep the swung leaf off the doorway itself, so a sideways door still leaves the opening passable.
+  const inset = Math.min(0.2, door.leafW * 0.25);
+  const dx = x1 - door.hingeX;
+  const dz = z1 - door.hingeZ;
+  const len = Math.hypot(dx, dz) || 1;
+  return [door.hingeX + dx / len * inset, door.hingeZ + dz / len * inset, x1, z1];
 }
 
 export function blockersForFloor(floor, doors) {
