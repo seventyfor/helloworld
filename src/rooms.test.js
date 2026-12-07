@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { labelCounterparts, overlappingRooms } from './rooms.js';
+import { labelCounterparts, overlappingRooms, transferTarget } from './rooms.js';
 
 test('coincident buildings pair each room and corridor segment with itself', () => {
   const rows = overlappingRooms(new THREE.Matrix4(), new THREE.Matrix4());
@@ -30,4 +30,7 @@ test('room 2 overlap on one side is marked partial left or right', () => {
   assert.ok(rows.some((row) => row.extent === '在外'));
   assert.equal(labelCounterparts(rows, 1, 2, false), '1-2右 1-3右');
   assert.equal(labelCounterparts(rows, 1, 1, false), '1-2左');
+  assert.deepEqual(transferTarget(rows, 1, 2, 7, false), { floor: 1, room: 2, side: '右' });
+  assert.deepEqual(transferTarget(rows, 1, 2, 12, false), { floor: 1, room: 3, side: '' });
+  assert.deepEqual(transferTarget(rows, 1, 1, 2.5, false), { floor: 1, room: 2, side: '左' });
 });

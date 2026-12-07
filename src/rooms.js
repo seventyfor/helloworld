@@ -76,6 +76,59 @@ function sideFromExtent(extent, which) {
 
 // Bottom line of the walker tag. Room 2's two matches are marked 左 (west) or 右 (east).
 // A match that is itself room 2 is marked the same way.
+function ourRoom2Side(row, inAnchor, hereIsRoom2, otherIsRoom2) {
+  if (!(hereIsRoom2 && otherIsRoom2)) return hereIsRoom2 ? sideFromExtent(row.extent) : '';
+  return sideFromExtent(row.extent, inAnchor ? '锚定' : '现实');
+}
+
+function otherRoom2Side(row, inAnchor, hereIsRoom2, otherIsRoom2) {
+  if (hereIsRoom2 && otherIsRoom2) return sideFromExtent(row.extent, inAnchor ? '现实' : '锚定');
+  if (!hereIsRoom2 && otherIsRoom2) return sideFromExtent(row.extent);
+  return '';
+}
+
+// Where a building switch should land, using the overlap table rather than the raw world point.
+export function transferTarget(rows, floor, room, layoutX, inAnchor) {
+  const interior = rows.filter((row) => {
+    if (row.outside || row.realRoom == null || row.anchorRoom == null) return false;
+    return inAnchor
+      ? row.anchorFloor === floor && row.anchorRoom === room
+      : row.realFloor === floor && row.realRoom === room;
+  });
+  if (!interior.length) return null;
+  const hereIsRoom2 = room === 2;
+  const standSide = layoutX < 10 ? '左' : '右';
+  let chosen = interior.find((row) => row.full) || interior[0];
+  if (hereIsRoom2 && interior.length >= 2) {
+    const sided = interior.find((row) => {
+      const otherRoom = inAnchor ? row.realRoom : row.anchorRoom;
+      const side = ourRoom2Side(row, inAnchor, true, otherRoom === 2);
+      return side === standSide || side === '左右' || side === '';
+    });
+    if (sided) chosen = sided;
+  }
+  const otherFloor = inAnchor ? chosen.realFloor : chosen.anchorFloor;
+  const otherRoom = inAnchor ? chosen.realRoom : chosen.anchorRoom;
+  const landSide = otherRoom2Side(chosen, inAnchor, hereIsRoom2, otherRoom === 2);
+  return { floor: otherFloor, room: otherRoom, side: landSide === '左右' ? '' : landSide };
+}
+
+export function spotInSpace(floor, roomId, side) {
+  const space = typeof roomId === 'number'
+    ? ROOMS.find((item) => item.room === roomId)
+    : CORRIDORS.find((item) => item.id === roomId);
+  if (!space) return null;
+  let x0 = space.x0;
+  let x1 = space.x1;
+  if (roomId === 2 && side === '左') x1 = Math.min(x1, 10);
+  if (roomId === 2 && side === '右') x0 = Math.max(x0, 10);
+  return {
+    x: (x0 + x1) / 2,
+    z: (space.z0 + space.z1) / 2,
+    y: (floor - 1) * FLOOR_H,
+  };
+}
+
 export function labelCounterparts(rows, floor, room, inAnchor) {
   const matches = rows.filter((row) => (
     inAnchor

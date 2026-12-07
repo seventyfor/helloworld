@@ -8,7 +8,7 @@ import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, re
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
-import { labelCounterparts, overlappingRooms, placeName } from './rooms.js';
+import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 
@@ -2013,39 +2013,52 @@ function switchWalkerBuilding(kind) {
   if (walker.building === next) return;
   walker.building.root.updateWorldMatrix(true, false);
   next.root.updateWorldMatrix(true, false);
-  const world = walker.pos.clone().applyMatrix4(walker.building.root.matrixWorld);
-  const worldForward = lookLocal(walker.yaw, 0).transformDirection(walker.building.root.matrixWorld);
-  const inv = next.root.matrixWorld.clone().invert();
-  const local = world.clone().applyMatrix4(inv);
-  const landing = resolveLanding(local.x, local.z, local.y);
-  const region = landing.ok ? regionAt(mx(landing.x), landing.z) : null;
-  if (!landing.ok || !region) {
+  updatePairs();
+  const here = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+  const dash = here.indexOf('-');
+  const hereFloor = dash < 0 ? NaN : Number(here.slice(0, dash));
+  const hereRaw = dash < 0 ? '' : here.slice(dash + 1);
+  const hereRoom = /^[0-9]+$/.test(hereRaw) ? Number(hereRaw) : hereRaw;
+  const inAnchor = walker.building.kind === 'anchor';
+  const target = transferTarget(pairRows, hereFloor, hereRoom, mx(walker.pos.x), inAnchor);
+  const spot = target ? spotInSpace(target.floor, target.room, target.side) : null;
+  if (!spot) {
     showHeadWarning('此处危险，不能闪现');
-    setStatus('此处危险，对应位置在建筑外，已取消闪现');
+    setStatus('此处危险，表格里对应到建筑外，已取消闪现');
     return;
   }
-  const floor = Math.max(0, Math.min(2, Math.round(Math.min(landing.y, 10) / 5)));
-  const roomBounds = {
-    x0: mx(region.x1),
-    x1: mx(region.x0),
-    z0: region.z0,
-    z1: region.z1,
-  };
-  const settled = stepIntoRegion(landing.x, landing.z, floor, next.doors, roomBounds);
-  landing.x = settled.x;
-  landing.z = settled.z;
-  landing.roomCenter = {
-    x: (roomBounds.x0 + roomBounds.x1) / 2,
-    z: (roomBounds.z0 + roomBounds.z1) / 2,
-  };
-  const up = new THREE.Vector3(0, 1, 0).transformDirection(next.root.matrixWorld);
-  let flat = worldForward.clone().addScaledVector(up, -worldForward.dot(up));
-  if (flat.lengthSq() < 1e-6) {
-    flat = new THREE.Vector3(0, 0, 1).transformDirection(next.root.matrixWorld);
-  }
-  const localForward = flat.clone().transformDirection(inv);
+  const worldForward = lookLocal(walker.yaw, 0).transformDirection(walker.building.root.matrixWorld);
+  const inv = next.root.matrixWorld.clone().invert();
+  const localForward = worldForward.clone().transformDirection(inv);
   localForward.y = 0;
-  walker.pos.set(landing.x, landing.y, landing.z);
+  const floor = target.floor - 1;
+  const roomBounds = {
+    x0: mx(target.side === '右' && target.room === 2 ? 15 : spot.x + 2.5),
+    x1: mx(target.side === '左' && target.room === 2 ? 5 : spot.x - 2.5),
+    z0: spot.z - 2.5,
+    z1: spot.z + 2.5,
+  };
+  const space = target.room === 2 && target.side === '左'
+    ? { x0: 5, x1: 10, z0: 0, z1: 5 }
+    : target.room === 2 && target.side === '右'
+      ? { x0: 10, x1: 15, z0: 0, z1: 5 }
+      : null;
+  if (space) {
+    roomBounds.x0 = mx(space.x1);
+    roomBounds.x1 = mx(space.x0);
+    roomBounds.z0 = space.z0;
+    roomBounds.z1 = space.z1;
+  } else {
+    const found = regionAt(spot.x, spot.z);
+    if (found) {
+      roomBounds.x0 = mx(found.x1);
+      roomBounds.x1 = mx(found.x0);
+      roomBounds.z0 = found.z0;
+      roomBounds.z1 = found.z1;
+    }
+  }
+  const settled = stepIntoRegion(mx(spot.x), spot.z, floor, next.doors, roomBounds);
+  walker.pos.set(settled.x, spot.y, settled.z);
   let landedYaw = walker.yaw;
   if (localForward.lengthSq() > 1e-6) landedYaw = Math.atan2(-localForward.x, localForward.z);
   landedYaw = yawWithClearance(
@@ -2054,7 +2067,7 @@ function switchWalkerBuilding(kind) {
     landedYaw,
     floor,
     next.doors,
-    landing.roomCenter,
+    { x: (roomBounds.x0 + roomBounds.x1) / 2, z: (roomBounds.z0 + roomBounds.z1) / 2 },
   );
   commitWalkerFacing(landedYaw);
   walker.pitch = 0;
@@ -2072,7 +2085,8 @@ function switchWalkerBuilding(kind) {
   refreshEnterButton();
   const where = kind === 'anchor' ? '锚定建筑' : '现实建筑';
   const doors = kind === 'anchor' ? '这里不能改门。' : '可以开门。';
-  setStatus(`已进入${where}。落点与另一栋的房间位置一致。人偶已按这栋楼的重力方向站直。${doors}`);
+  const landed = `${target.floor}-${target.room}${target.side || ''}`;
+  setStatus(`已进入${where} ${landed}，与重叠表对应。人偶已按这栋楼的重力方向站直。${doors}`);
 }
 
 let showReal = true;
