@@ -17,6 +17,31 @@ export const ROOMS = [
   { room: 7, x0: 15, x1: 20, z0: 10, z1: 15, side: 'north' },
 ];
 
+export function placeSpots() {
+  const spots = [];
+  for (let floor = 1; floor <= 3; floor += 1) {
+    for (const room of ROOMS) {
+      spots.push({
+        value: `${floor}-${room.room}`,
+        floor,
+        x: (room.x0 + room.x1) / 2,
+        z: (room.z0 + room.z1) / 2,
+        yaw: room.side === 'south' ? 0 : Math.PI,
+      });
+    }
+    for (const part of CORRIDORS) {
+      spots.push({
+        value: `${floor}-${part.id}`,
+        floor,
+        x: (part.x0 + part.x1) / 2,
+        z: (part.z0 + part.z1) / 2,
+        yaw: Math.PI / 2,
+      });
+    }
+  }
+  return spots;
+}
+
 export function openingSpan(spec) {
   const latch = spec.hingeX + spec.closedDirX * spec.width;
   return [Math.min(spec.hingeX, latch), Math.max(spec.hingeX, latch)];

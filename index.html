@@ -111,7 +111,7 @@
           <p>南侧自西向东：1 号 5×5、2 号 10×5、3 号 5×5。北侧自西向东：4、5、6、7 号各 5×5。中间走廊宽 5 米，贯通东西，自西向东分为 a、b、c、d 四段，标签如 1-a。每层高 5 米，共三层。</p>
           <p>普通门宽 1 米、高 2.1 米、厚 10 厘米。高度原文未写，按常见室内门取值。把手直径 10 厘米，在门外侧、门锁边的中点。</p>
           <p>1 层 1 号与 2 号之间没有隔墙。1-2 门宽 5 米、高 5 米，顶到该层天花板，靠西侧对齐，没有把手。门内中央有方向盘。箭头默认向上，点击后改为朝东（右），两态直接切换。</p>
-          <p>一层走廊东西两端各有一扇居中大门（原文「右剧综」按「有居中」理解），宽 2.5 米、高 3.2 米，不开启。</p>
+          <p>一层走廊东西两端各有一扇居中大门，宽 2.5 米、高 3.2 米，不开启。</p>
         </div>
       </details>
     </aside>
@@ -137,20 +137,10 @@
             <option value="anchor">锚定</option>
           </select>
         </label>
-        <label>楼层
-          <select id="walkFloor">
-            <option value="1">1 层</option>
-            <option value="2">2 层</option>
-            <option value="3">3 层</option>
-          </select>
+        <label>位置
+          <select id="walkPlace"></select>
         </label>
-        <label>东西 x
-          <input id="walkX" type="number" min="0" max="20" step="0.1" value="10" />
-        </label>
-        <label>南北 z
-          <input id="walkZ" type="number" min="0" max="15" step="0.1" value="7.5" />
-        </label>
-        <p class="hint">西 0、东 20、南 0、北 15。默认站在走廊中央，面向东。眼高 1.7 米，垂直视野 60°。</p>
+        <p class="hint">按房间或走廊标签生成，人偶站在该区域地板中心。拖拽可看向任意方向。真实模式下点门，室内室外都能打开。</p>
         <div class="row">
           <button type="button" id="walkEnter">进入视角</button>
           <button type="button" id="walkExit">取消</button>

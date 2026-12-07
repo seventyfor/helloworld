@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CORRIDORS, ROOMS, doorPlacement } from './layout.js';
+import { CORRIDORS, ROOMS, doorPlacement, placeSpots } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
@@ -432,6 +432,10 @@ function styleMaterial(map, sciMap, anchorOffset, part) {
     mat.polygonOffsetFactor = 1;
     mat.polygonOffsetUnits = 1;
   }
+  if (part === 'ceiling' || part === 'corridorCeiling') {
+    mat.emissive = new THREE.Color(0xfff3e0);
+    mat.emissiveIntensity = 0.28;
+  }
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.realInv = overlapUniforms.realInv;
     shader.uniforms.anchorInv = overlapUniforms.anchorInv;
@@ -539,10 +543,12 @@ function addHorizontal(group, x0, x1, z0, z1, y, up, material) {
   const uc = [spanU, spanV];
   const ud = [0, spanV];
   if (up) {
+    // Winding faces +Y, so the floor is seen from above.
     pushFace(pos, nor, uv,
       [x0, yy, z0], [x0, yy, z1], [x1, yy, z1], [x1, yy, z0],
       [0, 1, 0], ua, ud, uc, ub);
   } else {
+    // Winding faces -Y, so the ceiling is seen from inside the room.
     pushFace(pos, nor, uv,
       [x0, yy, z0], [x1, yy, z0], [x1, yy, z1], [x0, yy, z1],
       [0, -1, 0], ua, ub, uc, ud);
@@ -678,6 +684,9 @@ function createDoor(floor, room, spec) {
   markVisual(pick);
   pivot.add(pick);
   pickList.push(pick);
+  doorSolid.userData.type = 'door';
+  doorSolid.userData.door = record;
+  pickList.push(doorSolid);
 
   if (spec.handle) {
     const handle = new THREE.Mesh(
@@ -1470,12 +1479,24 @@ function makeWalkerFigure() {
   return group;
 }
 
+function lookUpLocal(yaw, pitch) {
+  const up = new THREE.Vector3(
+    -Math.sin(yaw) * Math.sin(pitch),
+    Math.cos(pitch),
+    -Math.cos(yaw) * Math.sin(pitch),
+  );
+  if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
+  return up.normalize();
+}
+
 function syncWalkerCamera() {
   walker.group.updateWorldMatrix(true, false);
   const eye = new THREE.Vector3(0, walker.eye ?? EYE_HEIGHT, 0).applyMatrix4(walker.group.matrixWorld);
-  const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(walker.building.root.matrixWorld);
+  const root = walker.building.root;
+  const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
+  const worldUp = lookUpLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
   camera.position.copy(eye);
-  camera.up.copy(new THREE.Vector3(0, 1, 0).transformDirection(walker.building.root.matrixWorld));
+  camera.up.copy(worldUp);
   controls.target.copy(eye).add(worldDir);
   camera.lookAt(controls.target);
 }
@@ -1487,22 +1508,21 @@ function enterWalker() {
     setStatus('请先复制锚定建筑');
     return;
   }
-  const floor = Math.min(2, Math.max(0, Number(document.getElementById('walkFloor').value) - 1));
-  let x = Number(document.getElementById('walkX').value);
-  let z = Number(document.getElementById('walkZ').value);
-  if (!Number.isFinite(x)) x = 10;
-  if (!Number.isFinite(z)) z = 7.5;
-  x = Math.min(19.6, Math.max(0.4, x));
-  z = Math.min(14.6, Math.max(0.4, z));
-  if (!walker) walker = { group: makeWalkerFigure(), yaw: Math.PI / 2, pitch: 0, eye: EYE_HEIGHT, pose: 'stand', building };
+  const spot = placeSpots().find((item) => item.value === document.getElementById('walkPlace').value);
+  if (!spot) {
+    setStatus('请选择一个房间或走廊标签');
+    return;
+  }
+  const floor = spot.floor - 1;
+  if (!walker) walker = { group: makeWalkerFigure(), yaw: spot.yaw, pitch: 0, eye: EYE_HEIGHT, pose: 'stand', building };
   if (walker.group.parent) walker.group.parent.remove(walker.group);
   building.root.add(walker.group);
   walker.building = building;
-  walker.yaw = Math.PI / 2;
+  walker.yaw = spot.yaw;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
-  walker.group.position.set(mx(x), floor * FLOOR_H, z);
+  walker.group.position.set(mx(spot.x), floor * FLOOR_H, spot.z);
   walker.group.rotation.y = -walker.yaw;
   if (!savedCamera) {
     savedCamera = {
@@ -1521,7 +1541,7 @@ function enterWalker() {
   document.getElementById('posePad').hidden = false;
   document.getElementById('observerMode').textContent = '退出平视';
   setPose('stand');
-  setStatus(`已进入${kind === 'anchor' ? '锚定' : '现实'} ${floor + 1} 层。眼高 1.7 米，垂直视野 60°。轮盘移动，左转右转各 90°，可平躺或趴下。真实模式下不能穿墙。`);
+  setStatus(`人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
 }
 
 function setPose(pose) {
@@ -1614,15 +1634,15 @@ function stepWalker(dt) {
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
-  pointerDown = { x: event.clientX, y: event.clientY, look: !!walker };
+  pointerDown = { x: event.clientX, y: event.clientY, moved: false };
 });
 renderer.domElement.addEventListener('pointerup', (event) => {
-  const looking = pointerDown?.look;
   if (!pointerDown || event.button !== 0) return;
   const dx = event.clientX - pointerDown.x;
   const dy = event.clientY - pointerDown.y;
+  const moved = pointerDown.moved || dx * dx + dy * dy > 16;
   pointerDown = null;
-  if (looking || dx * dx + dy * dy > 16) return;
+  if (moved) return;
   activatePick(pickPointer(event));
 });
 window.addEventListener('pointerup', (event) => {
@@ -1639,13 +1659,15 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     -((event.clientY - rect.top) / rect.height) * 2 + 1,
   );
   cursorValid = true;
-  if (walker && pointerDown?.look && (event.buttons & 1)) {
+  if (walker && pointerDown && (event.buttons & 1)) {
     const dx = event.clientX - pointerDown.x;
     const dy = event.clientY - pointerDown.y;
+    if (!pointerDown.moved && dx * dx + dy * dy < 9) return;
+    pointerDown.moved = true;
     pointerDown.x = event.clientX;
     pointerDown.y = event.clientY;
     walker.yaw += dx * 0.0045;
-    walker.pitch = Math.max(-1.52, Math.min(1.52, walker.pitch - dy * 0.0035));
+    walker.pitch -= dy * 0.0035;
     return;
   }
   if (event.buttons) return;
@@ -1758,6 +1780,14 @@ document.getElementById('observerMode').addEventListener('click', () => {
   document.querySelector('#walkBuilding option[value="anchor"]').disabled = !anchor;
   setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
 });
+const walkPlace = document.getElementById('walkPlace');
+for (const spot of placeSpots()) {
+  const option = document.createElement('option');
+  option.value = spot.value;
+  option.textContent = spot.value;
+  walkPlace.appendChild(option);
+}
+walkPlace.value = '1-b';
 document.getElementById('walkPanel').addEventListener('submit', (event) => {
   event.preventDefault();
   enterWalker();
@@ -2179,7 +2209,7 @@ function frame() {
   updateLabels();
   updateCompass();
   renderer.clear(true, true, true);
-  if (occlusionOn) {
+  if (occlusionOn && !realMode) {
     camera.layers.set(1);
     renderer.render(scene, camera);
     camera.layers.set(0);
