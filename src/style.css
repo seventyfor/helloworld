@@ -641,6 +641,26 @@ body.day #joyBase {
   pointer-events: none;
 }
 
+.walker-tag {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #f4f8fc;
+  background: rgba(26, 82, 120, 0.88);
+  border: 1px solid rgba(180, 220, 240, 0.7);
+  border-radius: 999px;
+  padding: 1px 6px;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+}
+
+.walker-tag.anchor {
+  background: rgba(184, 90, 40, 0.9);
+  border-color: rgba(255, 214, 176, 0.75);
+}
+
 .room-label {
   font-size: 11px;
   line-height: 1.3;

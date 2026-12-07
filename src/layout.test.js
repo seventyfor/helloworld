@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ROOMS, doorPlacement, openingSpan, placeSpots, wallMarkX } from './layout.js';
+import { ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, wallMarkX } from './layout.js';
 
 const room = (n) => ROOMS.find((item) => item.room === n);
 
@@ -18,6 +18,14 @@ test('floors 2 and 3 of room 2 line up with room 5', () => {
 test('the ground-floor 1-2 door stays the full 5 metre leaf', () => {
   const span = openingSpan(doorPlacement(0, room(2)));
   assert.deepEqual(span, [5, 10]);
+});
+
+test('a foot position reports the room or corridor under it', () => {
+  assert.equal(areaLabel(10, 2.5, 5), '2-2');
+  assert.equal(areaLabel(2.5, 7.5, 0), '1-a');
+  assert.equal(areaLabel(17.5, 12.5, 10.2), '3-7');
+  assert.equal(areaLabel(2.5, 5, 0), '1-a');
+  assert.equal(areaLabel(-1, 7, 0), '楼外');
 });
 
 test('place labels sit on the floor center of that room or corridor', () => {

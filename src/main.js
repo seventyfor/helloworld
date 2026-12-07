@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CORRIDORS, ROOMS, doorPlacement, openingSpan, placeSpots, wallMarkX } from './layout.js';
+import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
@@ -1624,13 +1624,21 @@ function makeWalkerFigure() {
   addBox(0.20, 0.38, 0.10, 0, 0.57, 0, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, 0.056, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, -0.056, shirtBackMat);
-  addBox(0.26, 0.26, 0.26, 0, 0.87, 0, skinMat);
-  addBox(0.27, 0.08, 0.27, 0, 0.96, 0, hairMat);
-  addBox(0.27, 0.26, 0.02, 0, 0.86, -0.14, hairMat);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), faceMat);
-  face.position.set(0, 0.85, 0.135);
+  addBox(0.20, 0.20, 0.20, 0, 0.90, 0, skinMat);
+  addBox(0.21, 0.06, 0.21, 0, 0.97, 0, hairMat);
+  addBox(0.21, 0.20, 0.02, 0, 0.88, -0.11, hairMat);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), faceMat);
+  face.position.set(0, 0.88, 0.11);
   face.raycast = () => {};
   group.add(face);
+  const tagEl = document.createElement('div');
+  tagEl.className = 'walker-tag';
+  const tag = new CSS2DObject(tagEl);
+  tag.position.set(0, 1.04, 0);
+  tag.center.set(0.5, 1);
+  tag.raycast = () => {};
+  group.add(tag);
+  group.userData.tag = tag;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat };
   group.visible = false;
@@ -1673,7 +1681,17 @@ function placeWalkerGroup() {
   const planted = walker.pos.clone();
   planted.y += 0.03;
   walker.group.position.copy(planted).applyMatrix4(root.matrixWorld);
-  walker.group.visible = walker.view === 'god';
+  const showBody = walker.view === 'god';
+  walker.group.visible = true;
+  walker.group.traverse((obj) => {
+    if (obj.isMesh) obj.visible = showBody;
+  });
+  const tag = walker.group.userData.tag;
+  if (tag) {
+    const text = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+    if (tag.element.textContent !== text) tag.element.textContent = text;
+    tag.element.classList.toggle('anchor', walker.building?.kind === 'anchor');
+  }
 }
 
 function syncWalkerCamera() {

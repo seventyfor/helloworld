@@ -17,6 +17,23 @@ export const ROOMS = [
   { room: 7, x0: 15, x1: 20, z0: 10, z1: 15, side: 'north' },
 ];
 
+// Layout coordinates: west x = 0. y is the foot height, so 0, 5 and 10 are floors 1–3.
+export function areaLabel(x, z, y) {
+  if (x < -1e-4 || x > 20 + 1e-4 || z < -1e-4 || z > 15 + 1e-4) return '楼外';
+  const floor = Math.max(0, Math.min(2, Math.floor((y + 0.001) / 5))) + 1;
+  const hit = (part) => x >= part.x0 - 1e-4 && x <= part.x1 + 1e-4 && z >= part.z0 - 1e-4 && z <= part.z1 + 1e-4;
+  const strict = (part) => x > part.x0 + 1e-4 && x < part.x1 - 1e-4 && z > part.z0 + 1e-4 && z < part.z1 - 1e-4;
+  const rooms = ROOMS.filter(hit);
+  const corridors = CORRIDORS.filter(hit);
+  const room = rooms.find(strict);
+  const corridor = corridors.find(strict);
+  if (room) return `${floor}-${room.room}`;
+  if (corridor) return `${floor}-${corridor.id}`;
+  if (corridors.length) return `${floor}-${corridors[0].id}`;
+  if (rooms.length) return `${floor}-${rooms[rooms.length - 1].room}`;
+  return '楼外';
+}
+
 export function placeSpots() {
   const spots = [];
   for (let floor = 1; floor <= 3; floor += 1) {
