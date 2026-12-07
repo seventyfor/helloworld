@@ -1,4 +1,6 @@
-const BODY_R = 0.28;
+export const BODY_R = 0.18;
+const BUILD_L = 20;
+const BUILD_W = 15;
 
 function distToSeg(px, pz, ax, az, bx, bz) {
   const abx = bx - ax;
@@ -107,8 +109,41 @@ export function slide(x, z, dx, dz, floor, doors) {
     nx = x;
     nz = z;
   }
+  const margin = BODY_R + 0.04;
   return {
-    x: Math.min(19.65, Math.max(0.35, nx)),
-    z: Math.min(14.65, Math.max(0.35, nz)),
+    x: Math.min(BUILD_L - margin, Math.max(margin, nx)),
+    z: Math.min(BUILD_W - margin, Math.max(margin, nz)),
   };
+}
+
+// Where a world-to-building transfer would put the feet.
+// Outside the slab, or below every floor, gravity would drop them out of the building.
+// A point buried in a wall is shifted a short distance onto open floor.
+export function resolveLanding(x, z, y, doors) {
+  const overSlab = x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W;
+  if (!overSlab) return { ok: false, reason: 'outside' };
+  let support = null;
+  for (const level of FLOOR_LEVELS) {
+    if (level <= y + 0.05 && (support === null || level > support)) support = level;
+  }
+  if (support === null) return { ok: false, reason: 'outside' };
+  const floor = Math.max(0, Math.min(2, Math.round(Math.min(support, 10) / 5)));
+  const segs = blockersForFloor(floor, doors);
+  const clear = (px, pz) => (
+    px >= BODY_R && px <= BUILD_L - BODY_R
+    && pz >= BODY_R && pz <= BUILD_W - BODY_R
+    && !circleHits(px, pz, segs)
+  );
+  if (clear(x, z)) return { ok: true, x, z, y: support, nudged: false };
+  const step = 0.12;
+  for (let r = step; r <= 1.2; r += step) {
+    const count = Math.max(8, Math.round((2 * Math.PI * r) / step));
+    for (let i = 0; i < count; i += 1) {
+      const angle = (i / count) * Math.PI * 2;
+      const nx = x + Math.cos(angle) * r;
+      const nz = z + Math.sin(angle) * r;
+      if (clear(nx, nz)) return { ok: true, x: nx, z: nz, y: support, nudged: true };
+    }
+  }
+  return { ok: false, reason: 'stuck' };
 }

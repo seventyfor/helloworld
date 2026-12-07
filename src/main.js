@@ -10,7 +10,7 @@ import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './ove
 import { figureParts } from './figure.js';
 import { overlappingRooms, placeName } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { blockersForFloor, dropTowardFloor, slide } from './collide.js';
+import { dropTowardFloor, resolveLanding, slide } from './collide.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -18,7 +18,7 @@ const THEME_COLORS = {
 };
 const ORBIT_FOV = 45;
 const EYE_FOV = 60;
-const EYE_HEIGHT = 1.62;
+const EYE_HEIGHT = 0.84;
 
 // West x=0 → East x=20, South z=0 → North z=15, up +Y.
 // Left = west, right = east. Top-down: up = north.
@@ -1222,7 +1222,7 @@ function setMarker(building, floor, room, color) {
   group.visible = visibleFloors.has(floor);
   building.floorGroups[floor].add(group);
   markers.set(key, group);
-  setStatus(`已在${buildingName(building)} ${floor + 1}-${room} 地板上放了一位 1.9 米的人偶`);
+  setStatus(`已在${buildingName(building)} ${floor + 1}-${room} 地板上放了一位 1 米的人偶`);
 }
 
 function clearMarkers() {
@@ -1607,13 +1607,13 @@ function makeWalkerFigure() {
     group.add(node);
     return node;
   };
-  const legL = pivot(-0.14, 0.72, 0);
-  const legR = pivot(0.14, 0.72, 0);
-  const armL = pivot(-0.39, 1.44, 0);
-  const armR = pivot(0.39, 1.44, 0);
+  const legL = pivot(-0.075, 0.38, 0);
+  const legR = pivot(0.075, 0.38, 0);
+  const armL = pivot(-0.21, 0.76, 0);
+  const armR = pivot(0.21, 0.76, 0);
   const hang = (node, material) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, 0.24), material);
-    mesh.position.y = -0.36;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.38, 0.13), material);
+    mesh.position.y = -0.19;
     mesh.raycast = () => {};
     node.add(mesh);
   };
@@ -1621,14 +1621,14 @@ function makeWalkerFigure() {
   hang(legR, pantsMat);
   hang(armL, shirtMat);
   hang(armR, shirtMat);
-  addBox(0.5, 0.72, 0.26, 0, 1.08, 0, shirtMat);
-  addBox(0.5, 0.72, 0.02, 0, 1.08, 0.14, shirtMat);
-  addBox(0.5, 0.72, 0.02, 0, 1.08, -0.14, shirtBackMat);
-  addBox(0.48, 0.48, 0.48, 0, 1.62, 0, skinMat);
-  addBox(0.5, 0.16, 0.5, 0, 1.82, 0, hairMat);
-  addBox(0.5, 0.48, 0.04, 0, 1.62, -0.24, hairMat);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), faceMat);
-  face.position.set(0, 1.6, 0.25);
+  addBox(0.27, 0.38, 0.14, 0, 0.57, 0, shirtMat);
+  addBox(0.27, 0.38, 0.012, 0, 0.57, 0.076, shirtMat);
+  addBox(0.27, 0.38, 0.012, 0, 0.57, -0.076, shirtBackMat);
+  addBox(0.26, 0.26, 0.26, 0, 0.87, 0, skinMat);
+  addBox(0.27, 0.08, 0.27, 0, 0.96, 0, hairMat);
+  addBox(0.27, 0.26, 0.02, 0, 0.86, -0.14, hairMat);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), faceMat);
+  face.position.set(0, 0.85, 0.135);
   face.raycast = () => {};
   group.add(face);
   group.userData.pivots = { legL, legR, armL, armR };
@@ -1665,12 +1665,12 @@ function syncWalkerCamera() {
   const up = new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld);
   if (walker.view === 'god') {
     const forward = lookLocal(walker.yaw, 0);
-    const back = forward.clone().multiplyScalar(-1.55);
+    const back = forward.clone().multiplyScalar(-1.05);
     const side = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
-    const camLocal = walker.pos.clone().add(back).addScaledVector(side, 0.55);
-    camLocal.y += 1.72;
-    const lookLocalPoint = walker.pos.clone().addScaledVector(forward, 1.6);
-    lookLocalPoint.y += 1.05;
+    const camLocal = walker.pos.clone().add(back).addScaledVector(side, 0.32);
+    camLocal.y += 1.05;
+    const lookLocalPoint = walker.pos.clone().addScaledVector(forward, 1.0);
+    lookLocalPoint.y += 0.52;
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
     camera.up.copy(up);
     controls.target.copy(lookLocalPoint).applyMatrix4(root.matrixWorld);
@@ -1752,10 +1752,10 @@ function setPose(pose) {
     walker.eye = EYE_HEIGHT;
     walker.pitch = 0;
   } else if (pose === 'back') {
-    walker.eye = 0.35;
+    walker.eye = 0.18;
     walker.pitch = 1.48;
   } else {
-    walker.eye = 0.32;
+    walker.eye = 0.16;
     walker.pitch = -1.48;
   }
   for (const id of ['poseStand', 'poseBack', 'poseProne']) {
@@ -1783,20 +1783,48 @@ function switchWalkerBuilding(kind) {
     setStatus('请先复制锚定建筑');
     return;
   }
-  if (!walker || walker.building === next) return;
+  if (!walker) {
+    setStatus('请先进入平视');
+    return;
+  }
+  if (walker.building === next) return;
   walker.building.root.updateWorldMatrix(true, false);
   next.root.updateWorldMatrix(true, false);
   const world = walker.pos.clone().applyMatrix4(walker.building.root.matrixWorld);
   const worldForward = lookLocal(walker.yaw, 0).transformDirection(walker.building.root.matrixWorld);
   const inv = next.root.matrixWorld.clone().invert();
-  walker.pos.copy(world).applyMatrix4(inv);
-  const localForward = worldForward.clone().transformDirection(inv);
+  const local = world.clone().applyMatrix4(inv);
+  const landing = resolveLanding(local.x, local.z, local.y, next.doors);
+  if (!landing.ok) {
+    setStatus(landing.reason === 'stuck'
+      ? '此处会被墙卡住，挪不开，已取消切换'
+      : '此处危险，切换后会掉出建筑外，已取消');
+    return;
+  }
+  const up = new THREE.Vector3(0, 1, 0).transformDirection(next.root.matrixWorld);
+  let flat = worldForward.clone().addScaledVector(up, -worldForward.dot(up));
+  if (flat.lengthSq() < 1e-6) {
+    flat = new THREE.Vector3(0, 0, 1).transformDirection(next.root.matrixWorld);
+  }
+  const localForward = flat.clone().transformDirection(inv);
   localForward.y = 0;
+  walker.pos.set(landing.x, landing.y, landing.z);
   if (localForward.lengthSq() > 1e-6) walker.yaw = Math.atan2(-localForward.x, localForward.z);
+  walker.pitch = 0;
+  walker.gait = 0;
   walker.building = next;
-  setStatus(kind === 'anchor'
-    ? '已进入锚定建筑。世界位置不变，重力改随锚定建筑。这里不能改门。'
-    : '已进入现实建筑。世界位置不变，重力改随现实建筑。可以开门。');
+  const pivots = walker.group.userData.pivots;
+  if (pivots) {
+    pivots.legL.rotation.x = 0;
+    pivots.legR.rotation.x = 0;
+    pivots.armL.rotation.x = 0;
+    pivots.armR.rotation.x = 0;
+  }
+  setPose('stand');
+  const where = kind === 'anchor' ? '锚定建筑' : '现实建筑';
+  const nudge = landing.nudged ? '落点贴着墙，已偏移开一点。' : '';
+  const doors = kind === 'anchor' ? '这里不能改门。' : '可以开门。';
+  setStatus(`已进入${where}。人偶已按这栋楼的重力方向站直。${nudge}${doors}`);
 }
 
 let showReal = true;
@@ -2241,7 +2269,7 @@ document.getElementById('modeOff').addEventListener('click', () => {
 });
 document.getElementById('modeMark').addEventListener('click', () => {
   setMarkMode('mark');
-  setStatus('放置模式：点击房间，在地板中央放一个 1.9 米的人偶');
+  setStatus('放置模式：点击房间，在地板中央放一个 1 米的人偶');
 });
 document.getElementById('modeErase').addEventListener('click', () => {
   setMarkMode('erase');

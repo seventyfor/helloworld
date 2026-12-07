@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { circleHits, blockersForFloor, dropTowardFloor } from './collide.js';
+import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding } from './collide.js';
 
 const room1 = {
   floor: 0,
@@ -26,6 +26,20 @@ test('gravity drops onto the floor underfoot and through empty space', () => {
   assert.ok(dropTowardFloor(7, true, 0.1) < 7);
   assert.ok(dropTowardFloor(7, true, 0.1) >= 5);
   assert.ok(dropTowardFloor(2, false, 0.5) < 2);
+});
+
+test('a landing inside a wall is nudged, and one outside the building is refused', () => {
+  const open = resolveLanding(10, 2.5, 6.2, []);
+  assert.equal(open.ok, true);
+  assert.equal(open.nudged, false);
+  assert.equal(open.y, 5);
+  const buried = resolveLanding(10, 5, 5, []);
+  assert.equal(buried.ok, true);
+  assert.equal(buried.nudged, true);
+  assert.ok(Math.hypot(buried.x - 10, buried.z - 5) < 1.25);
+  assert.equal(circleHits(buried.x, buried.z, blockersForFloor(1, [])), false);
+  assert.equal(resolveLanding(25, 2, 5, []).ok, false);
+  assert.equal(resolveLanding(10, 2.5, -3, []).reason, 'outside');
 });
 
 test('the middle of a room is not inside a wall', () => {

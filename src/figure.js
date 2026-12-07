@@ -1,12 +1,12 @@
-// Blocky person, feet at y = 0. Front is +Z. Crown is about 1.86 m.
+// Blocky person, feet at y = 0. Front is +Z. Crown is 1 m.
 export function figureParts() {
   return [
-    { name: 'legL', role: 'leg', x: -0.14, y: 0.36, z: 0, hx: 0.12, hy: 0.36, hz: 0.12 },
-    { name: 'legR', role: 'leg', x: 0.14, y: 0.36, z: 0, hx: 0.12, hy: 0.36, hz: 0.12 },
-    { name: 'body', role: 'torso', x: 0, y: 1.08, z: 0, hx: 0.25, hy: 0.36, hz: 0.12 },
-    { name: 'armL', role: 'arm', x: -0.39, y: 1.08, z: 0, hx: 0.12, hy: 0.36, hz: 0.12 },
-    { name: 'armR', role: 'arm', x: 0.39, y: 1.08, z: 0, hx: 0.12, hy: 0.36, hz: 0.12 },
-    { name: 'head', role: 'head', x: 0, y: 1.62, z: 0, hx: 0.24, hy: 0.24, hz: 0.24 },
+    { name: 'legL', role: 'leg', x: -0.075, y: 0.19, z: 0, hx: 0.065, hy: 0.19, hz: 0.065 },
+    { name: 'legR', role: 'leg', x: 0.075, y: 0.19, z: 0, hx: 0.065, hy: 0.19, hz: 0.065 },
+    { name: 'body', role: 'torso', x: 0, y: 0.57, z: 0, hx: 0.135, hy: 0.19, hz: 0.07 },
+    { name: 'armL', role: 'arm', x: -0.21, y: 0.57, z: 0, hx: 0.065, hy: 0.19, hz: 0.065 },
+    { name: 'armR', role: 'arm', x: 0.21, y: 0.57, z: 0, hx: 0.065, hy: 0.19, hz: 0.065 },
+    { name: 'head', role: 'head', x: 0, y: 0.87, z: 0, hx: 0.13, hy: 0.13, hz: 0.13 },
   ];
 }
 
