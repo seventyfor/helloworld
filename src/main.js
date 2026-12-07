@@ -937,6 +937,12 @@ function removeAnchor() {
   reality.root.updateMatrixWorld(true);
   const btn = document.getElementById('removeAnchor');
   if (btn) btn.disabled = true;
+  const openAll = document.getElementById('openAllAnchor');
+  const closeAll = document.getElementById('closeAllAnchor');
+  if (openAll) openAll.disabled = true;
+  if (closeAll) closeAll.disabled = true;
+  const anchorDoors = document.getElementById('anchorDoorList');
+  if (anchorDoors) anchorDoors.replaceChildren();
   refreshStateButtons();
   applyShownBuildings();
   setStatus('已移除锚定建筑，现实建筑回到原位');
@@ -951,14 +957,15 @@ function makeAnchor() {
   buildDoorsAndLabels(false);
   anchor = active;
   active = saved;
+  mountDoorButtons(anchor, document.getElementById('anchorDoorList'));
   aligning = true;
   for (const src of reality.doors) {
     const dst = anchor.doors.find((d) => d.id === src.id);
-    dst.pivot.rotation.y = src.open ? dst.openAngle : 0;
-    dst.open = src.open;
-    if (src.special) {
-      dst.arrowEast = src.arrowEast;
-      dst.arrow.rotation.z = src.arrowEast ? Math.PI / 2 : 0;
+    if (!dst) continue;
+    setDoorOpen(dst, src.open);
+    if (src.special && dst.special) {
+      dst.arrowEast = !!src.arrowEast;
+      if (dst.arrow) dst.arrow.rotation.z = dst.arrowEast ? Math.PI / 2 : 0;
     }
   }
   aligning = false;
@@ -969,8 +976,10 @@ function makeAnchor() {
   applyFloorVisibility();
   applyShownBuildings();
   document.getElementById('removeAnchor').disabled = false;
+  document.getElementById('openAllAnchor').disabled = false;
+  document.getElementById('closeAllAnchor').disabled = false;
   refreshStateButtons();
-  setStatus('已复制锚定建筑。它固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
+  setStatus('已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
 }
 
 function setDoorOpen(door, open) {
@@ -1015,6 +1024,39 @@ function refreshStateButtons() {
 
 function buildingName(b) {
   return b?.kind === 'anchor' ? '锚定' : '现实';
+}
+
+function mountDoorButtons(building, list) {
+  if (!list) return;
+  list.replaceChildren();
+  if (!building) return;
+  for (let floor = 0; floor < FLOORS; floor += 1) {
+    const doors = building.doors.filter((door) => door.floor === floor);
+    if (!doors.length) continue;
+    const block = document.createElement('div');
+    block.className = 'floor-block';
+    const title = document.createElement('span');
+    title.className = 'fl';
+    title.textContent = `${floor + 1} 层`;
+    block.appendChild(title);
+    const row = document.createElement('div');
+    row.className = 'row';
+    for (const door of doors) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `door-btn${door.special ? ' special' : ''}`;
+      btn.textContent = `${door.id} ${door.open ? '开' : '关'}`;
+      btn.classList.toggle('open', door.open);
+      btn.addEventListener('click', () => {
+        setDoorOpen(door, !door.open);
+        setStatus(`${buildingName(building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
+      });
+      door.button = btn;
+      row.appendChild(btn);
+    }
+    block.appendChild(row);
+    list.appendChild(block);
+  }
 }
 
 function buildDoorsAndLabels(makeButtons) {
@@ -2133,6 +2175,22 @@ document.getElementById('openAll').addEventListener('click', () => {
 document.getElementById('closeAll').addEventListener('click', () => {
   for (const door of reality.doors) setDoorOpen(door, false);
   setStatus('现实建筑全部门已关闭');
+});
+document.getElementById('openAllAnchor').addEventListener('click', () => {
+  if (!anchor) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
+  for (const door of anchor.doors) setDoorOpen(door, true);
+  setStatus('锚定建筑全部门已向内打开 90°');
+});
+document.getElementById('closeAllAnchor').addEventListener('click', () => {
+  if (!anchor) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
+  for (const door of anchor.doors) setDoorOpen(door, false);
+  setStatus('锚定建筑全部门已关闭');
 });
 document.getElementById('realDoorState').addEventListener('click', () => {
   const door = specialDoor(reality);
