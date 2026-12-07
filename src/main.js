@@ -9,6 +9,8 @@ import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
 import { overlappingRooms, placeName } from './rooms.js';
+import { TEX_SIZE, texturePixels } from './textures.js';
+import { blockersForFloor, circleHits, slide } from './collide.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -85,7 +87,8 @@ controls.mouseButtons = {
 };
 controls.update();
 
-scene.add(new THREE.HemisphereLight(0xdde7f0, 0x2a3542, 1.15));
+const hemi = new THREE.HemisphereLight(0xdde7f0, 0x2a3542, 1.15);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.35);
 sun.position.set(12, 28, 6);
 scene.add(sun);
@@ -141,6 +144,7 @@ let reality = null;
 let anchor = null;
 
 function beginBuilding(kind, color) {
+  ensurePacks();
   const wallWidth = kind === 'anchor' ? 3.1 : 2;
   const dashWidth = kind === 'anchor' ? 2.5 : 1.6;
   active = {
@@ -158,6 +162,7 @@ function beginBuilding(kind, color) {
     wallDashMat: makeLineMat(color, true, dashWidth),
   };
   active.root.name = kind;
+  active.packs = kind === 'anchor' ? anchorPacks : realPacks;
   if (kind === 'anchor') {
     active.wallSolidMat.polygonOffset = true;
     active.wallSolidMat.polygonOffsetFactor = 4;
@@ -321,7 +326,36 @@ function buildShell() {
     const mesh = new THREE.Mesh(geo, occMat);
     markOcc(mesh);
     active.floorGroups[floor].add(mesh);
+    addSolidStorey(floor, southHoles, northHoles);
   }
+
+function addSolidStorey(floor, southHoles, northHoles) {
+  const group = active.floorGroups[floor];
+  const pack = active.packs[floor];
+  const y0 = floor * FLOOR_H;
+  const y1 = y0 + FLOOR_H;
+  const holesZ = (holes) => holes.map((h) => ({ u0: mx(h.u1), u1: mx(h.u0), v0: h.v0, v1: h.v1 }));
+  const zQuads = (holes) => quadsMinusBottomHoles(0, BUILD_L, y0, y1, holesZ(holes));
+  const gate = floor === 0
+    ? [{ u0: 7.5 - GATE_W / 2, u1: 7.5 + GATE_W / 2, v0: y0, v1: y0 + GATE_H }]
+    : [];
+  const xQuads = (holes) => quadsMinusBottomHoles(0, BUILD_W, y0, y1, holes);
+  addVertical(group, zQuads([]), 'z', 0, pack.wall, pack.wall);
+  addVertical(group, zQuads(southHoles), 'z', 5, pack.corridorWall, pack.wall);
+  addVertical(group, zQuads(northHoles), 'z', 10, pack.wall, pack.corridorWall);
+  addVertical(group, zQuads([]), 'z', BUILD_W, pack.wall, pack.wall);
+  addVertical(group, xQuads(gate), 'x', 0, pack.wall, pack.wall);
+  addVertical(group, xQuads(gate), 'x', BUILD_L, pack.wall, pack.wall);
+  if (floor !== 0) addVertical(group, [[0, y0, 5, y1]], 'x', mx(5), pack.wall, pack.wall);
+  addVertical(group, [[0, y0, 5, y1]], 'x', mx(15), pack.wall, pack.wall);
+  for (const x of [5, 10, 15]) addVertical(group, [[10, y0, 15, y1]], 'x', mx(x), pack.wall, pack.wall);
+  addHorizontal(group, 0, BUILD_L, 0, 5, y0, true, pack.floor);
+  addHorizontal(group, 0, BUILD_L, 10, BUILD_W, y0, true, pack.floor);
+  addHorizontal(group, 0, BUILD_L, 5, 10, y0, true, pack.corridorFloor);
+  addHorizontal(group, 0, BUILD_L, 0, 5, y1, false, pack.ceiling);
+  addHorizontal(group, 0, BUILD_L, 10, BUILD_W, y1, false, pack.ceiling);
+  addHorizontal(group, 0, BUILD_L, 5, 10, y1, false, pack.corridorCeiling);
+}
 
   for (let i = 0; i <= FLOORS; i += 1) {
     const y = i * FLOOR_H;
@@ -343,6 +377,178 @@ const visibleFloors = new Set([0, 1, 2]);
 
 function markVisual(obj) {
   obj.userData.visual = true;
+}
+
+function markWire(obj) {
+  obj.userData.visual = true;
+  obj.userData.kind = 'wire';
+}
+
+function markSolid(obj) {
+  obj.userData.visual = true;
+  obj.userData.kind = 'solid';
+  obj.visible = false;
+}
+
+const STYLE_NAMES = ['medieval', 'japanese', 'chinese'];
+const SURFACE_KEYS = ['wall', 'corridorWall', 'floor', 'corridorFloor', 'ceiling', 'corridorCeiling', 'doorOut', 'doorIn'];
+const overlapUniforms = {
+  realInv: { value: new THREE.Matrix4() },
+  anchorInv: { value: new THREE.Matrix4() },
+  hasAnchor: { value: 0 },
+};
+const textureCache = new Map();
+let realPacks = null;
+let anchorPacks = null;
+let realMode = false;
+
+function getTexture(style, part) {
+  const key = `${style}:${part}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+  const pixels = texturePixels(style, part);
+  const canvas = document.createElement('canvas');
+  canvas.width = TEX_SIZE;
+  canvas.height = TEX_SIZE;
+  canvas.getContext('2d').putImageData(new ImageData(pixels, TEX_SIZE, TEX_SIZE), 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  textureCache.set(key, tex);
+  return tex;
+}
+
+function styleMaterial(map, sciMap, anchorOffset, part) {
+  const mat = new THREE.MeshStandardMaterial({
+    map,
+    roughness: 0.84,
+    metalness: 0.05,
+    side: THREE.FrontSide,
+  });
+  if (anchorOffset) {
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = 1;
+    mat.polygonOffsetUnits = 1;
+  }
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.realInv = overlapUniforms.realInv;
+    shader.uniforms.anchorInv = overlapUniforms.anchorInv;
+    shader.uniforms.hasAnchor = overlapUniforms.hasAnchor;
+    shader.uniforms.sciMap = { value: sciMap };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRealWorld;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRealWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRealWorld;\nuniform mat4 realInv;\nuniform mat4 anchorInv;\nuniform float hasAnchor;\nuniform sampler2D sciMap;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          vec3 lr = (realInv * vec4(vRealWorld, 1.0)).xyz;
+          bool inR = lr.x >= -0.08 && lr.x <= 20.08 && lr.y >= -0.08 && lr.y <= 15.08 && lr.z >= -0.08 && lr.z <= 15.08;
+          bool inA = false;
+          if (hasAnchor > 0.5) {
+            vec3 la = (anchorInv * vec4(vRealWorld, 1.0)).xyz;
+            inA = la.x >= -0.08 && la.x <= 20.08 && la.y >= -0.08 && la.y <= 15.08 && la.z >= -0.08 && la.z <= 15.08;
+          }
+          if (inR && inA) diffuseColor.rgb = texture2D(sciMap, vMapUv).rgb;
+        }`);
+  };
+  mat.customProgramCacheKey = () => `solid-${part}`;
+  return mat;
+}
+
+function makePack(anchorOffset) {
+  return STYLE_NAMES.map((style) => {
+    const pack = {};
+    for (const part of SURFACE_KEYS) {
+      pack[part] = styleMaterial(getTexture(style, part), getTexture('scifi', part), anchorOffset, part);
+    }
+    return pack;
+  });
+}
+
+function ensurePacks() {
+  if (realPacks) return;
+  realPacks = makePack(false);
+  anchorPacks = makePack(true);
+}
+
+function pushFace(pos, nor, uv, a, b, c, d, normal, ua, ub, uc, ud) {
+  pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  nor.push(...normal, ...normal, ...normal, ...normal, ...normal, ...normal);
+  uv.push(...ua, ...ub, ...uc, ...ua, ...uc, ...ud);
+}
+
+function solidMesh(pos, nor, uv, material) {
+  if (pos.length < 9) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const mesh = new THREE.Mesh(geo, material);
+  markSolid(mesh);
+  return mesh;
+}
+
+function addVertical(group, quads, axis, constant, plusMat, minusMat) {
+  const plus = { pos: [], nor: [], uv: [] };
+  const minus = { pos: [], nor: [], uv: [] };
+  for (const [a, bottom, b, top] of quads) {
+    const span = Math.abs(b - a) / 1.7;
+    const rise = (top - bottom) / 1.7;
+    const ua = [0, 0];
+    const ub = [span, 0];
+    const uc = [span, rise];
+    const ud = [0, rise];
+    if (axis === 'z') {
+      const zP = constant + 0.015;
+      const zM = constant - 0.015;
+      pushFace(plus.pos, plus.nor, plus.uv,
+        [a, bottom, zP], [b, bottom, zP], [b, top, zP], [a, top, zP],
+        [0, 0, 1], ua, ub, uc, ud);
+      pushFace(minus.pos, minus.nor, minus.uv,
+        [a, bottom, zM], [a, top, zM], [b, top, zM], [b, bottom, zM],
+        [0, 0, -1], ua, ud, uc, ub);
+    } else {
+      const xP = constant + 0.015;
+      const xM = constant - 0.015;
+      pushFace(plus.pos, plus.nor, plus.uv,
+        [xP, bottom, a], [xP, top, a], [xP, top, b], [xP, bottom, b],
+        [1, 0, 0], ua, ud, uc, ub);
+      pushFace(minus.pos, minus.nor, minus.uv,
+        [xM, bottom, a], [xM, bottom, b], [xM, top, b], [xM, top, a],
+        [-1, 0, 0], ua, ub, uc, ud);
+    }
+  }
+  const front = solidMesh(plus.pos, plus.nor, plus.uv, plusMat);
+  const back = solidMesh(minus.pos, minus.nor, minus.uv, minusMat);
+  if (front) group.add(front);
+  if (back) group.add(back);
+}
+
+function addHorizontal(group, x0, x1, z0, z1, y, up, material) {
+  const pos = [];
+  const nor = [];
+  const uv = [];
+  const yy = y + (up ? 0.012 : -0.012);
+  const spanU = Math.abs(x1 - x0) / 1.7;
+  const spanV = Math.abs(z1 - z0) / 1.7;
+  const ua = [0, 0];
+  const ub = [spanU, 0];
+  const uc = [spanU, spanV];
+  const ud = [0, spanV];
+  if (up) {
+    pushFace(pos, nor, uv,
+      [x0, yy, z0], [x0, yy, z1], [x1, yy, z1], [x1, yy, z0],
+      [0, 1, 0], ua, ud, uc, ub);
+  } else {
+    pushFace(pos, nor, uv,
+      [x0, yy, z0], [x1, yy, z0], [x1, yy, z1], [x0, yy, z1],
+      [0, -1, 0], ua, ub, uc, ud);
+  }
+  const mesh = solidMesh(pos, nor, uv, material);
+  if (mesh) group.add(mesh);
 }
 
 function markOcc(mesh) {
@@ -375,6 +581,7 @@ function rebuildWallLines(b = active) {
     line.computeLineDistances();
     line.frustumCulled = false;
     line.raycast = () => {};
+    line.visible = !realMode;
     b.root.add(line);
     return line;
   };
@@ -431,9 +638,18 @@ function createDoor(floor, room, spec) {
   const solidMat = spec.special ? specialSolidMat : doorSolidMat;
   const dashMat = spec.special ? specialDashMat : doorDashMat;
   const [solid, dash] = makeEdgeLines(edgesGeo, solidMat, dashMat);
-  markVisual(solid);
-  markVisual(dash);
+  markWire(solid);
+  markWire(dash);
   pivot.add(solid, dash);
+  const pack = active.packs[floor];
+  const doorMat = [
+    pack.doorOut, pack.doorOut, pack.doorOut, pack.doorOut,
+    spec.outsideZ > 0 ? pack.doorOut : pack.doorIn,
+    spec.outsideZ > 0 ? pack.doorIn : pack.doorOut,
+  ];
+  const doorSolid = new THREE.Mesh(box, doorMat);
+  markSolid(doorSolid);
+  pivot.add(doorSolid);
 
   const occ = new THREE.Mesh(box, occMat);
   markOcc(occ);
@@ -451,6 +667,8 @@ function createDoor(floor, room, spec) {
     special: spec.special,
     closedDirX,
     leafW,
+    hingeX,
+    hingeZ: spec.hingeZ,
     outsideZ: spec.outsideZ,
     arrow: null,
     wheelPick: null,
@@ -806,8 +1024,8 @@ function addGate(x, floor) {
   const box = new THREE.BoxGeometry(GATE_T, leafH, leafW);
   const edgesGeo = new THREE.EdgesGeometry(box);
   const [solid, dash] = makeEdgeLines(edgesGeo, gateSolidMat, gateDashMat);
-  markVisual(solid);
-  markVisual(dash);
+  markWire(solid);
+  markWire(dash);
   group.add(solid, dash);
   const rail = new LineSegmentsGeometry();
   rail.setPositions([
@@ -816,7 +1034,7 @@ function addGate(x, floor) {
   ]);
   const railSolid = new LineSegments2(rail, gateSolidMat);
   railSolid.frustumCulled = false;
-  markVisual(railSolid);
+  markWire(railSolid);
   const railDashGeo = new LineSegmentsGeometry();
   railDashGeo.setPositions([
     0, 0, -leafW / 2, 0, 0, leafW / 2,
@@ -824,7 +1042,7 @@ function addGate(x, floor) {
   ]);
   const railDash = new LineSegments2(railDashGeo, gateDashMat);
   railDash.frustumCulled = false;
-  markVisual(railDash);
+  markWire(railDash);
   railSolid.computeLineDistances();
   railDash.computeLineDistances();
   railSolid.raycast = () => {};
@@ -833,6 +1051,15 @@ function addGate(x, floor) {
   const occ = new THREE.Mesh(box, occMat);
   markOcc(occ);
   group.add(occ);
+  const pack = active.packs[0];
+  const outsidePositive = x > 10;
+  const gateMesh = new THREE.Mesh(box, [
+    outsidePositive ? pack.doorOut : pack.doorIn,
+    outsidePositive ? pack.doorIn : pack.doorOut,
+    pack.doorOut, pack.doorOut, pack.doorOut, pack.doorOut,
+  ]);
+  markSolid(gateMesh);
+  group.add(gateMesh);
   active.floorGroups[floor].add(group);
 }
 
@@ -958,7 +1185,7 @@ function applyFloorVisibility() {
     for (let i = 0; i < FLOORS; i += 1) {
       // Keep the floor group itself visible. Hidden floors still occlude,
       // otherwise a moved reality building reveals doors that should stay hidden.
-      applyVisualVisibility(b.floorGroups[i], visibleFloors.has(i));
+      applyVisualVisibility(b.floorGroups[i], visibleFloors.has(i), realMode);
     }
     for (const slab of b.slabRecords) {
       let show = false;
@@ -1245,7 +1472,7 @@ function makeWalkerFigure() {
 
 function syncWalkerCamera() {
   walker.group.updateWorldMatrix(true, false);
-  const eye = new THREE.Vector3(0, EYE_HEIGHT, 0).applyMatrix4(walker.group.matrixWorld);
+  const eye = new THREE.Vector3(0, walker.eye ?? EYE_HEIGHT, 0).applyMatrix4(walker.group.matrixWorld);
   const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(walker.building.root.matrixWorld);
   camera.position.copy(eye);
   camera.up.copy(new THREE.Vector3(0, 1, 0).transformDirection(walker.building.root.matrixWorld));
@@ -1267,12 +1494,14 @@ function enterWalker() {
   if (!Number.isFinite(z)) z = 7.5;
   x = Math.min(19.6, Math.max(0.4, x));
   z = Math.min(14.6, Math.max(0.4, z));
-  if (!walker) walker = { group: makeWalkerFigure(), yaw: Math.PI / 2, pitch: 0, building };
+  if (!walker) walker = { group: makeWalkerFigure(), yaw: Math.PI / 2, pitch: 0, eye: EYE_HEIGHT, pose: 'stand', building };
   if (walker.group.parent) walker.group.parent.remove(walker.group);
   building.root.add(walker.group);
   walker.building = building;
   walker.yaw = Math.PI / 2;
   walker.pitch = 0;
+  walker.eye = EYE_HEIGHT;
+  walker.pose = 'stand';
   walker.group.position.set(mx(x), floor * FLOOR_H, z);
   walker.group.rotation.y = -walker.yaw;
   if (!savedCamera) {
@@ -1289,9 +1518,39 @@ function enterWalker() {
   document.body.classList.add('walking');
   document.getElementById('walkPanel').hidden = true;
   document.getElementById('joystick').hidden = false;
+  document.getElementById('posePad').hidden = false;
   document.getElementById('observerMode').textContent = '退出平视';
+  setPose('stand');
+  setStatus(`已进入${kind === 'anchor' ? '锚定' : '现实'} ${floor + 1} 层。眼高 1.7 米，垂直视野 60°。轮盘移动，左转右转各 90°，可平躺或趴下。真实模式下不能穿墙。`);
+}
+
+function setPose(pose) {
+  if (!walker) return;
+  walker.pose = pose;
+  if (pose === 'stand') {
+    walker.eye = EYE_HEIGHT;
+    walker.pitch = 0;
+  } else if (pose === 'back') {
+    walker.eye = 0.35;
+    walker.pitch = 1.48;
+  } else {
+    walker.eye = 0.32;
+    walker.pitch = -1.48;
+  }
+  for (const id of ['poseStand', 'poseBack', 'poseProne']) {
+    document.getElementById(id).classList.toggle('active', id === `pose${pose === 'stand' ? 'Stand' : pose === 'back' ? 'Back' : 'Prone'}`);
+  }
   syncWalkerCamera();
-  setStatus(`已进入${kind === 'anchor' ? '锚定' : '现实'} ${floor + 1} 层。眼高 1.7 米，垂直视野 60°。左下轮盘移动，拖拽画面转身。`);
+}
+
+function otherBlocks(x, z, y) {
+  const other = walker.building === reality ? anchor : reality;
+  if (!other) return false;
+  const world = new THREE.Vector3(x, y + 0.9, z).applyMatrix4(walker.building.root.matrixWorld);
+  const local = world.applyMatrix4(other.root.matrixWorld.clone().invert());
+  if (local.x < -0.05 || local.x > 20.05 || local.y < -0.3 || local.y > 15.3 || local.z < -0.05 || local.z > 15.05) return false;
+  const floor = Math.max(0, Math.min(2, Math.floor(local.y / FLOOR_H)));
+  return circleHits(local.x, local.z, blockersForFloor(floor, other.doors));
 }
 
 function exitWalker(silent) {
@@ -1316,6 +1575,8 @@ function exitWalker(silent) {
   const stick = document.getElementById('joystick');
   if (panel) panel.hidden = true;
   if (stick) stick.hidden = true;
+  const pose = document.getElementById('posePad');
+  if (pose) pose.hidden = true;
   const button = document.getElementById('observerMode');
   if (button) {
     button.classList.remove('active');
@@ -1332,8 +1593,20 @@ function stepWalker(dt) {
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
     const p = walker.group.position;
-    p.x = Math.min(19.65, Math.max(0.35, p.x + (right.x * joy.x - forward.x * joy.y) * speed));
-    p.z = Math.min(14.65, Math.max(0.35, p.z + (right.z * joy.x - forward.z * joy.y) * speed));
+    const dx = (right.x * joy.x - forward.x * joy.y) * speed;
+    const dz = (right.z * joy.x - forward.z * joy.y) * speed;
+    if (realMode) {
+      const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
+      let moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
+      if (otherBlocks(moved.x, p.z, p.y)) moved = { ...moved, x: p.x };
+      if (otherBlocks(p.x, moved.z, p.y)) moved = { ...moved, z: p.z };
+      if ((moved.x !== p.x || moved.z !== p.z) && otherBlocks(moved.x, moved.z, p.y)) moved = { x: p.x, z: p.z };
+      p.x = moved.x;
+      p.z = moved.z;
+    } else {
+      p.x = Math.min(19.65, Math.max(0.35, p.x + dx));
+      p.z = Math.min(14.65, Math.max(0.35, p.z + dz));
+    }
   }
   walker.group.rotation.y = -walker.yaw;
   syncWalkerCamera();
@@ -1372,7 +1645,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     pointerDown.x = event.clientX;
     pointerDown.y = event.clientY;
     walker.yaw += dx * 0.0045;
-    walker.pitch = Math.max(-1.15, Math.min(1.15, walker.pitch - dy * 0.0035));
+    walker.pitch = Math.max(-1.52, Math.min(1.52, walker.pitch - dy * 0.0035));
     return;
   }
   if (event.buttons) return;
@@ -1489,6 +1762,25 @@ document.getElementById('walkPanel').addEventListener('submit', (event) => {
   event.preventDefault();
   enterWalker();
 });
+function setRealMode(on) {
+  realMode = on;
+  const btn = document.getElementById('realModeBtn');
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  grid.visible = !on;
+  hemi.intensity = on ? 1.55 : 1.15;
+  sun.intensity = on ? 1.85 : 1.35;
+  applyFloorVisibility();
+  setStatus(on
+    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。重叠处变为科幻。平视时墙会挡住人偶，开门才能通过。'
+    : '已回到透明线框');
+}
+document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
+document.getElementById('turnLeft').addEventListener('click', () => { if (walker) walker.yaw -= Math.PI / 2; });
+document.getElementById('turnRight').addEventListener('click', () => { if (walker) walker.yaw += Math.PI / 2; });
+document.getElementById('poseStand').addEventListener('click', () => setPose('stand'));
+document.getElementById('poseBack').addEventListener('click', () => setPose('back'));
+document.getElementById('poseProne').addEventListener('click', () => setPose('prone'));
 document.getElementById('walkEnter').addEventListener('click', enterWalker);
 document.getElementById('walkExit').addEventListener('click', () => exitWalker());
 const joyBase = document.getElementById('joyBase');
@@ -1870,6 +2162,17 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (walker) stepWalker(dt);
   else controls.update();
+  if (realMode) {
+    reality.root.updateWorldMatrix(true, false);
+    overlapUniforms.realInv.value.copy(reality.root.matrixWorld).invert();
+    if (anchor) {
+      anchor.root.updateWorldMatrix(true, false);
+      overlapUniforms.anchorInv.value.copy(anchor.root.matrixWorld).invert();
+      overlapUniforms.hasAnchor.value = 1;
+    } else {
+      overlapUniforms.hasAnchor.value = 0;
+    }
+  }
   updateOverlap();
   updatePairs();
   syncClip();

@@ -1,8 +1,12 @@
 // Floor groups stay in the scene so their occlusion meshes still write depth.
-// Only objects tagged userData.visual are hidden with the floor filter.
-export function applyVisualVisibility(root, show) {
+// Wire drawings hide in the solid mode; textured surfaces hide in the wire mode.
+export function applyVisualVisibility(root, show, realMode = false) {
   root.visible = true;
   root.traverse((obj) => {
-    if (obj.userData && obj.userData.visual) obj.visible = show;
+    const data = obj.userData;
+    if (!data || !data.visual) return;
+    if (data.kind === 'wire') obj.visible = show && !realMode;
+    else if (data.kind === 'solid') obj.visible = show && realMode;
+    else obj.visible = show;
   });
 }

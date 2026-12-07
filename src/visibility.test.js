@@ -20,3 +20,22 @@ test('hiding a floor keeps occlusion meshes and drops visible parts', () => {
   assert.equal(lines.visible, true);
   assert.equal(occ.visible, true);
 });
+
+test('solid mode swaps wire drawings for textured surfaces', () => {
+  const root = new THREE.Group();
+  const wire = new THREE.Object3D();
+  wire.userData.visual = true;
+  wire.userData.kind = 'wire';
+  const solid = new THREE.Mesh();
+  solid.userData.visual = true;
+  solid.userData.kind = 'solid';
+  root.add(wire, solid);
+
+  applyVisualVisibility(root, true, true);
+  assert.equal(wire.visible, false);
+  assert.equal(solid.visible, true);
+
+  applyVisualVisibility(root, true, false);
+  assert.equal(wire.visible, true);
+  assert.equal(solid.visible, false);
+});

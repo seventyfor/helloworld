@@ -1,0 +1,100 @@
+const BODY_R = 0.28;
+
+function distToSeg(px, pz, ax, az, bx, bz) {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const len2 = abx * abx + abz * abz || 1;
+  let t = ((px - ax) * abx + (pz - az) * abz) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const qx = ax + abx * t;
+  const qz = az + abz * t;
+  return Math.hypot(px - qx, pz - qz);
+}
+
+export function circleHits(x, z, segments, radius = BODY_R) {
+  for (const [ax, az, bx, bz] of segments) {
+    if (distToSeg(x, z, ax, az, bx, bz) < radius) return true;
+  }
+  return false;
+}
+
+function pushSeg(out, ax, az, bx, bz) {
+  if (Math.hypot(bx - ax, bz - az) < 0.02) return;
+  out.push([ax, az, bx, bz]);
+}
+
+function subtractIntervals(span0, span1, holes) {
+  const cuts = [span0, span1];
+  for (const [a, b] of holes) {
+    cuts.push(Math.max(span0, Math.min(span1, a)));
+    cuts.push(Math.max(span0, Math.min(span1, b)));
+  }
+  cuts.sort((p, q) => p - q);
+  const segs = [];
+  for (let i = 0; i < cuts.length - 1; i += 1) {
+    const a = cuts[i];
+    const b = cuts[i + 1];
+    if (b - a < 0.02) continue;
+    const mid = (a + b) / 2;
+    const inside = holes.some(([h0, h1]) => mid > h0 + 1e-4 && mid < h1 - 1e-4);
+    if (!inside) segs.push([a, b]);
+  }
+  return segs;
+}
+
+function doorSpan(door) {
+  const end = door.hingeX + door.closedDirX * door.leafW;
+  return [Math.min(door.hingeX, end), Math.max(door.hingeX, end)];
+}
+
+function leafSegment(door) {
+  const theta = door.open ? door.openAngle : 0;
+  const x1 = door.hingeX + door.closedDirX * door.leafW * Math.cos(theta);
+  const z1 = door.hingeZ - door.closedDirX * door.leafW * Math.sin(theta);
+  return [door.hingeX, door.hingeZ, x1, z1];
+}
+
+export function blockersForFloor(floor, doors) {
+  const mine = doors.filter((door) => door.floor === floor);
+  const segs = [];
+  pushSeg(segs, 0, 0, 20, 0);
+  pushSeg(segs, 0, 15, 20, 15);
+  pushSeg(segs, 0, 0, 0, 15);
+  pushSeg(segs, 20, 0, 20, 15);
+
+  for (const z of [5, 10]) {
+    const holes = mine.filter((door) => Math.abs(door.hingeZ - z) < 0.2).map(doorSpan);
+    for (const [a, b] of subtractIntervals(0, 20, holes)) pushSeg(segs, a, z, b, z);
+    for (const door of mine) {
+      if (Math.abs(door.hingeZ - z) > 0.2) continue;
+      if (!door.open) {
+        const [a, b] = doorSpan(door);
+        pushSeg(segs, a, z, b, z);
+      } else {
+        const leaf = leafSegment(door);
+        pushSeg(segs, leaf[0], leaf[1], leaf[2], leaf[3]);
+      }
+    }
+  }
+
+  if (floor !== 0) pushSeg(segs, 15, 0, 15, 5);
+  pushSeg(segs, 5, 0, 5, 5);
+  for (const x of [15, 10, 5]) pushSeg(segs, x, 10, x, 15);
+  return segs;
+}
+
+export function slide(x, z, dx, dz, floor, doors) {
+  const segs = blockersForFloor(floor, doors);
+  let nx = x + dx;
+  let nz = z + dz;
+  if (circleHits(nx, z, segs)) nx = x;
+  if (circleHits(x, nz, segs)) nz = z;
+  if ((nx !== x || nz !== z) && circleHits(nx, nz, segs)) {
+    nx = x;
+    nz = z;
+  }
+  return {
+    x: Math.min(19.65, Math.max(0.35, nx)),
+    z: Math.min(14.65, Math.max(0.35, nz)),
+  };
+}

@@ -415,7 +415,23 @@ summary {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
-body.walking #scalebar { bottom: 168px; }
+body.walking #scalebar { bottom: 210px; }
+
+#posePad {
+  position: absolute;
+  z-index: 5;
+  left: 156px;
+  bottom: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 168px;
+}
+
+#posePad button {
+  min-height: 36px;
+  background: rgba(16, 24, 32, 0.88);
+}
 
 .corridor-label { letter-spacing: 0.06em; }
 

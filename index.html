@@ -32,6 +32,7 @@
         <div class="row">
           <button type="button" id="themeNight" class="active">黑夜</button>
           <button type="button" id="themeDay">白天</button>
+          <button type="button" id="realModeBtn" aria-pressed="false">真实模式</button>
         </div>
         <p class="hint">左键拖拽旋转，滚轮以鼠标所在位置为中心缩放，右键平移。平视在画面右下角。</p>
       </section>
@@ -157,6 +158,13 @@
       </form>
       <div id="joystick" hidden>
         <div id="joyBase"><div id="joyKnob"></div></div>
+      </div>
+      <div id="posePad" hidden>
+        <button type="button" id="turnLeft">左转 90°</button>
+        <button type="button" id="turnRight">右转 90°</button>
+        <button type="button" id="poseStand" class="active">站立</button>
+        <button type="button" id="poseBack">平躺</button>
+        <button type="button" id="poseProne">趴下</button>
       </div>
       <div id="sideStack">
         <section id="pairPanel" aria-label="重叠房间对应">
