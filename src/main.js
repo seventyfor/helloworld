@@ -1968,6 +1968,14 @@ function enterWalker() {
   setStatus(`人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
 }
 
+// God view derives the walk direction from orbitYaw and orbitPitch. Store the orbit
+// so that direction is the yaw that just tested clear, even if the camera is pitched over.
+function commitWalkerFacing(yaw) {
+  const pitch = walker.view === 'god' ? (walker.orbitPitch ?? -0.28) : 0;
+  walker.yaw = yaw;
+  walker.orbitYaw = Math.cos(pitch) < 0 ? yaw + Math.PI : yaw;
+}
+
 function setPose(pose) {
   if (!walker) return;
   walker.pose = pose;
@@ -1997,8 +2005,7 @@ function teleportWalker(value) {
     walker.building.doors,
     { x: walker.pos.x, z: walker.pos.z },
   );
-  walker.yaw = landedYaw;
-  walker.orbitYaw = landedYaw;
+  commitWalkerFacing(landedYaw);
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
@@ -2062,8 +2069,7 @@ function switchWalkerBuilding(kind) {
     next.doors,
     landing.roomCenter,
   );
-  walker.yaw = landedYaw;
-  walker.orbitYaw = landedYaw;
+  commitWalkerFacing(landedYaw);
   walker.pitch = 0;
   walker.gait = 0;
   walker.building = next;

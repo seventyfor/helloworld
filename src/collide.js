@@ -105,6 +105,7 @@ export function dropTowardFloor(y, inside, dt, gravity = 12) {
 }
 
 // If the feet land in a wall, walk them toward the center of that same region only.
+// Prefer a spot with room to take a step, not one that is only just clear of the wall.
 export function stepIntoRegion(x, z, floor, doors, bounds) {
   const cx = (bounds.x0 + bounds.x1) / 2;
   const cz = (bounds.z0 + bounds.z1) / 2;
@@ -115,22 +116,25 @@ export function stepIntoRegion(x, z, floor, doors, bounds) {
     && pz >= bounds.z0 - 1e-4
     && pz <= bounds.z1 + 1e-4
   );
-  if (inside(x, z) && !circleHits(x, z, segs)) return { x, z, moved: false };
-  for (let t = 0.08; t <= 1.001; t += 0.08) {
-    const nx = x + (cx - x) * t;
-    const nz = z + (cz - z) * t;
-    if (inside(nx, nz) && !circleHits(nx, nz, segs)) return { x: nx, z: nz, moved: true };
+  const clear = (px, pz, pad) => inside(px, pz) && !circleHits(px, pz, segs, BODY_R + pad);
+  for (const pad of [0.3, 0]) {
+    if (clear(x, z, pad)) return { x, z, moved: false };
+    for (let t = 0.08; t <= 1.001; t += 0.08) {
+      const nx = x + (cx - x) * t;
+      const nz = z + (cz - z) * t;
+      if (clear(nx, nz, pad)) return { x: nx, z: nz, moved: true };
+    }
   }
   return { x: cx, z: cz, moved: true };
 }
 
-// Keep the given facing when a step that way is open. Otherwise turn toward the room.
+// Keep the given facing when a real step that way succeeds. Otherwise turn toward the room.
 export function yawWithClearance(x, z, yaw, floor, doors, center) {
-  const segs = blockersForFloor(floor, doors);
   const free = (angle) => {
     const dirx = -Math.sin(angle);
     const dirz = Math.cos(angle);
-    return !circleHits(x + dirx * 0.2, z + dirz * 0.2, segs);
+    const moved = slide(x, z, dirx * 0.35, dirz * 0.35, floor, doors);
+    return Math.hypot(moved.x - x, moved.z - z) > 0.2;
   };
   if (free(yaw)) return yaw;
   const dx = center.x - x;
