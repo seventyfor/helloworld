@@ -1573,50 +1573,65 @@ function flatTex(color) {
 }
 
 function makeWalkerFigure() {
-  const skin = flatTex('#e0b48a');
-  const hair = flatTex('#4a3428');
-  const hairBack = flatTex('#3a281c');
-  const shirt = flatTex('#3d7ec9');
-  const shirtBack = flatTex('#2a568c');
-  const shirtFront = canvasTex((ctx) => {
-    ctx.fillStyle = '#3d7ec9';
-    ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = '#d8ecff';
-    ctx.fillRect(26, 18, 12, 16);
-    ctx.fillStyle = '#1d4e86';
-    ctx.fillRect(0, 40, 64, 8);
-  });
-  const pants = flatTex('#3a3a6e');
-  const face = canvasTex((ctx) => {
+  const skinMat = new THREE.MeshLambertMaterial({ color: 0xe0b48a });
+  const hairMat = new THREE.MeshLambertMaterial({ color: 0x4a3428 });
+  const shirtMat = new THREE.MeshLambertMaterial({ color: 0x3d7ec9 });
+  const shirtBackMat = new THREE.MeshLambertMaterial({ color: 0x2a568c });
+  const pantsMat = new THREE.MeshLambertMaterial({ color: 0x3a3a6e });
+  const faceMap = canvasTex((ctx) => {
     ctx.fillStyle = '#e0b48a';
     ctx.fillRect(0, 0, 64, 64);
     ctx.fillStyle = '#4a3428';
-    ctx.fillRect(0, 0, 64, 14);
+    ctx.fillRect(0, 0, 64, 12);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(10, 24, 14, 12);
-    ctx.fillRect(40, 24, 14, 12);
-    ctx.fillStyle = '#2a1a10';
-    ctx.fillRect(14, 28, 6, 6);
-    ctx.fillRect(44, 28, 6, 6);
+    ctx.fillRect(8, 22, 16, 14);
+    ctx.fillRect(40, 22, 16, 14);
+    ctx.fillStyle = '#24160e';
+    ctx.fillRect(13, 26, 7, 8);
+    ctx.fillRect(45, 26, 7, 8);
     ctx.fillStyle = '#a85a4a';
-    ctx.fillRect(24, 44, 16, 5);
+    ctx.fillRect(22, 44, 20, 6);
   });
-  const headMats = [hair, hair, hair, skin, face, hairBack];
-  const bodyMats = [shirt, shirt, shirt, shirt, shirtFront, shirtBack];
-  const armMat = new THREE.MeshStandardMaterial({ map: shirt, roughness: 0.8 });
-  const legMat = new THREE.MeshStandardMaterial({ map: pants, roughness: 0.8 });
+  const faceMat = new THREE.MeshLambertMaterial({ map: faceMap });
   const group = new THREE.Group();
-  for (const part of figureParts()) {
-    const geo = figureGeometry(part);
-    let mesh;
-    if (part.role === 'head') mesh = new THREE.Mesh(geo, headMats);
-    else if (part.role === 'torso') mesh = new THREE.Mesh(geo, bodyMats);
-    else if (part.role === 'arm') mesh = new THREE.Mesh(geo, armMat);
-    else mesh = new THREE.Mesh(geo, legMat);
-    mesh.position.set(part.x, part.y, part.z);
+  const addBox = (w, h, d, x, y, z, material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    mesh.position.set(x, y, z);
     mesh.raycast = () => {};
     group.add(mesh);
-  }
+    return mesh;
+  };
+  const pivot = (x, y, z) => {
+    const node = new THREE.Group();
+    node.position.set(x, y, z);
+    group.add(node);
+    return node;
+  };
+  const legL = pivot(-0.14, 0.72, 0);
+  const legR = pivot(0.14, 0.72, 0);
+  const armL = pivot(-0.39, 1.44, 0);
+  const armR = pivot(0.39, 1.44, 0);
+  const hang = (node, material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, 0.24), material);
+    mesh.position.y = -0.36;
+    mesh.raycast = () => {};
+    node.add(mesh);
+  };
+  hang(legL, pantsMat);
+  hang(legR, pantsMat);
+  hang(armL, shirtMat);
+  hang(armR, shirtMat);
+  addBox(0.5, 0.72, 0.26, 0, 1.08, 0, shirtMat);
+  addBox(0.5, 0.72, 0.02, 0, 1.08, 0.14, shirtMat);
+  addBox(0.5, 0.72, 0.02, 0, 1.08, -0.14, shirtBackMat);
+  addBox(0.48, 0.48, 0.48, 0, 1.62, 0, skinMat);
+  addBox(0.5, 0.16, 0.5, 0, 1.82, 0, hairMat);
+  addBox(0.5, 0.48, 0.04, 0, 1.62, -0.24, hairMat);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), faceMat);
+  face.position.set(0, 1.6, 0.25);
+  face.raycast = () => {};
+  group.add(face);
+  group.userData.pivots = { legL, legR, armL, armR };
   group.visible = false;
   return group;
 }
@@ -1637,7 +1652,9 @@ function placeWalkerGroup() {
   const localQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
   const buildingQ = new THREE.Quaternion().setFromRotationMatrix(root.matrixWorld);
   walker.group.quaternion.copy(buildingQ).multiply(localQ);
-  walker.group.position.copy(walker.pos).applyMatrix4(root.matrixWorld);
+  const planted = walker.pos.clone();
+  planted.y += 0.03;
+  walker.group.position.copy(planted).applyMatrix4(root.matrixWorld);
   walker.group.visible = walker.view === 'god';
 }
 
@@ -1647,12 +1664,13 @@ function syncWalkerCamera() {
   placeWalkerGroup();
   const up = new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld);
   if (walker.view === 'god') {
-    const back = lookLocal(walker.yaw, 0).multiplyScalar(-5.2);
-    const side = new THREE.Vector3().crossVectors(lookLocal(walker.yaw, 0), new THREE.Vector3(0, 1, 0));
-    const camLocal = walker.pos.clone().add(back).addScaledVector(side, 1.3);
-    camLocal.y += 2.5;
-    const lookLocalPoint = walker.pos.clone();
-    lookLocalPoint.y += 0.95;
+    const forward = lookLocal(walker.yaw, 0);
+    const back = forward.clone().multiplyScalar(-1.55);
+    const side = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
+    const camLocal = walker.pos.clone().add(back).addScaledVector(side, 0.55);
+    camLocal.y += 1.72;
+    const lookLocalPoint = walker.pos.clone().addScaledVector(forward, 1.6);
+    lookLocalPoint.y += 1.05;
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
     camera.up.copy(up);
     controls.target.copy(lookLocalPoint).applyMatrix4(root.matrixWorld);
@@ -1720,8 +1738,6 @@ function enterWalker() {
   document.getElementById('posePad').hidden = false;
   document.getElementById('walkHud').hidden = false;
   document.getElementById('teleportPlace').value = spot.value;
-  document.getElementById('enterAnchor').disabled = !anchor;
-  document.getElementById('showAnchor').disabled = !anchor;
   document.getElementById('viewFirst').classList.add('active');
   document.getElementById('viewGod').classList.remove('active');
   document.getElementById('observerMode').textContent = '退出平视';
@@ -1790,8 +1806,14 @@ function applyShownBuildings() {
   if (anchor) anchor.root.visible = showAnchor;
   const realBtn = document.getElementById('showReal');
   const anchorBtn = document.getElementById('showAnchor');
-  if (realBtn) realBtn.classList.toggle('active', showReal);
-  if (anchorBtn) anchorBtn.classList.toggle('active', showAnchor && !!anchor);
+  if (realBtn) {
+    realBtn.classList.toggle('active', showReal);
+    realBtn.textContent = showReal ? '隐藏现实' : '显示现实';
+  }
+  if (anchorBtn) {
+    anchorBtn.classList.toggle('active', showAnchor && !!anchor);
+    anchorBtn.textContent = showAnchor ? '隐藏锚定' : '显示锚定';
+  }
 }
 
 function setWalkerView(view) {
@@ -1877,6 +1899,15 @@ function stepWalker(dt) {
   const feet = walker.pos;
   const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
   feet.y = dropTowardFloor(feet.y, inside, dt);
+  const pivots = walker.group.userData.pivots;
+  if (pivots) {
+    if (mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
+    const swing = mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
+    pivots.legL.rotation.x = swing;
+    pivots.legR.rotation.x = -swing;
+    pivots.armL.rotation.x = -swing * 0.85;
+    pivots.armR.rotation.x = swing * 0.85;
+  }
   syncWalkerCamera();
 }
 
@@ -2058,14 +2089,25 @@ teleportPlace.addEventListener('change', () => {
 document.getElementById('showReal').addEventListener('click', () => {
   showReal = !showReal;
   applyShownBuildings();
+  setStatus(showReal ? '现实建筑已显示' : '现实建筑已隐藏，重叠处保持当前建筑风格');
 });
 document.getElementById('showAnchor').addEventListener('click', () => {
-  if (!anchor) return;
+  if (!anchor) {
+    setStatus('请先复制锚定建筑，才能显示或隐藏它');
+    return;
+  }
   showAnchor = !showAnchor;
   applyShownBuildings();
+  setStatus(showAnchor ? '锚定建筑已显示' : '锚定建筑已隐藏，重叠处保持当前建筑风格');
 });
 document.getElementById('enterReal').addEventListener('click', () => switchWalkerBuilding('real'));
-document.getElementById('enterAnchor').addEventListener('click', () => switchWalkerBuilding('anchor'));
+document.getElementById('enterAnchor').addEventListener('click', () => {
+  if (!walker) {
+    setStatus('请先进入平视');
+    return;
+  }
+  switchWalkerBuilding('anchor');
+});
 document.getElementById('viewFirst').addEventListener('click', () => setWalkerView('first'));
 document.getElementById('viewGod').addEventListener('click', () => setWalkerView('god'));
 document.getElementById('walkPanel').addEventListener('submit', (event) => {
@@ -2475,7 +2517,7 @@ function frame() {
   if (realMode) {
     reality.root.updateWorldMatrix(true, false);
     overlapUniforms.realInv.value.copy(reality.root.matrixWorld).invert();
-    if (anchor) {
+    if (anchor && showReal && showAnchor) {
       anchor.root.updateWorldMatrix(true, false);
       overlapUniforms.anchorInv.value.copy(anchor.root.matrixWorld).invert();
       overlapUniforms.hasAnchor.value = 1;

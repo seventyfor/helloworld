@@ -435,7 +435,7 @@ body.walking #scalebar { bottom: 210px; }
 
 #walkHud {
   position: absolute;
-  z-index: 5;
+  z-index: 6;
   left: 16px;
   top: 56px;
   display: flex;
@@ -446,7 +446,12 @@ body.walking #scalebar { bottom: 210px; }
   border-radius: 12px;
   background: rgba(12, 18, 24, 0.88);
   border: 1px solid rgba(142, 200, 232, 0.35);
+  pointer-events: auto;
 }
+
+#walkHud[hidden] { display: none !important; }
+
+#walkHud button { pointer-events: auto; min-height: 34px; }
 
 #walkHud label {
   display: flex;
