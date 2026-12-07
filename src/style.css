@@ -453,6 +453,8 @@ body.walking #scalebar { bottom: 210px; }
 
 #walkHud button { pointer-events: auto; min-height: 34px; }
 
+#enterBuilding { width: 100%; }
+
 #walkHud label {
   display: flex;
   align-items: center;

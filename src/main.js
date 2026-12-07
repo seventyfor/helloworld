@@ -1609,8 +1609,8 @@ function makeWalkerFigure() {
   };
   const legL = pivot(-0.075, 0.38, 0);
   const legR = pivot(0.075, 0.38, 0);
-  const armL = pivot(-0.21, 0.76, 0);
-  const armR = pivot(0.21, 0.76, 0);
+  const armL = pivot(-0.165, 0.76, 0);
+  const armR = pivot(0.165, 0.76, 0);
   const hang = (node, material) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.38, 0.13), material);
     mesh.position.y = -0.19;
@@ -1621,9 +1621,9 @@ function makeWalkerFigure() {
   hang(legR, pantsMat);
   hang(armL, shirtMat);
   hang(armR, shirtMat);
-  addBox(0.27, 0.38, 0.14, 0, 0.57, 0, shirtMat);
-  addBox(0.27, 0.38, 0.012, 0, 0.57, 0.076, shirtMat);
-  addBox(0.27, 0.38, 0.012, 0, 0.57, -0.076, shirtBackMat);
+  addBox(0.20, 0.38, 0.10, 0, 0.57, 0, shirtMat);
+  addBox(0.20, 0.38, 0.012, 0, 0.57, 0.056, shirtMat);
+  addBox(0.20, 0.38, 0.012, 0, 0.57, -0.056, shirtBackMat);
   addBox(0.26, 0.26, 0.26, 0, 0.87, 0, skinMat);
   addBox(0.27, 0.08, 0.27, 0, 0.96, 0, hairMat);
   addBox(0.27, 0.26, 0.02, 0, 0.86, -0.14, hairMat);
@@ -1632,8 +1632,26 @@ function makeWalkerFigure() {
   face.raycast = () => {};
   group.add(face);
   group.userData.pivots = { legL, legR, armL, armR };
+  group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat };
   group.visible = false;
   return group;
+}
+
+function applyWalkerOutfit() {
+  const clothes = walker?.group?.userData?.clothes;
+  if (!clothes) return;
+  const inAnchor = walker.building?.kind === 'anchor';
+  clothes.shirt.color.set(inAnchor ? 0xd06a32 : 0x3d7ec9);
+  clothes.shirtBack.color.set(inAnchor ? 0x8a3e1c : 0x2a568c);
+  clothes.pants.color.set(inAnchor ? 0x6b3a4a : 0x3a3a6e);
+}
+
+function refreshEnterButton() {
+  const btn = document.getElementById('enterBuilding');
+  if (!btn) return;
+  const inAnchor = walker?.building?.kind === 'anchor';
+  btn.textContent = inAnchor ? '进入现实' : '进入锚定';
+  btn.classList.toggle('active', !!inAnchor);
 }
 
 function lookUpLocal(yaw, pitch) {
@@ -1742,6 +1760,8 @@ function enterWalker() {
   document.getElementById('viewGod').classList.remove('active');
   document.getElementById('observerMode').textContent = '退出平视';
   setPose('stand');
+  applyWalkerOutfit();
+  refreshEnterButton();
   setStatus(`人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
 }
 
@@ -1821,6 +1841,8 @@ function switchWalkerBuilding(kind) {
     pivots.armR.rotation.x = 0;
   }
   setPose('stand');
+  applyWalkerOutfit();
+  refreshEnterButton();
   const where = kind === 'anchor' ? '锚定建筑' : '现实建筑';
   const nudge = landing.nudged ? '落点贴着墙，已偏移开一点。' : '';
   const doors = kind === 'anchor' ? '这里不能改门。' : '可以开门。';
@@ -2128,13 +2150,12 @@ document.getElementById('showAnchor').addEventListener('click', () => {
   applyShownBuildings();
   setStatus(showAnchor ? '锚定建筑已显示' : '锚定建筑已隐藏，重叠处保持当前建筑风格');
 });
-document.getElementById('enterReal').addEventListener('click', () => switchWalkerBuilding('real'));
-document.getElementById('enterAnchor').addEventListener('click', () => {
+document.getElementById('enterBuilding').addEventListener('click', () => {
   if (!walker) {
     setStatus('请先进入平视');
     return;
   }
-  switchWalkerBuilding('anchor');
+  switchWalkerBuilding(walker.building?.kind === 'anchor' ? 'real' : 'anchor');
 });
 document.getElementById('viewFirst').addEventListener('click', () => setWalkerView('first'));
 document.getElementById('viewGod').addEventListener('click', () => setWalkerView('god'));
