@@ -809,13 +809,14 @@ function createDoor(floor, room, spec) {
   record.faces = faces;
 
   if (spec.handle) {
-    const stickerMat = new THREE.MeshBasicMaterial({ color: COLOR.handle, side: THREE.DoubleSide });
-    for (const normalZ of [1, -1]) {
-      const sticker = new THREE.Mesh(new THREE.CircleGeometry(0.08, 28), stickerMat);
-      sticker.position.set(closedDirX * leafW * 0.86, leafH * 0.48, normalZ * 0.01);
-      if (normalZ < 0) sticker.rotation.y = Math.PI;
-      addFace(sticker, normalZ);
-    }
+    const corridorZ = Math.sign(spec.outsideZ);
+    const sticker = new THREE.Mesh(
+      new THREE.CircleGeometry(0.08, 28),
+      new THREE.MeshBasicMaterial({ color: COLOR.handle, side: THREE.FrontSide }),
+    );
+    sticker.position.set(closedDirX * leafW * 0.86, leafH * 0.48, corridorZ * 0.012);
+    placeFacing(sticker, corridorZ);
+    addFace(sticker, corridorZ);
   }
 
   if (spec.special) {
