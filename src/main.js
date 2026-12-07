@@ -1704,7 +1704,7 @@ function makeWalkerFigure() {
   const tagTexture = new THREE.CanvasTexture(tagCanvas);
   tagTexture.colorSpace = THREE.SRGBColorSpace;
   const tagMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.16, 0.07),
+    new THREE.PlaneGeometry(0.24, 0.07),
     new THREE.MeshBasicMaterial({ map: tagTexture, transparent: true }),
   );
   tagMesh.position.set(0, 0.9, -0.135);
@@ -1782,7 +1782,20 @@ function placeWalkerGroup() {
   walker.group.traverse((obj) => {
     if (obj.isMesh) obj.visible = showBody;
   });
-  paintHeadTag(walker.group.userData.tag, areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y), walker.building?.kind === 'anchor');
+  paintHeadTag(walker.group.userData.tag, headAreaText(), walker.building?.kind === 'anchor');
+}
+
+function areaInBuilding(building, worldPoint) {
+  building.root.updateWorldMatrix(true, false);
+  const local = worldPoint.clone().applyMatrix4(building.root.matrixWorld.clone().invert());
+  return areaLabel(mx(local.x), local.z, local.y);
+}
+
+function headAreaText() {
+  const here = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+  if (walker.building?.kind !== 'anchor' || !reality) return here;
+  const world = walker.pos.clone().applyMatrix4(walker.building.root.matrixWorld);
+  return `${here}（${areaInBuilding(reality, world)}）`;
 }
 
 function paintHeadTag(tag, text, inAnchor) {
@@ -1793,10 +1806,15 @@ function paintHeadTag(tag, text, inAnchor) {
   ctx.clearRect(0, 0, 256, 128);
   ctx.fillStyle = inAnchor ? 'rgba(184, 90, 40, 0.94)' : 'rgba(26, 82, 120, 0.94)';
   ctx.fillRect(4, 24, 248, 80);
-  ctx.fillStyle = '#f4f8fc';
-  ctx.font = '700 64px sans-serif';
+  ctx.fillStyle = inAnchor ? '#fff4e8' : '#e7f4ff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  let size = 64;
+  ctx.font = `700 ${size}px sans-serif`;
+  while (size > 28 && ctx.measureText(text).width > 236) {
+    size -= 4;
+    ctx.font = `700 ${size}px sans-serif`;
+  }
   ctx.fillText(text, 128, 66);
   tag.texture.needsUpdate = true;
 }
