@@ -641,6 +641,21 @@ body.day #joyBase {
   pointer-events: none;
 }
 
+.walker-warn {
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #c62828;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
 .room-label {
   font-size: 11px;
   line-height: 1.3;

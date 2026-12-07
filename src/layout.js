@@ -34,6 +34,23 @@ export function areaLabel(x, z, y) {
   return '楼外';
 }
 
+// The room or corridor that contains this layout point. Shared edges prefer the corridor.
+export function regionAt(x, z) {
+  if (x < -1e-4 || x > 20 + 1e-4 || z < -1e-4 || z > 15 + 1e-4) return null;
+  const hit = (part) => x >= part.x0 - 1e-4 && x <= part.x1 + 1e-4 && z >= part.z0 - 1e-4 && z <= part.z1 + 1e-4;
+  const strict = (part) => x > part.x0 + 1e-4 && x < part.x1 - 1e-4 && z > part.z0 + 1e-4 && z < part.z1 - 1e-4;
+  const room = ROOMS.find(strict);
+  if (room) return { id: String(room.room), x0: room.x0, x1: room.x1, z0: room.z0, z1: room.z1 };
+  const corridor = CORRIDORS.find(strict);
+  if (corridor) return { id: corridor.id, x0: corridor.x0, x1: corridor.x1, z0: corridor.z0, z1: corridor.z1 };
+  const edgeHall = CORRIDORS.find(hit);
+  if (edgeHall) return { id: edgeHall.id, x0: edgeHall.x0, x1: edgeHall.x1, z0: edgeHall.z0, z1: edgeHall.z1 };
+  const rooms = ROOMS.filter(hit);
+  if (!rooms.length) return null;
+  const last = rooms[rooms.length - 1];
+  return { id: String(last.room), x0: last.x0, x1: last.x1, z0: last.z0, z1: last.z1 };
+}
+
 export function placeSpots() {
   const spots = [];
   for (let floor = 1; floor <= 3; floor += 1) {

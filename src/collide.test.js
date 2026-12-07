@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, slide } from './collide.js';
+import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, slide, stepIntoRegion } from './collide.js';
 
 const room1 = {
   floor: 0,
@@ -18,7 +18,7 @@ test('a closed door blocks its opening and an open door swings clear', () => {
   const open = blockersForFloor(0, [{ ...room1, open: true }]);
   assert.equal(circleHits(15.5, 5.12, open), false);
   assert.equal(circleHits(15, 4.5, open), true);
-  assert.equal(circleHits(15, 4.5, closed), false);
+  assert.equal(circleHits(14.2, 4.5, closed), false);
 });
 
 test('an open sideways door still lets the body through the opening', () => {
@@ -33,6 +33,16 @@ test('an open sideways door still lets the body through the opening', () => {
     z = next.z;
   }
   assert.ok(z < 4.5, `expected to pass the sideways door, still at z=${z}`);
+});
+
+test('a point inside a wall is moved toward the center of that same room', () => {
+  const doorless = stepIntoRegion(5, 2.5, 1, [], { x0: 5, x1: 15, z0: 0, z1: 5 });
+  assert.equal(doorless.moved, true);
+  assert.ok(doorless.x > 5 && doorless.x < 15);
+  assert.ok(doorless.z > 0 && doorless.z < 5);
+  const clear = stepIntoRegion(10, 2.5, 1, [], { x0: 5, x1: 15, z0: 0, z1: 5 });
+  assert.equal(clear.moved, false);
+  assert.equal(clear.x, 10);
 });
 
 test('gravity drops onto the floor underfoot and through empty space', () => {

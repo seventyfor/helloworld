@@ -4,13 +4,13 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, wallMarkX } from './layout.js';
+import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
 import { overlappingRooms, placeName } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { dropTowardFloor, resolveLanding, slide } from './collide.js';
+import { dropTowardFloor, resolveLanding, slide, stepIntoRegion } from './collide.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -28,7 +28,7 @@ const FLOOR_H = 5;
 const FLOORS = 3;
 const DOOR_H = 2.1;
 const SPECIAL_DOOR_H = 5;
-const DOOR_T = 0.1;
+const DOOR_T = 0.004;
 const HANDLE_R = 0.05;
 const LEAF_GAP = 0.02;
 const GATE_W = 2.5;
@@ -315,7 +315,7 @@ function buildShell() {
     addWall(floor, 'x', 0, 0, BUILD_W, y0, y1, gateHole, positions);
     addWall(floor, 'x', BUILD_L, 0, BUILD_W, y0, y1, gateHole, positions);
 
-    if (floor !== 0) addWall(floor, 'x', 5, 0, 5, y0, y1, [], positions);
+    addWall(floor, 'x', 5, 0, 5, y0, y1, [], positions);
     addWall(floor, 'x', 15, 0, 5, y0, y1, [], positions);
     addWall(floor, 'x', 5, 10, 15, y0, y1, [], positions);
     addWall(floor, 'x', 10, 10, 15, y0, y1, [], positions);
@@ -346,7 +346,7 @@ function addSolidStorey(floor, southHoles, northHoles) {
   addVertical(group, zQuads([]), 'z', BUILD_W, pack.wall, pack.wall);
   addVertical(group, xQuads(gate), 'x', 0, pack.wall, pack.wall);
   addVertical(group, xQuads(gate), 'x', BUILD_L, pack.wall, pack.wall);
-  if (floor !== 0) addVertical(group, [[0, y0, 5, y1]], 'x', mx(5), pack.wall, pack.wall);
+  addVertical(group, [[0, y0, 5, y1]], 'x', mx(5), pack.wall, pack.wall);
   addVertical(group, [[0, y0, 5, y1]], 'x', mx(15), pack.wall, pack.wall);
   for (const x of [5, 10, 15]) addVertical(group, [[10, y0, 15, y1]], 'x', mx(x), pack.wall, pack.wall);
   addHorizontal(group, 0, BUILD_L, 0, 5, y0, true, pack.floor);
@@ -771,28 +771,31 @@ function createDoor(floor, room, spec) {
   const mark = `${floor + 1}-${room.room}`;
   const markX = closedDirX * leafW / 2;
   const markY = Math.min(1.4, leafH - 0.35);
+  const faces = [];
+  const addFace = (mesh, normalZ) => {
+    mesh.userData.normalZ = normalZ;
+    mesh.raycast = () => {};
+    leaf.add(mesh);
+    faces.push(mesh);
+  };
   const outMark = makeStamp(mark, 0.4, 0.16);
-  outMark.position.set(markX, markY, spec.outsideZ * (DOOR_T / 2 + 0.02));
+  outMark.position.set(markX, markY, Math.sign(spec.outsideZ) * 0.012);
   placeFacing(outMark, spec.outsideZ);
+  addFace(outMark, Math.sign(spec.outsideZ));
   const inMark = makeStamp(mark, 0.4, 0.16);
-  inMark.position.set(markX, markY, -spec.outsideZ * (DOOR_T / 2 + 0.02));
+  inMark.position.set(markX, markY, -Math.sign(spec.outsideZ) * 0.012);
   placeFacing(inMark, -spec.outsideZ);
-  leaf.add(outMark, inMark);
+  addFace(inMark, -Math.sign(spec.outsideZ));
+  record.faces = faces;
 
   if (spec.handle) {
-    const handle = new THREE.Mesh(
-      new THREE.SphereGeometry(HANDLE_R, 18, 14),
-      new THREE.MeshStandardMaterial({ color: COLOR.handle, roughness: 0.38, metalness: 0.18 }),
-    );
-    handle.position.set(
-      closedDirX * leafW,
-      leafH / 2,
-      spec.outsideZ * (DOOR_T / 2),
-    );
-    handle.userData = { type: 'door', door: record };
-    markVisual(handle);
-    leaf.add(handle);
-    pickList.push(handle);
+    const stickerMat = new THREE.MeshBasicMaterial({ color: COLOR.handle, side: THREE.DoubleSide });
+    for (const normalZ of [1, -1]) {
+      const sticker = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.22), stickerMat);
+      sticker.position.set(closedDirX * leafW * 0.86, leafH * 0.48, normalZ * 0.01);
+      if (normalZ < 0) sticker.rotation.y = Math.PI;
+      addFace(sticker, normalZ);
+    }
   }
 
   if (spec.special) {
@@ -847,20 +850,25 @@ function createDoor(floor, room, spec) {
 
   pivot.userData.openAngle = openAngle;
   active.doors.push(record);
-  applyDoorThickness(record);
+  refreshDoorFaces(record);
   return record;
 }
 
-function applyDoorThickness(door) {
-  if (!door.leaf) return;
-  if (!door.open) {
-    door.leaf.scale.z = 0.001;
-    door.leaf.position.z = 0;
-    return;
+function refreshDoorFaces(door) {
+  if (door.leaf) {
+    door.leaf.scale.set(1, 1, 1);
+    const intoRoom = Math.sign(Math.sin(door.openAngle) * door.closedDirX) || 1;
+    door.leaf.position.z = door.open ? intoRoom * 0.012 : 0;
   }
-  door.leaf.scale.z = 1;
-  const intoRoom = Math.sign(Math.sin(door.openAngle) * door.closedDirX) || 1;
-  door.leaf.position.z = intoRoom * (DOOR_T / 2);
+  for (const mesh of door.faces || []) {
+    if (!door.open) {
+      mesh.visible = true;
+      continue;
+    }
+    const worldX = mesh.userData.normalZ * Math.sin(door.openAngle);
+    const facesNeighbor = worldX * -door.closedDirX > 0.02;
+    mesh.visible = !facesNeighbor;
+  }
 }
 
 function specialDoor(b) {
@@ -1001,7 +1009,7 @@ function makeAnchor() {
 function setDoorOpen(door, open) {
   door.open = open;
   door.pivot.rotation.y = open ? door.openAngle : 0;
-  applyDoorThickness(door);
+  refreshDoorFaces(door);
   const btn = door.button;
   if (btn) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
@@ -1710,10 +1718,27 @@ function makeWalkerFigure() {
     text: '',
     anchor: false,
   };
+  const warnEl = document.createElement('div');
+  warnEl.className = 'walker-warn';
+  const warn = new CSS2DObject(warnEl);
+  warn.position.set(0, 1.12, 0);
+  warn.center.set(0.5, 1);
+  warn.visible = false;
+  warn.raycast = () => {};
+  group.add(warn);
+  group.userData.warn = warn;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat };
   group.visible = false;
   return group;
+}
+
+function showHeadWarning(text) {
+  const warn = walker?.group?.userData?.warn;
+  if (!warn) return;
+  warn.element.textContent = text;
+  warn.visible = true;
+  walker.warnUntil = performance.now() + 1500;
 }
 
 function applyWalkerOutfit() {
@@ -1924,10 +1949,21 @@ function switchWalkerBuilding(kind) {
   const inv = next.root.matrixWorld.clone().invert();
   const local = world.clone().applyMatrix4(inv);
   const landing = resolveLanding(local.x, local.z, local.y);
-  if (!landing.ok) {
-    setStatus('此处危险，切换后会掉出建筑外，已取消');
+  const region = landing.ok ? regionAt(mx(landing.x), landing.z) : null;
+  if (!landing.ok || !region) {
+    showHeadWarning('此处危险，不能闪现');
+    setStatus('此处危险，对应位置在建筑外，已取消闪现');
     return;
   }
+  const floor = Math.max(0, Math.min(2, Math.round(Math.min(landing.y, 10) / 5)));
+  const settled = stepIntoRegion(landing.x, landing.z, floor, next.doors, {
+    x0: mx(region.x1),
+    x1: mx(region.x0),
+    z0: region.z0,
+    z1: region.z1,
+  });
+  landing.x = settled.x;
+  landing.z = settled.z;
   const up = new THREE.Vector3(0, 1, 0).transformDirection(next.root.matrixWorld);
   let flat = worldForward.clone().addScaledVector(up, -worldForward.dot(up));
   if (flat.lengthSq() < 1e-6) {
@@ -2029,6 +2065,11 @@ function keyboardAxes() {
 }
 
 function stepWalker(dt) {
+  if (walker.warnUntil && performance.now() >= walker.warnUntil) {
+    const warn = walker.group.userData.warn;
+    if (warn) warn.visible = false;
+    walker.warnUntil = 0;
+  }
   if (walker.view === 'god') walker.yaw = godViewYaw();
   const keys = keyboardAxes();
   let axisX = joy.x + keys.x;

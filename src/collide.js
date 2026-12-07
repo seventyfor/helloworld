@@ -84,8 +84,8 @@ export function blockersForFloor(floor, doors) {
     }
   }
 
-  if (floor !== 0) pushSeg(segs, 15, 0, 15, 5);
   pushSeg(segs, 5, 0, 5, 5);
+  pushSeg(segs, 15, 0, 15, 5);
   for (const x of [15, 10, 5]) pushSeg(segs, x, 10, x, 15);
   return segs;
 }
@@ -102,6 +102,26 @@ export function dropTowardFloor(y, inside, dt, gravity = 12) {
   if (support === null) return Math.max(-30, fall);
   if (y <= support + 0.02) return support;
   return Math.max(support, fall);
+}
+
+// If the feet land in a wall, walk them toward the center of that same region only.
+export function stepIntoRegion(x, z, floor, doors, bounds) {
+  const cx = (bounds.x0 + bounds.x1) / 2;
+  const cz = (bounds.z0 + bounds.z1) / 2;
+  const segs = blockersForFloor(floor, doors);
+  const inside = (px, pz) => (
+    px >= Math.min(bounds.x0, bounds.x1) - 1e-4
+    && px <= Math.max(bounds.x0, bounds.x1) + 1e-4
+    && pz >= bounds.z0 - 1e-4
+    && pz <= bounds.z1 + 1e-4
+  );
+  if (inside(x, z) && !circleHits(x, z, segs)) return { x, z, moved: false };
+  for (let t = 0.08; t <= 1.001; t += 0.08) {
+    const nx = x + (cx - x) * t;
+    const nz = z + (cz - z) * t;
+    if (inside(nx, nz) && !circleHits(nx, nz, segs)) return { x: nx, z: nz, moved: true };
+  }
+  return { x: cx, z: cz, moved: true };
 }
 
 export function slide(x, z, dx, dz, floor, doors) {
