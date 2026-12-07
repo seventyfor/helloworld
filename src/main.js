@@ -6,7 +6,9 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { ROOMS, doorPlacement } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
-import { overlapGeometry } from './overlap.js';
+import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
+import { figureParts } from './figure.js';
+import { overlappingRooms } from './rooms.js';
 
 // West x=0 → East x=20, South z=0 → North z=15, up +Y.
 // Left = west, right = east. Top-down: up = north.
@@ -736,6 +738,7 @@ function buildDoorsAndLabels(makeButtons) {
         obj,
         building: active,
         floor,
+        room: room.room,
         center,
         x0: rx0,
         x1: rx1,
@@ -793,10 +796,19 @@ function addGate(x, floor) {
   active.floorGroups[floor].add(group);
 }
 
-const markerGeo = new THREE.SphereGeometry(0.16, 20, 16);
-const haloGeo = new THREE.SphereGeometry(0.22, 20, 16);
+const figureGeos = new Map();
+function figureGeometry(part) {
+  const cached = figureGeos.get(part.name);
+  if (cached) return cached;
+  const geo = part.kind === 'sphere'
+    ? new THREE.SphereGeometry(part.r, 18, 14)
+    : new THREE.BoxGeometry(part.hx * 2, part.hy * 2, part.hz * 2);
+  figureGeos.set(part.name, geo);
+  return geo;
+}
+
 const markers = new Map();
-let markMode = 'mark';
+let markMode = 'off';
 let markColor = '#ff3b30';
 
 function markerKey(building, floor, room) { return `${building.kind}-${floor}-${room}`; }
@@ -805,12 +817,14 @@ function removeMarker(building, floor, room, silent) {
   const key = markerKey(building, floor, room);
   const group = markers.get(key);
   if (!group) return false;
+  const material = group.children[0]?.material;
   group.parent.remove(group);
+  material?.dispose();
   markers.delete(key);
   for (let i = pickList.length - 1; i >= 0; i -= 1) {
     if (pickList[i].userData.key === key) pickList.splice(i, 1);
   }
-  if (!silent) setStatus(`已擦除${buildingName(building)} ${floor + 1}-${room} 中心标记`);
+  if (!silent) setStatus(`已擦除${buildingName(building)} ${floor + 1}-${room} 的人偶`);
   return true;
 }
 
@@ -820,29 +834,29 @@ function setMarker(building, floor, room, color) {
   const group = new THREE.Group();
   group.position.set(
     mx((def.x0 + def.x1) / 2),
-    floor * FLOOR_H + FLOOR_H / 2,
+    floor * FLOOR_H,
     (def.z0 + def.z1) / 2,
   );
-  const halo = new THREE.Mesh(
-    haloGeo,
-    new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }),
-  );
-  halo.renderOrder = 998;
-  const dot = new THREE.Mesh(
-    markerGeo,
-    new THREE.MeshBasicMaterial({ color, depthTest: false }),
-  );
-  dot.renderOrder = 999;
+  group.rotation.y = def.side === 'south' ? 0 : Math.PI;
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.55,
+    metalness: 0.04,
+  });
   const key = markerKey(building, floor, room);
-  halo.userData = { type: 'marker', floor, room, key, building };
-  dot.userData = { type: 'marker', floor, room, key, building };
-  group.add(halo, dot);
+  const info = { type: 'marker', floor, room, key, building };
+  for (const part of figureParts()) {
+    const mesh = new THREE.Mesh(figureGeometry(part), material);
+    mesh.position.set(part.x, part.y, part.z);
+    mesh.userData = info;
+    group.add(mesh);
+    pickList.push(mesh);
+  }
   markVisual(group);
   group.visible = visibleFloors.has(floor);
   building.floorGroups[floor].add(group);
   markers.set(key, group);
-  pickList.push(halo, dot);
-  setStatus(`已在${buildingName(building)} ${floor + 1}-${room} 中心打上标记`);
+  setStatus(`已在${buildingName(building)} ${floor + 1}-${room} 地板上放了一位 1.9 米的人偶`);
 }
 
 function clearMarkers() {
@@ -851,7 +865,7 @@ function clearMarkers() {
     const building = buildings.find((b) => b.kind === kind);
     if (building) removeMarker(building, Number(f), Number(r), true);
   }
-  setStatus('已擦除全部中心标记');
+  setStatus('已擦除全部人偶');
 }
 
 const grid = new THREE.GridHelper(40, 40, 0x2c4154, 0x1b2a38);
@@ -968,6 +982,15 @@ resize();
 const resizeObserver = new ResizeObserver(resize);
 resizeObserver.observe(viewport);
 
+let overlapOnly = false;
+let overlapRoomKeys = null;
+
+function roomLabelShown(building, item) {
+  if (!overlapOnly || !anchor) return true;
+  if (!overlapRoomKeys) return false;
+  return overlapRoomKeys.has(`${building.kind}-${item.floor}-${item.room}`);
+}
+
 const _camLocal = new THREE.Vector3();
 function updateLabels() {
   for (const b of buildings) {
@@ -975,7 +998,9 @@ function updateLabels() {
     _camLocal.copy(camera.position);
     b.root.worldToLocal(_camLocal);
     for (const item of b.labels) {
-      if (!visibleFloors.has(item.floor)) continue;
+      const shown = visibleFloors.has(item.floor) && roomLabelShown(b, item);
+      item.obj.visible = shown;
+      if (!shown) continue;
       const dx = _camLocal.x - item.center.x;
       const dz = _camLocal.z - item.center.z;
       const len = Math.hypot(dx, dz) || 1;
@@ -1066,11 +1091,14 @@ function rayBox(origin, dir, x0, x1, y0, y1, z0, z1) {
 
 const _markerPoint = new THREE.Vector3();
 function markerUnderCursor(event) {
+  if (markMode === 'off') return null;
   const rect = renderer.domElement.getBoundingClientRect();
   let best = null;
   for (const group of markers.values()) {
     if (!isShown(group)) continue;
-    group.getWorldPosition(_markerPoint);
+    group.updateWorldMatrix(true, false);
+    _markerPoint.set(0, 1.05, 0);
+    group.localToWorld(_markerPoint);
     _markerPoint.project(camera);
     if (_markerPoint.z < -1 || _markerPoint.z > 1) continue;
     const sx = (_markerPoint.x * 0.5 + 0.5) * rect.width + rect.left;
@@ -1092,7 +1120,11 @@ function pickPointer(event) {
   ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
-  const hits = raycaster.intersectObjects(pickList, false).filter((h) => isShown(h.object));
+  const hits = raycaster.intersectObjects(pickList, false).filter((h) => {
+    if (!isShown(h.object)) return false;
+    if (markMode === 'off' && h.object.userData.type === 'marker') return false;
+    return true;
+  });
   const roomHit = roomAlongRay(raycaster.ray);
   let chosen = null;
   if (roomHit) {
@@ -1137,7 +1169,7 @@ function activatePick(result) {
       return;
     }
   }
-  if (!roomHit) return;
+  if (!roomHit || markMode === 'off') return;
   const who = buildingName(roomHit.building);
   if (markMode === 'erase') {
     const removed = removeMarker(roomHit.building, roomHit.floor, roomHit.room);
@@ -1218,15 +1250,15 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     renderer.domElement.style.cursor = 'pointer';
     if (type === 'wheel') setStatus(`${buildingName(door.building)}方向盘：点击切换箭头向上 / 朝东`);
     else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开 90°'}`);
-    else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 标记，点击擦除`);
+    else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
     return;
   }
-  if (roomHit) {
+  if (roomHit && markMode !== 'off') {
     renderer.domElement.style.cursor = 'pointer';
     const who = buildingName(roomHit.building);
     setStatus(markMode === 'erase'
-      ? `${who} ${roomHit.floor + 1}-${roomHit.room}：点击擦除中心标记`
-      : `${who} ${roomHit.floor + 1}-${roomHit.room}：点击在中心放置标记`);
+      ? `${who} ${roomHit.floor + 1}-${roomHit.room}：点击擦除人偶`
+      : `${who} ${roomHit.floor + 1}-${roomHit.room}：点击在地板放置人偶`);
     return;
   }
   renderer.domElement.style.cursor = 'grab';
@@ -1334,15 +1366,31 @@ flyHold.addEventListener('pointerup', releaseFlyButton);
 flyHold.addEventListener('pointercancel', releaseFlyButton);
 document.getElementById('overlap').addEventListener('change', (event) => {
   showOverlap = event.target.checked;
-  setStatus(showOverlap ? '重叠区域单独显示，并用光影表示体积' : '已关闭重叠区域');
+  setStatus(showOverlap ? '重叠区域用光影显示' : '已关闭重叠光影');
+});
+function setOverlapOnly(on) {
+  overlapOnly = on;
+  clipKey = '';
+  document.getElementById('overlapOnly').checked = on;
+  document.getElementById('overlapOnlyBtn').classList.toggle('active', on);
+  document.getElementById('overlapOnlyBtn').setAttribute('aria-pressed', on ? 'true' : 'false');
+  setStatus(on ? '只显示两栋建筑重叠的部分，其余已隐藏' : '已恢复显示整栋建筑');
+}
+document.getElementById('overlapOnly').addEventListener('change', (event) => {
+  setOverlapOnly(event.target.checked);
+});
+document.getElementById('overlapOnlyBtn').addEventListener('click', () => {
+  setOverlapOnly(!overlapOnly);
 });
 document.getElementById('makeAnchor').addEventListener('click', makeAnchor);
 document.getElementById('removeAnchor').addEventListener('click', removeAnchor);
 document.getElementById('realColor').addEventListener('input', (event) => {
   setBuildingColor(reality, event.target.value);
+  document.getElementById('realPip').style.background = event.target.value;
 });
 document.getElementById('anchorColor').addEventListener('input', (event) => {
   setBuildingColor(anchor, event.target.value);
+  document.getElementById('anchorPip').style.background = event.target.value;
 });
 document.getElementById('themeNight').addEventListener('click', () => applyTheme('night'));
 document.getElementById('themeDay').addEventListener('click', () => applyTheme('day'));
@@ -1365,11 +1413,7 @@ for (const color of PALETTE) {
     markColor = color;
     colorPicker.value = color;
     paintPalette();
-    if (markMode !== 'mark') {
-      markMode = 'mark';
-      document.getElementById('modeMark').classList.add('active');
-      document.getElementById('modeErase').classList.remove('active');
-    }
+    setMarkMode('mark');
   });
   paletteEl.appendChild(btn);
 }
@@ -1378,17 +1422,23 @@ colorPicker.addEventListener('input', () => {
   markColor = colorPicker.value;
   paintPalette();
 });
+function setMarkMode(mode) {
+  markMode = mode;
+  for (const id of ['modeOff', 'modeMark', 'modeErase']) {
+    document.getElementById(id).classList.toggle('active', id === `mode${mode === 'off' ? 'Off' : mode === 'mark' ? 'Mark' : 'Erase'}`);
+  }
+}
+document.getElementById('modeOff').addEventListener('click', () => {
+  setMarkMode('off');
+  setStatus('人偶标记已关闭。点击房间不会再放置或擦除');
+});
 document.getElementById('modeMark').addEventListener('click', () => {
-  markMode = 'mark';
-  document.getElementById('modeMark').classList.add('active');
-  document.getElementById('modeErase').classList.remove('active');
-  setStatus('放置模式：点击房间，在中心打点');
+  setMarkMode('mark');
+  setStatus('放置模式：点击房间，在地板中央放一个 1.9 米的人偶');
 });
 document.getElementById('modeErase').addEventListener('click', () => {
-  markMode = 'erase';
-  document.getElementById('modeErase').classList.add('active');
-  document.getElementById('modeMark').classList.remove('active');
-  setStatus('擦除模式：点击房间或圆点即可擦掉');
+  setMarkMode('erase');
+  setStatus('擦除模式：点击房间或人偶即可擦掉');
 });
 document.getElementById('clearMarkers').addEventListener('click', clearMarkers);
 
@@ -1406,6 +1456,90 @@ function paintGrid(centerHex, otherHex) {
 }
 
 let showOverlap = false;
+let clipKey = '';
+let pairKey = '';
+
+function matrixKey() {
+  reality.root.updateWorldMatrix(true, false);
+  anchor.root.updateWorldMatrix(true, false);
+  return `${reality.root.matrixWorld.elements.join(',')}|${anchor.root.matrixWorld.elements.join(',')}`;
+}
+
+function renderPairTable(rows) {
+  const body = document.getElementById('pairBody');
+  const empty = document.getElementById('pairEmpty');
+  const count = document.getElementById('pairCount');
+  document.getElementById('realPip').style.background = document.getElementById('realColor').value;
+  document.getElementById('anchorPip').style.background = document.getElementById('anchorColor').value;
+  if (!anchor) {
+    body.replaceChildren();
+    empty.hidden = false;
+    empty.textContent = '复制锚定建筑后，这里列出两边重叠的房间。';
+    count.textContent = '';
+    return;
+  }
+  if (!rows || !rows.length) {
+    body.replaceChildren();
+    empty.hidden = false;
+    empty.textContent = '当前没有重叠的房间。';
+    count.textContent = '0 对';
+    return;
+  }
+  empty.hidden = true;
+  count.textContent = `${rows.length} 对`;
+  const frag = document.createDocumentFragment();
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    const real = document.createElement('td');
+    real.className = 'tag-real';
+    real.textContent = `${row.realFloor} 层 ${row.realRoom} 号`;
+    const other = document.createElement('td');
+    other.className = 'tag-anchor';
+    other.textContent = `${row.anchorFloor} 层 ${row.anchorRoom} 号`;
+    const extent = document.createElement('td');
+    extent.className = row.full ? 'tag-full' : 'tag-part';
+    extent.textContent = row.full ? '整间' : '部分';
+    tr.append(real, other, extent);
+    frag.append(tr);
+  }
+  body.replaceChildren(frag);
+}
+
+function updatePairs() {
+  if (!anchor || !reality) {
+    if (pairKey !== 'none') {
+      pairKey = 'none';
+      overlapRoomKeys = null;
+      renderPairTable(null);
+    }
+    return;
+  }
+  const key = matrixKey();
+  if (key === pairKey) return;
+  pairKey = key;
+  const rows = overlappingRooms(reality.root.matrixWorld, anchor.root.matrixWorld);
+  overlapRoomKeys = new Set();
+  for (const row of rows) {
+    overlapRoomKeys.add(row.keyReal);
+    overlapRoomKeys.add(row.keyAnchor);
+  }
+  renderPairTable(rows);
+}
+
+function syncClip() {
+  if (!overlapOnly || !anchor || !reality) {
+    if (renderer.clippingPlanes.length) renderer.clippingPlanes = [];
+    clipKey = '';
+    return;
+  }
+  const key = matrixKey();
+  if (key === clipKey && renderer.clippingPlanes.length === 12) return;
+  clipKey = key;
+  renderer.clippingPlanes = [
+    ...inwardPlanes(reality.root.matrixWorld, BUILDING_MIN, BUILDING_MAX),
+    ...inwardPlanes(anchor.root.matrixWorld, BUILDING_MIN, BUILDING_MAX),
+  ];
+}
 const overlapScene = new THREE.Scene();
 overlapScene.add(new THREE.HemisphereLight(0xdde7f0, 0x2a3542, 0.85));
 const overlapSun = new THREE.DirectionalLight(0xffffff, 1.55);
@@ -1567,9 +1701,11 @@ function frame() {
     controls.target.addScaledVector(flyDir, step);
   }
   controls.update();
+  updateOverlap();
+  updatePairs();
+  syncClip();
   updateLabels();
   updateCompass();
-  updateOverlap();
   renderer.clear(true, true, true);
   if (occlusionOn) {
     camera.layers.set(1);
@@ -1608,6 +1744,9 @@ if (import.meta.env.DEV) {
     setDoorOpen,
     makeAnchor,
     doorPlacement,
+    setMarker,
+    get markMode() { return markMode; },
+    get clipCount() { return renderer.clippingPlanes.length; },
     get camera() { return camera.position.toArray(); },
     get target() { return controls.target.toArray(); },
   };

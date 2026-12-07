@@ -1,20 +1,9 @@
 import * as THREE from 'three';
 
-const L = 20;
-const H = 15;
-const W = 15;
 const EPS = 1e-5;
 
-const LOCAL = [
-  new THREE.Vector3(0, 0, 0),
-  new THREE.Vector3(L, 0, 0),
-  new THREE.Vector3(L, H, 0),
-  new THREE.Vector3(0, H, 0),
-  new THREE.Vector3(0, 0, W),
-  new THREE.Vector3(L, 0, W),
-  new THREE.Vector3(L, H, W),
-  new THREE.Vector3(0, H, W),
-];
+export const BUILDING_MIN = [0, 0, 0];
+export const BUILDING_MAX = [20, 15, 15];
 
 const FACES = [
   [0, 1, 2, 3],
@@ -29,8 +18,74 @@ function q(n) {
   return Math.round(n * 1e3);
 }
 
-function worldCorners(matrix) {
-  return LOCAL.map((p) => p.clone().applyMatrix4(matrix));
+export function worldBoxCorners(matrix, min = BUILDING_MIN, max = BUILDING_MAX) {
+  const [x0, y0, z0] = min;
+  const [x1, y1, z1] = max;
+  return [
+    new THREE.Vector3(x0, y0, z0),
+    new THREE.Vector3(x1, y0, z0),
+    new THREE.Vector3(x1, y1, z0),
+    new THREE.Vector3(x0, y1, z0),
+    new THREE.Vector3(x0, y0, z1),
+    new THREE.Vector3(x1, y0, z1),
+    new THREE.Vector3(x1, y1, z1),
+    new THREE.Vector3(x0, y1, z1),
+  ].map((corner) => corner.applyMatrix4(matrix));
+}
+
+function axesOf(corners) {
+  return [
+    corners[1].clone().sub(corners[0]).normalize(),
+    corners[3].clone().sub(corners[0]).normalize(),
+    corners[4].clone().sub(corners[0]).normalize(),
+  ];
+}
+
+export function obbIntersects(a, b) {
+  const axesA = axesOf(a);
+  const axesB = axesOf(b);
+  const axes = [...axesA, ...axesB];
+  for (const axisA of axesA) {
+    for (const axisB of axesB) {
+      const cross = new THREE.Vector3().crossVectors(axisA, axisB);
+      if (cross.lengthSq() > 1e-8) axes.push(cross.normalize());
+    }
+  }
+  for (const axis of axes) {
+    let a0 = Infinity;
+    let a1 = -Infinity;
+    let b0 = Infinity;
+    let b1 = -Infinity;
+    for (const corner of a) {
+      const d = corner.dot(axis);
+      if (d < a0) a0 = d;
+      if (d > a1) a1 = d;
+    }
+    for (const corner of b) {
+      const d = corner.dot(axis);
+      if (d < b0) b0 = d;
+      if (d > b1) b1 = d;
+    }
+    if (a1 < b0 - 1e-4 || b1 < a0 - 1e-4) return false;
+  }
+  return true;
+}
+
+export function meshVolume(positions) {
+  let volume = 0;
+  for (let i = 0; i < positions.length; i += 9) {
+    const ax = positions[i];
+    const ay = positions[i + 1];
+    const az = positions[i + 2];
+    const bx = positions[i + 3];
+    const by = positions[i + 4];
+    const bz = positions[i + 5];
+    const cx = positions[i + 6];
+    const cy = positions[i + 7];
+    const cz = positions[i + 8];
+    volume += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+  }
+  return Math.abs(volume) / 6;
 }
 
 function outwardPlanes(corners) {
@@ -90,10 +145,17 @@ function cleanPolygon(poly) {
   return clean;
 }
 
-// Intersection of the two building boxes. Positions are in world space.
-export function overlapGeometry(matrixA, matrixB) {
-  const planesA = outwardPlanes(worldCorners(matrixA));
-  const planesB = outwardPlanes(worldCorners(matrixB));
+export function inwardPlanes(matrix, min = BUILDING_MIN, max = BUILDING_MAX) {
+  return outwardPlanes(worldBoxCorners(matrix, min, max)).map((plane) => {
+    const next = new THREE.Plane();
+    next.setFromNormalAndCoplanarPoint(plane.normal.clone().negate(), plane.point);
+    return next;
+  });
+}
+
+export function intersectOrientedBoxes(matrixA, minA, maxA, matrixB, minB, maxB) {
+  const planesA = outwardPlanes(worldBoxCorners(matrixA, minA, maxA));
+  const planesB = outwardPlanes(worldBoxCorners(matrixB, minB, maxB));
   const seen = new Set();
   const edgeSeen = new Set();
   const positions = [];
@@ -143,7 +205,12 @@ export function overlapGeometry(matrixA, matrixB) {
   for (const plane of planesA) emit(clipToPlanes(plane.pts, planesB), plane.normal);
   for (const plane of planesB) emit(clipToPlanes(plane.pts, planesA), plane.normal);
   if (positions.length < 9) return null;
-  return { positions, normals, edges };
+  return { positions, normals, edges, volume: meshVolume(positions) };
+}
+
+// Intersection of the two building boxes. Positions are in world space.
+export function overlapGeometry(matrixA, matrixB) {
+  return intersectOrientedBoxes(matrixA, BUILDING_MIN, BUILDING_MAX, matrixB, BUILDING_MIN, BUILDING_MAX);
 }
 
 export function boundsOf(positions) {

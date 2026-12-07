@@ -69,22 +69,24 @@
           <button type="button" id="makeAnchor">复制锚定建筑</button>
           <button type="button" id="removeAnchor" disabled>移除锚定</button>
         </div>
-        <label class="check"><input type="checkbox" id="overlap" /> 单独显示重叠区域（空间光影）</label>
+        <label class="check"><input type="checkbox" id="overlap" /> 重叠区域光影</label>
+        <label class="check"><input type="checkbox" id="overlapOnly" /> 只显示重叠区域，隐藏其余</label>
         <p class="hint">锚定建筑复制后固定不动。两边 1-2 门上的箭头会贴在同一位置，朝向相同，正反面也相同。任意一边的门或箭头一变，现实建筑会马上转过去重新贴合。两栋重合时按住 Shift 再点击，选中的是锚定建筑。</p>
       </section>
 
       <section>
-        <h2>房间中心标记</h2>
+        <h2>房间人偶</h2>
         <div class="color-line">
-          <input type="color" id="colorPicker" value="#ff3b30" aria-label="标记颜色" />
+          <input type="color" id="colorPicker" value="#ff3b30" aria-label="人偶颜色" />
           <div class="colors" id="palette"></div>
         </div>
         <div class="row">
-          <button type="button" id="modeMark" class="active">放置</button>
+          <button type="button" id="modeOff" class="active">关闭</button>
+          <button type="button" id="modeMark">放置</button>
           <button type="button" id="modeErase">擦除</button>
           <button type="button" id="clearMarkers">全部擦除</button>
         </div>
-        <p class="hint">点击房间，圆点打在该房间中心。再点圆点即可擦掉，也可以切换到擦除后点房间。</p>
+        <p class="hint">默认关闭，点击房间不会放人偶。打开放置后，人偶站在该房间地板中央，高约 1.9 米，面向走廊。点人偶或切到擦除可去掉。</p>
       </section>
 
       <section>
@@ -99,7 +101,7 @@
         </ul>
       </section>
 
-      <p id="status">就绪。拖拽旋转，点击房门或房间。</p>
+      <p id="status">就绪。拖拽旋转，点击房门。人偶标记默认关闭。</p>
 
       <details>
         <summary>尺寸与约定</summary>
@@ -128,12 +130,34 @@
         </div>
         <p id="flyHint">按住画面或「前进」沿视线移动。拖拽旋转，滚轮缩放，右键或双指平移。</p>
       </div>
-      <div id="compass" title="北向指示">
-        <div id="rose">
-          <span class="n">北</span>
-          <span class="e">东</span>
-          <span class="s">南</span>
-          <span class="w">西</span>
+      <div id="sideStack">
+        <section id="pairPanel" aria-label="重叠房间对应">
+          <header class="pair-head">
+            <h2>重叠房间</h2>
+            <button type="button" id="overlapOnlyBtn">只看重叠</button>
+            <span id="pairCount"></span>
+          </header>
+          <div class="pair-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th><i id="realPip" class="pip"></i>现实</th>
+                  <th><i id="anchorPip" class="pip"></i>锚定</th>
+                  <th>程度</th>
+                </tr>
+              </thead>
+              <tbody id="pairBody"></tbody>
+            </table>
+          </div>
+          <p id="pairEmpty">复制锚定建筑后，这里列出两边重叠的房间。</p>
+        </section>
+        <div id="compass" title="北向指示">
+          <div id="rose">
+            <span class="n">北</span>
+            <span class="e">东</span>
+            <span class="s">南</span>
+            <span class="w">西</span>
+          </div>
         </div>
       </div>
       <div id="scalebar">网格 1 米</div>

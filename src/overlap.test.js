@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { boundsOf, overlapGeometry } from './overlap.js';
+import { boundsOf, inwardPlanes, overlapGeometry } from './overlap.js';
 
 function matrixAt(x, y, z, rotationY = 0) {
   const matrix = new THREE.Matrix4();
@@ -14,6 +14,7 @@ function matrixAt(x, y, z, rotationY = 0) {
 test('identical buildings overlap as the whole box', () => {
   const hit = overlapGeometry(new THREE.Matrix4(), new THREE.Matrix4());
   assert.ok(hit);
+  assert.ok(Math.abs(hit.volume - 20 * 15 * 15) < 2);
   const box = boundsOf(hit.positions);
   assert.ok(Math.abs(box.min.x) < 1e-3);
   assert.ok(Math.abs(box.max.x - 20) < 1e-3);
@@ -34,6 +35,14 @@ test('a 10 metre shift keeps the overlapping half', () => {
   assert.ok(Math.abs(box.min.x - 10) < 1e-2);
   assert.ok(Math.abs(box.max.x - 20) < 1e-2);
   assert.ok(box.max.y - box.min.y > 14);
+});
+
+test('inward planes keep the building center and reject the outside', () => {
+  const planes = inwardPlanes(new THREE.Matrix4());
+  const center = new THREE.Vector3(10, 7.5, 7.5);
+  const outside = new THREE.Vector3(-5, 7.5, 7.5);
+  assert.ok(planes.every((plane) => plane.distanceToPoint(center) > -1e-4));
+  assert.ok(planes.some((plane) => plane.distanceToPoint(outside) < -0.1));
 });
 
 test('a rotated building still reports an overlap', () => {
