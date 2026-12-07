@@ -1717,12 +1717,19 @@ function paintHeadTag(tag, text, inAnchor) {
   tag.texture.needsUpdate = true;
 }
 
+function godViewYaw() {
+  const dir = lookLocal(walker.orbitYaw || 0, walker.orbitPitch ?? -0.28);
+  if (dir.x * dir.x + dir.z * dir.z < 1e-6) return walker.yaw;
+  return Math.atan2(-dir.x, dir.z);
+}
+
 function syncWalkerCamera() {
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
+  if (walker.view === 'god') walker.yaw = godViewYaw();
   placeWalkerGroup();
   if (walker.view === 'god') {
-    const orbitYaw = walker.yaw;
+    const orbitYaw = walker.orbitYaw || 0;
     const orbitPitch = walker.orbitPitch ?? -0.28;
     const dir = lookLocal(orbitYaw, orbitPitch);
     const focus = walker.pos.clone();
@@ -1764,7 +1771,7 @@ function enterWalker() {
       pos: new THREE.Vector3(),
       yaw: spot.yaw,
       pitch: 0,
-      orbitYaw: 0,
+      orbitYaw: spot.yaw,
       orbitPitch: -0.28,
       eye: EYE_HEIGHT,
       pose: 'stand',
@@ -1776,6 +1783,7 @@ function enterWalker() {
   walker.building = building;
   walker.view = 'first';
   walker.yaw = spot.yaw;
+  walker.orbitYaw = spot.yaw;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
@@ -1831,6 +1839,7 @@ function teleportWalker(value) {
   if (!spot) return;
   walker.pos.set(mx(spot.x), (spot.floor - 1) * FLOOR_H, spot.z);
   walker.yaw = spot.yaw;
+  walker.orbitYaw = spot.yaw;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
@@ -1871,6 +1880,7 @@ function switchWalkerBuilding(kind) {
   localForward.y = 0;
   walker.pos.set(landing.x, landing.y, landing.z);
   if (localForward.lengthSq() > 1e-6) walker.yaw = Math.atan2(-localForward.x, localForward.z);
+  walker.orbitYaw = walker.yaw;
   walker.pitch = 0;
   walker.gait = 0;
   walker.building = next;
@@ -1909,6 +1919,7 @@ function applyShownBuildings() {
 
 function setWalkerView(view) {
   if (!walker) return;
+  if (view === 'god') walker.orbitYaw = walker.yaw;
   walker.view = view;
   document.getElementById('viewFirst').classList.toggle('active', view === 'first');
   document.getElementById('viewGod').classList.toggle('active', view === 'god');
@@ -1962,6 +1973,7 @@ function keyboardAxes() {
 }
 
 function stepWalker(dt) {
+  if (walker.view === 'god') walker.yaw = godViewYaw();
   const keys = keyboardAxes();
   let axisX = joy.x + keys.x;
   let axisY = joy.y + keys.y;
@@ -2048,9 +2060,14 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     pointerDown.moved = true;
     pointerDown.x = event.clientX;
     pointerDown.y = event.clientY;
-    walker.yaw += dx * 0.0045;
-    if (walker.view === 'god') walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
-    else walker.pitch -= dy * 0.0035;
+    if (walker.view === 'god') {
+      walker.orbitYaw = (walker.orbitYaw || 0) + dx * 0.0045;
+      walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
+      walker.yaw = godViewYaw();
+    } else {
+      walker.yaw += dx * 0.0045;
+      walker.pitch -= dy * 0.0035;
+    }
     return;
   }
   if (event.buttons) return;
@@ -2219,8 +2236,16 @@ function setRealMode(on) {
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
-document.getElementById('turnLeft').addEventListener('click', () => { if (walker) walker.yaw -= Math.PI / 2; });
-document.getElementById('turnRight').addEventListener('click', () => { if (walker) walker.yaw += Math.PI / 2; });
+document.getElementById('turnLeft').addEventListener('click', () => {
+  if (!walker) return;
+  if (walker.view === 'god') walker.orbitYaw = (walker.orbitYaw || 0) - Math.PI / 2;
+  else walker.yaw -= Math.PI / 2;
+});
+document.getElementById('turnRight').addEventListener('click', () => {
+  if (!walker) return;
+  if (walker.view === 'god') walker.orbitYaw = (walker.orbitYaw || 0) + Math.PI / 2;
+  else walker.yaw += Math.PI / 2;
+});
 document.getElementById('poseStand').addEventListener('click', () => setPose('stand'));
 document.getElementById('poseBack').addEventListener('click', () => setPose('back'));
 document.getElementById('poseProne').addEventListener('click', () => setPose('prone'));
