@@ -62,6 +62,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.autoClear = false;
+renderer.domElement.tabIndex = -1;
 viewport.appendChild(renderer.domElement);
 
 const labelRenderer = new CSS2DRenderer();
@@ -2434,6 +2435,8 @@ function syncTeleportSelect() {
 teleportPlace.addEventListener('change', () => {
   if (syncingTeleport || !walker) return;
   teleportWalker(teleportPlace.value);
+  teleportPlace.blur();
+  renderer.domElement.focus();
 });
 document.getElementById('showReal').addEventListener('click', () => {
   showReal = !showReal;
