@@ -1680,18 +1680,16 @@ function syncWalkerCamera() {
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   placeWalkerGroup();
-  const up = new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld);
   if (walker.view === 'god') {
-    const forward = lookLocal(walker.yaw, 0);
-    const back = forward.clone().multiplyScalar(-1.05);
-    const side = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
-    const camLocal = walker.pos.clone().add(back).addScaledVector(side, 0.32);
-    camLocal.y += 1.05;
-    const lookLocalPoint = walker.pos.clone().addScaledVector(forward, 1.0);
-    lookLocalPoint.y += 0.52;
+    const orbitYaw = walker.yaw + (walker.orbitYaw || 0);
+    const orbitPitch = walker.orbitPitch ?? -0.28;
+    const dir = lookLocal(orbitYaw, orbitPitch);
+    const focus = walker.pos.clone();
+    focus.y += 0.48;
+    const camLocal = focus.clone().addScaledVector(dir, -1.65);
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
-    camera.up.copy(up);
-    controls.target.copy(lookLocalPoint).applyMatrix4(root.matrixWorld);
+    camera.up.copy(lookUpLocal(orbitYaw, orbitPitch).transformDirection(root.matrixWorld));
+    controls.target.copy(focus).applyMatrix4(root.matrixWorld);
     camera.lookAt(controls.target);
     return;
   }
@@ -1725,6 +1723,8 @@ function enterWalker() {
       pos: new THREE.Vector3(),
       yaw: spot.yaw,
       pitch: 0,
+      orbitYaw: 0,
+      orbitPitch: -0.28,
       eye: EYE_HEIGHT,
       pose: 'stand',
       view: 'first',
@@ -2007,8 +2007,13 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     pointerDown.moved = true;
     pointerDown.x = event.clientX;
     pointerDown.y = event.clientY;
-    walker.yaw += dx * 0.0045;
-    walker.pitch -= dy * 0.0035;
+    if (walker.view === 'god') {
+      walker.orbitYaw = (walker.orbitYaw || 0) + dx * 0.0045;
+      walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
+    } else {
+      walker.yaw += dx * 0.0045;
+      walker.pitch -= dy * 0.0035;
+    }
     return;
   }
   if (event.buttons) return;
