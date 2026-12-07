@@ -10,7 +10,7 @@ import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './ove
 import { figureParts } from './figure.js';
 import { overlappingRooms, placeName } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { dropTowardFloor, resolveLanding, slide, stepIntoRegion } from './collide.js';
+import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -1986,8 +1986,16 @@ function teleportWalker(value) {
   const spot = placeSpots().find((item) => item.value === value);
   if (!spot) return;
   walker.pos.set(mx(spot.x), (spot.floor - 1) * FLOOR_H, spot.z);
-  walker.yaw = spot.yaw;
-  walker.orbitYaw = spot.yaw;
+  const landedYaw = yawWithClearance(
+    walker.pos.x,
+    walker.pos.z,
+    spot.yaw,
+    spot.floor - 1,
+    walker.building.doors,
+    { x: walker.pos.x, z: walker.pos.z },
+  );
+  walker.yaw = landedYaw;
+  walker.orbitYaw = landedYaw;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
@@ -2020,14 +2028,19 @@ function switchWalkerBuilding(kind) {
     return;
   }
   const floor = Math.max(0, Math.min(2, Math.round(Math.min(landing.y, 10) / 5)));
-  const settled = stepIntoRegion(landing.x, landing.z, floor, next.doors, {
+  const roomBounds = {
     x0: mx(region.x1),
     x1: mx(region.x0),
     z0: region.z0,
     z1: region.z1,
-  });
+  };
+  const settled = stepIntoRegion(landing.x, landing.z, floor, next.doors, roomBounds);
   landing.x = settled.x;
   landing.z = settled.z;
+  landing.roomCenter = {
+    x: (roomBounds.x0 + roomBounds.x1) / 2,
+    z: (roomBounds.z0 + roomBounds.z1) / 2,
+  };
   const up = new THREE.Vector3(0, 1, 0).transformDirection(next.root.matrixWorld);
   let flat = worldForward.clone().addScaledVector(up, -worldForward.dot(up));
   if (flat.lengthSq() < 1e-6) {
@@ -2036,8 +2049,18 @@ function switchWalkerBuilding(kind) {
   const localForward = flat.clone().transformDirection(inv);
   localForward.y = 0;
   walker.pos.set(landing.x, landing.y, landing.z);
-  if (localForward.lengthSq() > 1e-6) walker.yaw = Math.atan2(-localForward.x, localForward.z);
-  walker.orbitYaw = walker.yaw;
+  let landedYaw = walker.yaw;
+  if (localForward.lengthSq() > 1e-6) landedYaw = Math.atan2(-localForward.x, localForward.z);
+  landedYaw = yawWithClearance(
+    walker.pos.x,
+    walker.pos.z,
+    landedYaw,
+    floor,
+    next.doors,
+    landing.roomCenter,
+  );
+  walker.yaw = landedYaw;
+  walker.orbitYaw = landedYaw;
   walker.pitch = 0;
   walker.gait = 0;
   walker.building = next;
@@ -2171,6 +2194,7 @@ function stepWalker(dt) {
     pivots.armR.rotation.x = swing * 0.85;
   }
   syncWalkerCamera();
+  syncTeleportSelect();
 }
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
@@ -2367,8 +2391,20 @@ for (const spot of placeSpots()) {
 }
 walkPlace.value = '1-b';
 teleportPlace.value = '1-b';
+let syncingTeleport = false;
+function syncTeleportSelect() {
+  const select = document.getElementById('teleportPlace');
+  if (!select || !walker) return;
+  const label = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+  if (!label || label === '楼外' || select.value === label) return;
+  if (![...select.options].some((option) => option.value === label)) return;
+  syncingTeleport = true;
+  select.value = label;
+  syncingTeleport = false;
+}
 teleportPlace.addEventListener('change', () => {
-  if (walker) teleportWalker(teleportPlace.value);
+  if (syncingTeleport || !walker) return;
+  teleportWalker(teleportPlace.value);
 });
 document.getElementById('showReal').addEventListener('click', () => {
   showReal = !showReal;

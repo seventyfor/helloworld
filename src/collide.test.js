@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, slide, stepIntoRegion } from './collide.js';
+import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 
 const room1 = {
   floor: 0,
@@ -43,6 +43,11 @@ test('a point inside a wall is moved toward the center of that same room', () =>
   const clear = stepIntoRegion(10, 2.5, 1, [], { x0: 5, x1: 15, z0: 0, z1: 5 });
   assert.equal(clear.moved, false);
   assert.equal(clear.x, 10);
+});
+
+test('a facing into a wall turns toward the open room', () => {
+  const yaw = yawWithClearance(15.25, 2.5, Math.PI / 2, 1, [], { x: 17.5, z: 2.5 });
+  assert.ok(-Math.sin(yaw) > 0);
 });
 
 test('gravity drops onto the floor underfoot and through empty space', () => {

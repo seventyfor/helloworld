@@ -124,6 +124,27 @@ export function stepIntoRegion(x, z, floor, doors, bounds) {
   return { x: cx, z: cz, moved: true };
 }
 
+// Keep the given facing when a step that way is open. Otherwise turn toward the room.
+export function yawWithClearance(x, z, yaw, floor, doors, center) {
+  const segs = blockersForFloor(floor, doors);
+  const free = (angle) => {
+    const dirx = -Math.sin(angle);
+    const dirz = Math.cos(angle);
+    return !circleHits(x + dirx * 0.2, z + dirz * 0.2, segs);
+  };
+  if (free(yaw)) return yaw;
+  const dx = center.x - x;
+  const dz = center.z - z;
+  const toward = Math.hypot(dx, dz) > 1e-4 ? Math.atan2(-dx, dz) : yaw;
+  if (free(toward)) return toward;
+  for (let i = 1; i <= 8; i += 1) {
+    const step = (i * Math.PI) / 8;
+    if (free(toward + step)) return toward + step;
+    if (free(toward - step)) return toward - step;
+  }
+  return toward;
+}
+
 export function slide(x, z, dx, dz, floor, doors) {
   const segs = blockersForFloor(floor, doors);
   let nx = x + dx;
