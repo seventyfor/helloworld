@@ -1631,14 +1631,26 @@ function makeWalkerFigure() {
   face.position.set(0, 0.88, 0.11);
   face.raycast = () => {};
   group.add(face);
-  const tagEl = document.createElement('div');
-  tagEl.className = 'walker-tag';
-  const tag = new CSS2DObject(tagEl);
-  tag.position.set(0, 1.04, 0);
-  tag.center.set(0.5, 1);
-  tag.raycast = () => {};
-  group.add(tag);
-  group.userData.tag = tag;
+  const tagCanvas = document.createElement('canvas');
+  tagCanvas.width = 256;
+  tagCanvas.height = 128;
+  const tagTexture = new THREE.CanvasTexture(tagCanvas);
+  tagTexture.colorSpace = THREE.SRGBColorSpace;
+  const tagMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.16, 0.07),
+    new THREE.MeshBasicMaterial({ map: tagTexture, transparent: true }),
+  );
+  tagMesh.position.set(0, 0.9, -0.135);
+  tagMesh.rotation.y = Math.PI;
+  tagMesh.raycast = () => {};
+  group.add(tagMesh);
+  group.userData.tag = {
+    canvas: tagCanvas,
+    ctx: tagCanvas.getContext('2d'),
+    texture: tagTexture,
+    text: '',
+    anchor: false,
+  };
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat };
   group.visible = false;
@@ -1686,12 +1698,23 @@ function placeWalkerGroup() {
   walker.group.traverse((obj) => {
     if (obj.isMesh) obj.visible = showBody;
   });
-  const tag = walker.group.userData.tag;
-  if (tag) {
-    const text = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
-    if (tag.element.textContent !== text) tag.element.textContent = text;
-    tag.element.classList.toggle('anchor', walker.building?.kind === 'anchor');
-  }
+  paintHeadTag(walker.group.userData.tag, areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y), walker.building?.kind === 'anchor');
+}
+
+function paintHeadTag(tag, text, inAnchor) {
+  if (!tag || (tag.text === text && tag.anchor === inAnchor)) return;
+  tag.text = text;
+  tag.anchor = inAnchor;
+  const ctx = tag.ctx;
+  ctx.clearRect(0, 0, 256, 128);
+  ctx.fillStyle = inAnchor ? 'rgba(184, 90, 40, 0.94)' : 'rgba(26, 82, 120, 0.94)';
+  ctx.fillRect(4, 24, 248, 80);
+  ctx.fillStyle = '#f4f8fc';
+  ctx.font = '700 64px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 66);
+  tag.texture.needsUpdate = true;
 }
 
 function syncWalkerCamera() {
@@ -1699,7 +1722,7 @@ function syncWalkerCamera() {
   root.updateWorldMatrix(true, false);
   placeWalkerGroup();
   if (walker.view === 'god') {
-    const orbitYaw = walker.yaw + (walker.orbitYaw || 0);
+    const orbitYaw = walker.yaw;
     const orbitPitch = walker.orbitPitch ?? -0.28;
     const dir = lookLocal(orbitYaw, orbitPitch);
     const focus = walker.pos.clone();
@@ -2025,13 +2048,9 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     pointerDown.moved = true;
     pointerDown.x = event.clientX;
     pointerDown.y = event.clientY;
-    if (walker.view === 'god') {
-      walker.orbitYaw = (walker.orbitYaw || 0) + dx * 0.0045;
-      walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
-    } else {
-      walker.yaw += dx * 0.0045;
-      walker.pitch -= dy * 0.0035;
-    }
+    walker.yaw += dx * 0.0045;
+    if (walker.view === 'god') walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
+    else walker.pitch -= dy * 0.0035;
     return;
   }
   if (event.buttons) return;
