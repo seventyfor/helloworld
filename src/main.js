@@ -425,7 +425,7 @@ function styleMaterial(map, sciMap, anchorOffset, part) {
     map,
     roughness: 0.84,
     metalness: 0.05,
-    side: THREE.FrontSide,
+    side: THREE.DoubleSide,
   });
   if (anchorOffset) {
     mat.polygonOffset = true;
@@ -1460,6 +1460,7 @@ let observer = false;
 let walker = null;
 let savedCamera = null;
 const joy = { x: 0, y: 0 };
+const moveKeys = new Set();
 
 function lookLocal(yaw, pitch) {
   const cp = Math.cos(pitch);
@@ -1517,6 +1518,7 @@ function enterWalker() {
   if (!walker) walker = { group: makeWalkerFigure(), yaw: spot.yaw, pitch: 0, eye: EYE_HEIGHT, pose: 'stand', building };
   if (walker.group.parent) walker.group.parent.remove(walker.group);
   building.root.add(walker.group);
+  walker.group.visible = false;
   walker.building = building;
   walker.yaw = spot.yaw;
   walker.pitch = 0;
@@ -1578,6 +1580,7 @@ function exitWalker(silent) {
   walker = null;
   joy.x = 0;
   joy.y = 0;
+  moveKeys.clear();
   const knob = document.getElementById('joyKnob');
   if (knob) knob.style.transform = 'translate(0px, 0px)';
   if (savedCamera) {
@@ -1606,15 +1609,32 @@ function exitWalker(silent) {
   if (!silent) setStatus('已退出平视，回到原来的视角');
 }
 
+function keyboardAxes() {
+  let x = 0;
+  let y = 0;
+  if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) x += 1;
+  if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) x -= 1;
+  if (moveKeys.has('KeyS') || moveKeys.has('ArrowDown')) y += 1;
+  if (moveKeys.has('KeyW') || moveKeys.has('ArrowUp')) y -= 1;
+  return { x, y };
+}
+
 function stepWalker(dt) {
-  const mag = Math.hypot(joy.x, joy.y);
+  const keys = keyboardAxes();
+  let axisX = joy.x + keys.x;
+  let axisY = joy.y + keys.y;
+  const mag = Math.hypot(axisX, axisY);
+  if (mag > 1) {
+    axisX /= mag;
+    axisY /= mag;
+  }
   if (mag > 0.12) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
     const p = walker.group.position;
-    const dx = (right.x * joy.x - forward.x * joy.y) * speed;
-    const dz = (right.z * joy.x - forward.z * joy.y) * speed;
+    const dx = (right.x * axisX - forward.x * axisY) * speed;
+    const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       let moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
@@ -1652,6 +1672,18 @@ window.addEventListener('pointerup', (event) => {
 window.addEventListener('pointercancel', () => {
   pointerDown = null;
 });
+const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+window.addEventListener('keydown', (event) => {
+  if (!walker || !MOVE_CODES.has(event.code)) return;
+  const tag = event.target && event.target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  moveKeys.add(event.code);
+  event.preventDefault();
+});
+window.addEventListener('keyup', (event) => {
+  moveKeys.delete(event.code);
+});
+window.addEventListener('blur', () => moveKeys.clear());
 renderer.domElement.addEventListener('pointermove', (event) => {
   const rect = renderer.domElement.getBoundingClientRect();
   cursorNdc.set(
