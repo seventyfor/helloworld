@@ -173,7 +173,7 @@ body.day #compass,
 body.day #panelToggle,
 body.day .state-btn,
 body.day #observerMode,
-body.day #flyHold,
+body.day #walkPanel,
 body.day #pairPanel {
   background: rgba(255, 255, 255, 0.9);
   border-color: #b7c8d6;
@@ -349,8 +349,75 @@ summary {
   cursor: default;
 }
 
-#flyHold { min-height: 40px; min-width: 96px; }
-#flyHold:active:not(:disabled) { background: var(--button-on); }
+#walkPanel {
+  position: absolute;
+  z-index: 5;
+  left: 16px;
+  bottom: 24px;
+  width: min(280px, calc(100% - 32px));
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(142, 200, 232, 0.35);
+  background: rgba(12, 18, 24, 0.92);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+#walkPanel h2 { margin-bottom: 4px; }
+#walkPanel label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#walkPanel input,
+#walkPanel select {
+  width: 128px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid #33485c;
+  background: var(--button);
+}
+#walkPanel .row { margin-top: 10px; }
+
+#joystick {
+  position: absolute;
+  z-index: 5;
+  left: 18px;
+  bottom: 28px;
+  width: 128px;
+  height: 128px;
+  touch-action: none;
+}
+
+#joyBase {
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  position: relative;
+  background: rgba(16, 24, 32, 0.42);
+  border: 2px solid rgba(190, 210, 224, 0.55);
+  box-shadow: inset 0 0 0 18px rgba(255, 255, 255, 0.03);
+  touch-action: none;
+}
+
+#joyKnob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  border-radius: 50%;
+  background: rgba(244, 240, 230, 0.94);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+body.walking #scalebar { bottom: 168px; }
+
+.corridor-label { letter-spacing: 0.06em; }
 
 button:disabled {
   opacity: 0.45;
@@ -368,7 +435,10 @@ button:disabled {
   pointer-events: none;
 }
 
-body.observer #flyHint { display: block; }
+body.day #joyBase {
+  background: rgba(255, 255, 255, 0.55);
+  border-color: #8aa4b8;
+}
 
 #sideStack {
   position: absolute;

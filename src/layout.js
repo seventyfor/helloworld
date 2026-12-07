@@ -1,4 +1,12 @@
 // West x = 0, east x = 20, south z = 0, north z = 15.
+// Corridor, west to east, each 5 m. Labels are floor-letter, for example 1-a.
+export const CORRIDORS = [
+  { id: 'a', x0: 0, x1: 5, z0: 5, z1: 10 },
+  { id: 'b', x0: 5, x1: 10, z0: 5, z1: 10 },
+  { id: 'c', x0: 10, x1: 15, z0: 5, z1: 10 },
+  { id: 'd', x0: 15, x1: 20, z0: 5, z1: 10 },
+];
+
 export const ROOMS = [
   { room: 1, x0: 0, x1: 5, z0: 0, z1: 5, side: 'south' },
   { room: 2, x0: 5, x1: 15, z0: 0, z1: 5, side: 'south' },

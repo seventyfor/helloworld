@@ -1,4 +1,4 @@
-import { ROOMS } from './layout.js';
+import { CORRIDORS, ROOMS } from './layout.js';
 import {
   intersectOrientedBoxes,
   obbIntersects,
@@ -22,14 +22,30 @@ function boxVolume(box) {
   return (box.max[0] - box.min[0]) * (box.max[1] - box.min[1]) * (box.max[2] - box.min[2]);
 }
 
+function spaces() {
+  return [
+    ...ROOMS.map((room) => ({ id: room.room, x0: room.x0, x1: room.x1, z0: room.z0, z1: room.z1 })),
+    ...CORRIDORS.map((part) => ({ id: part.id, x0: part.x0, x1: part.x1, z0: part.z0, z1: part.z1 })),
+  ];
+}
+
+export function placeName(floor, roomId) {
+  if (typeof roomId === 'number') return `${floor} 层 ${roomId} 号`;
+  return `${floor}-${roomId}`;
+}
+
+function sortOrder(roomId) {
+  return typeof roomId === 'number' ? roomId : 20 + roomId.charCodeAt(0);
+}
+
 export function overlappingRooms(matrixReal, matrixAnchor) {
   const rooms = [];
   for (let floor = 0; floor < FLOORS; floor += 1) {
-    for (const room of ROOMS) {
-      const box = roomBox(floor, room);
+    for (const space of spaces()) {
+      const box = roomBox(floor, space);
       rooms.push({
         floor,
-        room: room.room,
+        room: space.id,
         box,
         volume: boxVolume(box),
       });
@@ -60,9 +76,9 @@ export function overlappingRooms(matrixReal, matrixAnchor) {
   }
   rows.sort((a, b) => (
     a.realFloor - b.realFloor
-    || a.realRoom - b.realRoom
+    || sortOrder(a.realRoom) - sortOrder(b.realRoom)
     || a.anchorFloor - b.anchorFloor
-    || a.anchorRoom - b.anchorRoom
+    || sortOrder(a.anchorRoom) - sortOrder(b.anchorRoom)
   ));
   return rows;
 }

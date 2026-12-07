@@ -33,7 +33,7 @@
           <button type="button" id="themeNight" class="active">黑夜</button>
           <button type="button" id="themeDay">白天</button>
         </div>
-        <p class="hint">左键拖拽旋转，滚轮以鼠标所在位置为中心缩放，右键平移。观察模式在画面下方。</p>
+        <p class="hint">左键拖拽旋转，滚轮以鼠标所在位置为中心缩放，右键平移。平视在画面右下角。</p>
       </section>
 
       <section>
@@ -62,8 +62,8 @@
       <section>
         <h2>现实与锚定</h2>
         <div class="color-line">
-          <label class="color-field">现实<input type="color" id="realColor" value="#3d8bfd" aria-label="现实建筑颜色" /></label>
-          <label class="color-field">锚定<input type="color" id="anchorColor" value="#e07a3d" aria-label="锚定建筑颜色" /></label>
+          <label class="color-field">现实<input type="color" id="realColor" value="#6EAFD4" aria-label="现实建筑颜色" /></label>
+          <label class="color-field">锚定<input type="color" id="anchorColor" value="#E2A15A" aria-label="锚定建筑颜色" /></label>
         </div>
         <div class="row">
           <button type="button" id="makeAnchor">复制锚定建筑</button>
@@ -107,7 +107,7 @@
         <summary>尺寸与约定</summary>
         <div class="hint notes">
           <p>西为 x=0，东为 x=20；南为 z=0，北为 z=15。左=西，右=东。俯视时上为北、下为南。</p>
-          <p>南侧自西向东：1 号 5×5、2 号 10×5、3 号 5×5。北侧自西向东：4、5、6、7 号各 5×5。中间走廊宽 5 米，贯通东西。每层高 5 米，共三层。</p>
+          <p>南侧自西向东：1 号 5×5、2 号 10×5、3 号 5×5。北侧自西向东：4、5、6、7 号各 5×5。中间走廊宽 5 米，贯通东西，自西向东分为 a、b、c、d 四段，标签如 1-a。每层高 5 米，共三层。</p>
           <p>普通门宽 1 米、高 2.1 米、厚 10 厘米。高度原文未写，按常见室内门取值。把手直径 10 厘米，在门外侧、门锁边的中点。</p>
           <p>1 层 1 号与 2 号之间没有隔墙。1-2 门宽 5 米、高 5 米，顶到该层天花板，靠西侧对齐，没有把手。门内中央有方向盘。箭头默认向上，点击后改为朝东（右），两态直接切换。</p>
           <p>一层走廊东西两端各有一扇居中大门（原文「右剧综」按「有居中」理解），宽 2.5 米、高 3.2 米，不开启。</p>
@@ -125,10 +125,38 @@
           <button type="button" id="anchorArrowState" class="state-btn" disabled><span class="name">锚定箭头</span><span class="val">未建立</span></button>
         </div>
         <div class="dock-row">
-          <button type="button" id="observerMode">观察模式</button>
-          <button type="button" id="flyHold" disabled>按住前进</button>
+          <button type="button" id="observerMode">平视</button>
         </div>
-        <p id="flyHint">按住画面或「前进」沿视线移动。拖拽旋转，滚轮缩放，右键或双指平移。</p>
+      </div>
+      <form id="walkPanel" hidden>
+        <h2>人偶平视</h2>
+        <label>建筑
+          <select id="walkBuilding">
+            <option value="real">现实</option>
+            <option value="anchor">锚定</option>
+          </select>
+        </label>
+        <label>楼层
+          <select id="walkFloor">
+            <option value="1">1 层</option>
+            <option value="2">2 层</option>
+            <option value="3">3 层</option>
+          </select>
+        </label>
+        <label>东西 x
+          <input id="walkX" type="number" min="0" max="20" step="0.1" value="10" />
+        </label>
+        <label>南北 z
+          <input id="walkZ" type="number" min="0" max="15" step="0.1" value="7.5" />
+        </label>
+        <p class="hint">西 0、东 20、南 0、北 15。默认站在走廊中央，面向东。眼高 1.7 米，垂直视野 60°。</p>
+        <div class="row">
+          <button type="button" id="walkEnter">进入视角</button>
+          <button type="button" id="walkExit">取消</button>
+        </div>
+      </form>
+      <div id="joystick" hidden>
+        <div id="joyBase"><div id="joyKnob"></div></div>
       </div>
       <div id="sideStack">
         <section id="pairPanel" aria-label="重叠房间对应">

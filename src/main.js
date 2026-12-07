@@ -4,11 +4,19 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { ROOMS, doorPlacement } from './layout.js';
+import { CORRIDORS, ROOMS, doorPlacement } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
-import { overlappingRooms } from './rooms.js';
+import { overlappingRooms, placeName } from './rooms.js';
+
+const THEME_COLORS = {
+  night: { real: '#6EAFD4', anchor: '#E2A15A' },
+  day: { real: '#1A5278', anchor: '#B85A28' },
+};
+const ORBIT_FOV = 45;
+const EYE_FOV = 60;
+const EYE_HEIGHT = 1.7;
 
 // West x=0 → East x=20, South z=0 → North z=15, up +Y.
 // Left = west, right = east. Top-down: up = north.
@@ -44,7 +52,7 @@ const scene = new THREE.Scene();
 // and x = 20 is west. Facing north, +X then sits on the left, which is west.
 function mx(x) { return BUILD_L - x; }
 
-const camera = new THREE.PerspectiveCamera(45, 1, 0.08, 300);
+const camera = new THREE.PerspectiveCamera(ORBIT_FOV, 1, 0.08, 300);
 camera.position.set(-8, 17, -12);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -607,6 +615,7 @@ function removeAnchor() {
   const idx = buildings.indexOf(anchor);
   if (idx >= 0) buildings.splice(idx, 1);
   anchor = null;
+  if (walker?.building?.kind === 'anchor') exitWalker(true);
   reality.root.position.set(0, 0, 0);
   reality.root.quaternion.identity();
   reality.root.scale.set(1, 1, 1);
@@ -750,6 +759,37 @@ function buildDoorsAndLabels(makeButtons) {
     if (makeButtons) {
       block.appendChild(row);
       list.appendChild(block);
+    }
+  }
+
+  for (let floor = 0; floor < FLOORS; floor += 1) {
+    for (const part of CORRIDORS) {
+      const rx0 = Math.min(mx(part.x0), mx(part.x1));
+      const rx1 = Math.max(mx(part.x0), mx(part.x1));
+      const center = new THREE.Vector3(
+        (rx0 + rx1) / 2,
+        floor * FLOOR_H + FLOOR_H / 2,
+        (part.z0 + part.z1) / 2,
+      );
+      const el = document.createElement('div');
+      el.className = `room-label corridor-label label-${floor + 1}${active.kind === 'anchor' ? ' anchor-label' : ''}`;
+      el.textContent = `${floor + 1}-${part.id}`;
+      const obj = new CSS2DObject(el);
+      obj.position.copy(center);
+      markVisual(obj);
+      active.floorGroups[floor].add(obj);
+      active.labels.push({
+        obj,
+        building: active,
+        floor,
+        room: part.id,
+        center,
+        x0: rx0,
+        x1: rx1,
+        z0: part.z0,
+        z1: part.z1,
+        yLift: active.kind === 'anchor' ? -0.35 : 0.95,
+      });
     }
   }
 
@@ -905,7 +945,7 @@ const west = makeSprite('西', false);
 west.position.set(23.2, 0.5, 7.5);
 scene.add(north, south, east, west);
 
-beginBuilding('real', '#3d8bfd');
+beginBuilding('real', THEME_COLORS.night.real);
 buildShell();
 rebuildWallLines();
 buildDoorsAndLabels(true);
@@ -1181,52 +1221,143 @@ function activatePick(result) {
 
 let pointerDown = null;
 let observer = false;
-let flyButtonHeld = false;
-let holdFlying = false;
-let holdTimer = 0;
+let walker = null;
+let savedCamera = null;
+const joy = { x: 0, y: 0 };
 
-function stopCanvasFly() {
-  if (holdTimer) window.clearTimeout(holdTimer);
-  holdTimer = 0;
-  holdFlying = false;
-  controls.enableRotate = true;
+function lookLocal(yaw, pitch) {
+  const cp = Math.cos(pitch);
+  return new THREE.Vector3(-Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+}
+
+function makeWalkerFigure() {
+  const group = new THREE.Group();
+  const material = new THREE.MeshStandardMaterial({ color: 0xf4f0e6, roughness: 0.5, metalness: 0.02 });
+  for (const part of figureParts()) {
+    const mesh = new THREE.Mesh(figureGeometry(part), material);
+    mesh.position.set(part.x, part.y, part.z);
+    mesh.raycast = () => {};
+    if (part.name === 'head' || part.name === 'neck') mesh.visible = false;
+    group.add(mesh);
+  }
+  return group;
+}
+
+function syncWalkerCamera() {
+  walker.group.updateWorldMatrix(true, false);
+  const eye = new THREE.Vector3(0, EYE_HEIGHT, 0).applyMatrix4(walker.group.matrixWorld);
+  const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(walker.building.root.matrixWorld);
+  camera.position.copy(eye);
+  camera.up.copy(new THREE.Vector3(0, 1, 0).transformDirection(walker.building.root.matrixWorld));
+  controls.target.copy(eye).add(worldDir);
+  camera.lookAt(controls.target);
+}
+
+function enterWalker() {
+  const kind = document.getElementById('walkBuilding').value;
+  const building = kind === 'anchor' ? anchor : reality;
+  if (!building) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
+  const floor = Math.min(2, Math.max(0, Number(document.getElementById('walkFloor').value) - 1));
+  let x = Number(document.getElementById('walkX').value);
+  let z = Number(document.getElementById('walkZ').value);
+  if (!Number.isFinite(x)) x = 10;
+  if (!Number.isFinite(z)) z = 7.5;
+  x = Math.min(19.6, Math.max(0.4, x));
+  z = Math.min(14.6, Math.max(0.4, z));
+  if (!walker) walker = { group: makeWalkerFigure(), yaw: Math.PI / 2, pitch: 0, building };
+  if (walker.group.parent) walker.group.parent.remove(walker.group);
+  building.root.add(walker.group);
+  walker.building = building;
+  walker.yaw = Math.PI / 2;
+  walker.pitch = 0;
+  walker.group.position.set(mx(x), floor * FLOOR_H, z);
+  walker.group.rotation.y = -walker.yaw;
+  if (!savedCamera) {
+    savedCamera = {
+      pos: camera.position.clone(),
+      target: controls.target.clone(),
+      fov: camera.fov,
+    };
+  }
+  camera.fov = EYE_FOV;
+  camera.near = 0.05;
+  camera.updateProjectionMatrix();
+  controls.enabled = false;
+  document.body.classList.add('walking');
+  document.getElementById('walkPanel').hidden = true;
+  document.getElementById('joystick').hidden = false;
+  document.getElementById('observerMode').textContent = '退出平视';
+  syncWalkerCamera();
+  setStatus(`已进入${kind === 'anchor' ? '锚定' : '现实'} ${floor + 1} 层。眼高 1.7 米，垂直视野 60°。左下轮盘移动，拖拽画面转身。`);
+}
+
+function exitWalker(silent) {
+  if (walker?.group.parent) walker.group.parent.remove(walker.group);
+  walker = null;
+  joy.x = 0;
+  joy.y = 0;
+  const knob = document.getElementById('joyKnob');
+  if (knob) knob.style.transform = 'translate(0px, 0px)';
+  if (savedCamera) {
+    camera.position.copy(savedCamera.pos);
+    controls.target.copy(savedCamera.target);
+    camera.fov = savedCamera.fov;
+    camera.near = 0.08;
+    camera.updateProjectionMatrix();
+    savedCamera = null;
+  }
+  controls.enabled = true;
+  document.body.classList.remove('walking');
+  document.body.classList.remove('observer');
+  const panel = document.getElementById('walkPanel');
+  const stick = document.getElementById('joystick');
+  if (panel) panel.hidden = true;
+  if (stick) stick.hidden = true;
+  const button = document.getElementById('observerMode');
+  if (button) {
+    button.classList.remove('active');
+    button.textContent = '平视';
+  }
+  observer = false;
+  if (!silent) setStatus('已退出平视，回到原来的视角');
+}
+
+function stepWalker(dt) {
+  const mag = Math.hypot(joy.x, joy.y);
+  if (mag > 0.12) {
+    const forward = lookLocal(walker.yaw, 0).normalize();
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
+    const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
+    const p = walker.group.position;
+    p.x = Math.min(19.65, Math.max(0.35, p.x + (right.x * joy.x - forward.x * joy.y) * speed));
+    p.z = Math.min(14.65, Math.max(0.35, p.z + (right.z * joy.x - forward.z * joy.y) * speed));
+  }
+  walker.group.rotation.y = -walker.yaw;
+  syncWalkerCamera();
 }
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
-  pointerDown = { x: event.clientX, y: event.clientY };
-  stopCanvasFly();
-  if (observer) {
-    holdTimer = window.setTimeout(() => {
-      holdTimer = 0;
-      if (!pointerDown || !observer) return;
-      holdFlying = true;
-      controls.enableRotate = false;
-    }, 250);
-  }
+  pointerDown = { x: event.clientX, y: event.clientY, look: !!walker };
 });
 renderer.domElement.addEventListener('pointerup', (event) => {
-  const wasFlying = holdFlying;
-  if (holdTimer) window.clearTimeout(holdTimer);
-  holdTimer = 0;
-  holdFlying = false;
-  controls.enableRotate = true;
+  const looking = pointerDown?.look;
   if (!pointerDown || event.button !== 0) return;
   const dx = event.clientX - pointerDown.x;
   const dy = event.clientY - pointerDown.y;
   pointerDown = null;
-  if (wasFlying || dx * dx + dy * dy > 16) return;
+  if (looking || dx * dx + dy * dy > 16) return;
   activatePick(pickPointer(event));
 });
 window.addEventListener('pointerup', (event) => {
   if (event.target === renderer.domElement) return;
-  stopCanvasFly();
   pointerDown = null;
 });
 window.addEventListener('pointercancel', () => {
-  stopCanvasFly();
   pointerDown = null;
-  flyButtonHeld = false;
 });
 renderer.domElement.addEventListener('pointermove', (event) => {
   const rect = renderer.domElement.getBoundingClientRect();
@@ -1235,13 +1366,14 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     -((event.clientY - rect.top) / rect.height) * 2 + 1,
   );
   cursorValid = true;
-  if (pointerDown && holdTimer) {
+  if (walker && pointerDown?.look && (event.buttons & 1)) {
     const dx = event.clientX - pointerDown.x;
     const dy = event.clientY - pointerDown.y;
-    if (dx * dx + dy * dy > 144) {
-      window.clearTimeout(holdTimer);
-      holdTimer = 0;
-    }
+    pointerDown.x = event.clientX;
+    pointerDown.y = event.clientY;
+    walker.yaw += dx * 0.0045;
+    walker.pitch = Math.max(-1.15, Math.min(1.15, walker.pitch - dy * 0.0035));
+    return;
   }
   if (event.buttons) return;
   const { chosen, roomHit } = pickPointer(event);
@@ -1342,28 +1474,59 @@ document.getElementById('panelToggle').addEventListener('click', () => {
   btn.setAttribute('aria-expanded', String(!collapsed));
 });
 document.getElementById('observerMode').addEventListener('click', () => {
-  observer = !observer;
-  document.getElementById('observerMode').classList.toggle('active', observer);
-  document.body.classList.toggle('observer', observer);
-  document.getElementById('flyHold').disabled = !observer;
-  if (!observer) {
-    stopCanvasFly();
-    flyButtonHeld = false;
+  if (walker || observer) {
+    exitWalker();
+    return;
   }
-  setStatus(observer
-    ? '观察模式：按住画面或「前进」沿视线移动。拖拽旋转，滚轮缩放，右键或双指平移。'
-    : '已退出观察模式');
+  observer = true;
+  document.getElementById('observerMode').classList.add('active');
+  document.body.classList.add('observer');
+  document.getElementById('walkPanel').hidden = false;
+  document.querySelector('#walkBuilding option[value="anchor"]').disabled = !anchor;
+  setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
 });
-const flyHold = document.getElementById('flyHold');
-flyHold.addEventListener('pointerdown', (event) => {
-  if (flyHold.disabled) return;
+document.getElementById('walkPanel').addEventListener('submit', (event) => {
   event.preventDefault();
-  flyButtonHeld = true;
-  try { flyHold.setPointerCapture(event.pointerId); } catch { /* already released */ }
+  enterWalker();
 });
-function releaseFlyButton() { flyButtonHeld = false; }
-flyHold.addEventListener('pointerup', releaseFlyButton);
-flyHold.addEventListener('pointercancel', releaseFlyButton);
+document.getElementById('walkEnter').addEventListener('click', enterWalker);
+document.getElementById('walkExit').addEventListener('click', () => exitWalker());
+const joyBase = document.getElementById('joyBase');
+const joyKnob = document.getElementById('joyKnob');
+const JOY_LIMIT = 46;
+let joyPointer = null;
+function placeKnob(clientX, clientY) {
+  const rect = joyBase.getBoundingClientRect();
+  let dx = clientX - (rect.left + rect.width / 2);
+  let dy = clientY - (rect.top + rect.height / 2);
+  const len = Math.hypot(dx, dy) || 1;
+  const clamped = Math.min(len, JOY_LIMIT);
+  dx = (dx / len) * clamped;
+  dy = (dy / len) * clamped;
+  joy.x = dx / JOY_LIMIT;
+  joy.y = dy / JOY_LIMIT;
+  joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+joyBase.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  joyPointer = event.pointerId;
+  joyBase.setPointerCapture(event.pointerId);
+  placeKnob(event.clientX, event.clientY);
+});
+joyBase.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== joyPointer) return;
+  placeKnob(event.clientX, event.clientY);
+});
+function releaseJoy(event) {
+  if (event.pointerId !== joyPointer) return;
+  joyPointer = null;
+  joy.x = 0;
+  joy.y = 0;
+  joyKnob.style.transform = 'translate(0px, 0px)';
+}
+joyBase.addEventListener('pointerup', releaseJoy);
+joyBase.addEventListener('pointercancel', releaseJoy);
 document.getElementById('overlap').addEventListener('change', (event) => {
   showOverlap = event.target.checked;
   setStatus(showOverlap ? '重叠区域用光影显示' : '已关闭重叠光影');
@@ -1492,10 +1655,10 @@ function renderPairTable(rows) {
     const tr = document.createElement('tr');
     const real = document.createElement('td');
     real.className = 'tag-real';
-    real.textContent = `${row.realFloor} 层 ${row.realRoom} 号`;
+    real.textContent = placeName(row.realFloor, row.realRoom);
     const other = document.createElement('td');
     other.className = 'tag-anchor';
-    other.textContent = `${row.anchorFloor} 层 ${row.anchorRoom} 号`;
+    other.textContent = placeName(row.anchorFloor, row.anchorRoom);
     const extent = document.createElement('td');
     extent.className = row.full ? 'tag-full' : 'tag-part';
     extent.textContent = row.full ? '整间' : '部分';
@@ -1671,10 +1834,23 @@ function updateOverlap() {
   }
 }
 
+function applyThemeColors(mode) {
+  const pair = THEME_COLORS[mode] || THEME_COLORS.night;
+  document.getElementById('realColor').value = pair.real;
+  document.getElementById('anchorColor').value = pair.anchor;
+  setBuildingColor(reality, pair.real);
+  setBuildingColor(anchor, pair.anchor);
+  const realPip = document.getElementById('realPip');
+  const anchorPip = document.getElementById('anchorPip');
+  if (realPip) realPip.style.background = pair.real;
+  if (anchorPip) anchorPip.style.background = pair.anchor;
+}
+
 function applyTheme(mode) {
   document.body.classList.toggle('day', mode === 'day');
   document.getElementById('themeNight').classList.toggle('active', mode !== 'day');
   document.getElementById('themeDay').classList.toggle('active', mode === 'day');
+  applyThemeColors(mode === 'day' ? 'day' : 'night');
   const day = mode === 'day';
   if (day) paintGrid(0x6d8496, 0xb7c6d4);
   else paintGrid(0x2c4154, 0x1b2a38);
@@ -1690,17 +1866,10 @@ function applyTheme(mode) {
 }
 
 const clock = new THREE.Clock();
-const flyDir = new THREE.Vector3();
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (observer && (flyButtonHeld || holdFlying)) {
-    const dist = Math.max(4, camera.position.distanceTo(controls.target));
-    camera.getWorldDirection(flyDir);
-    const step = dist * 0.9 * dt;
-    camera.position.addScaledVector(flyDir, step);
-    controls.target.addScaledVector(flyDir, step);
-  }
-  controls.update();
+  if (walker) stepWalker(dt);
+  else controls.update();
   updateOverlap();
   updatePairs();
   syncClip();
