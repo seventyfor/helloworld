@@ -65,6 +65,47 @@ function partialSide(matrix, hit, ownerVolume) {
   return '部分';
 }
 
+function sideFromExtent(extent, which) {
+  if (!extent) return '';
+  const pattern = which
+    ? new RegExp(`${which}部分(左右|左|右)`)
+    : /部分(左右|左|右)/;
+  const match = extent.match(pattern);
+  return match ? match[1] : '';
+}
+
+// Bottom line of the walker tag. Room 2's two matches are marked 左 (west) or 右 (east).
+// A match that is itself room 2 is marked the same way.
+export function labelCounterparts(rows, floor, room, inAnchor) {
+  const matches = rows.filter((row) => (
+    inAnchor
+      ? row.anchorFloor === floor && row.anchorRoom === room
+      : row.realFloor === floor && row.realRoom === room
+  ));
+  const interiorCount = matches.filter((row) => !row.outside).length;
+  const names = [];
+  for (const row of matches) {
+    if (row.outside) {
+      if (!names.includes('外部')) names.push('外部');
+      continue;
+    }
+    const otherFloor = inAnchor ? row.realFloor : row.anchorFloor;
+    const otherRoom = inAnchor ? row.realRoom : row.anchorRoom;
+    let name = `${otherFloor}-${otherRoom}`;
+    const hereIsRoom2 = room === 2;
+    const otherIsRoom2 = otherRoom === 2;
+    let side = '';
+    if (hereIsRoom2 && otherIsRoom2) side = sideFromExtent(row.extent, inAnchor ? '现实' : '锚定');
+    else if (hereIsRoom2 && interiorCount >= 2) side = sideFromExtent(row.extent);
+    else if (otherIsRoom2) side = sideFromExtent(row.extent);
+    if (side) name += side;
+    if (!names.includes(name)) names.push(name);
+  }
+  const rank = (label) => (label.endsWith('左') ? 0 : label.endsWith('右') ? 2 : 1);
+  names.sort((a, b) => rank(a) - rank(b));
+  return names.length ? names.join(' ') : '无';
+}
+
 export function overlappingRooms(matrixReal, matrixAnchor) {
   const rooms = [];
   for (let floor = 0; floor < FLOORS; floor += 1) {

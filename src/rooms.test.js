@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { overlappingRooms } from './rooms.js';
+import { labelCounterparts, overlappingRooms } from './rooms.js';
 
 test('coincident buildings pair each room and corridor segment with itself', () => {
   const rows = overlappingRooms(new THREE.Matrix4(), new THREE.Matrix4());
@@ -28,4 +28,6 @@ test('room 2 overlap on one side is marked partial left or right', () => {
   assert.ok(room2.some((row) => row.extent === '部分右'));
   assert.ok(room2.some((row) => row.extent.includes('部分左') && row.extent.includes('部分右')));
   assert.ok(rows.some((row) => row.extent === '在外'));
+  assert.equal(labelCounterparts(rows, 1, 2, false), '1-2右 1-3右');
+  assert.equal(labelCounterparts(rows, 1, 1, false), '1-2左');
 });

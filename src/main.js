@@ -8,7 +8,7 @@ import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, re
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
-import { overlappingRooms, placeName } from './rooms.js';
+import { labelCounterparts, overlappingRooms, placeName } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 
@@ -1811,10 +1811,6 @@ function placeWalkerGroup() {
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
 }
 
-function shortPlace(floor, room) {
-  return `${floor}-${room}`;
-}
-
 function headAreaLines() {
   const here = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
   const inAnchor = walker.building?.kind === 'anchor';
@@ -1830,20 +1826,7 @@ function counterpartLabel(here, inAnchor) {
   const floor = Number(here.slice(0, dash));
   const roomRaw = here.slice(dash + 1);
   const room = /^[0-9]+$/.test(roomRaw) ? Number(roomRaw) : roomRaw;
-  const names = [];
-  for (const row of pairRows) {
-    const hit = inAnchor
-      ? row.anchorFloor === floor && row.anchorRoom === room
-      : row.realFloor === floor && row.realRoom === room;
-    if (!hit) continue;
-    const name = row.outside
-      ? '外部'
-      : (inAnchor
-        ? shortPlace(row.realFloor, row.realRoom)
-        : shortPlace(row.anchorFloor, row.anchorRoom));
-    if (!names.includes(name)) names.push(name);
-  }
-  return names.length ? names.join(' ') : '无';
+  return labelCounterparts(pairRows, floor, room, inAnchor);
 }
 
 function paintHeadTag(tag, top, bottom, inAnchor) {
