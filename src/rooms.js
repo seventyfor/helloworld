@@ -201,19 +201,24 @@ export function overlappingRooms(matrixReal, matrixAnchor) {
         anchorRoom: rooms[j].room,
         full: extent === '整间',
         extent,
+        volume: hit.volume,
         keyReal: `real-${rooms[i].floor}-${rooms[i].room}`,
         keyAnchor: `anchor-${rooms[j].floor}-${rooms[j].room}`,
       });
     }
   }
+  const matched = keepLargestCorridorMatch(rows);
+  const kept = matched.rows;
   const building = { min: BUILDING_MIN, max: BUILDING_MAX };
   for (const room of rooms) {
+    const corridor = typeof room.room === 'string';
     const inAnchor = intersectOrientedBoxes(
       matrixReal, room.box.min, room.box.max,
       matrixAnchor, building.min, building.max,
     );
+    if (!corridor || !matched.used.has(`real-${room.floor + 1}-${room.room}`))
     if (room.volume - (inAnchor ? inAnchor.volume : 0) > 0.5) {
-      rows.push({
+      kept.push({
         realFloor: room.floor + 1,
         realRoom: room.room,
         anchorFloor: null,
@@ -229,8 +234,9 @@ export function overlappingRooms(matrixReal, matrixAnchor) {
       matrixAnchor, room.box.min, room.box.max,
       matrixReal, building.min, building.max,
     );
+    if (!corridor || !matched.used.has(`anchor-${room.floor + 1}-${room.room}`))
     if (room.volume - (inReal ? inReal.volume : 0) > 0.5) {
-      rows.push({
+      kept.push({
         realFloor: null,
         realRoom: null,
         anchorFloor: room.floor + 1,
@@ -243,11 +249,42 @@ export function overlappingRooms(matrixReal, matrixAnchor) {
       });
     }
   }
-  rows.sort((a, b) => (
+  kept.sort((a, b) => (
     (a.realFloor ?? 99) - (b.realFloor ?? 99)
     || sortOrder(a.realRoom) - sortOrder(b.realRoom)
     || (a.anchorFloor ?? 99) - (b.anchorFloor ?? 99)
     || sortOrder(a.anchorRoom) - sortOrder(b.anchorRoom)
   ));
-  return rows;
+  return kept;
+}
+
+function isCorridor(roomId) {
+  return typeof roomId === 'string';
+}
+
+// Each corridor keeps only its largest overlap. A room or corridor already
+// used by one corridor cannot be paired with a second corridor.
+export function keepLargestCorridorMatch(rows) {
+  const plain = [];
+  const involved = [];
+  for (const row of rows) {
+    if (isCorridor(row.realRoom) || isCorridor(row.anchorRoom)) involved.push(row);
+    else plain.push(row);
+  }
+  involved.sort((a, b) => (b.volume || 0) - (a.volume || 0));
+  const used = new Set();
+  const kept = [];
+  for (const row of involved) {
+    const keys = [];
+    if (row.realRoom != null) {
+      keys.push(`${isCorridor(row.realRoom) ? 'real' : 'real-room'}-${row.realFloor}-${row.realRoom}`);
+    }
+    if (row.anchorRoom != null) {
+      keys.push(`${isCorridor(row.anchorRoom) ? 'anchor' : 'anchor-room'}-${row.anchorFloor}-${row.anchorRoom}`);
+    }
+    if (keys.some((key) => used.has(key))) continue;
+    keys.forEach((key) => used.add(key));
+    kept.push(row);
+  }
+  return { rows: plain.concat(kept), used };
 }

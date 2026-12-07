@@ -1,7 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { labelCounterparts, overlappingRooms, transferTarget } from './rooms.js';
+import { keepLargestCorridorMatch, labelCounterparts, overlappingRooms, transferTarget } from './rooms.js';
+
+test('each corridor keeps only the region it overlaps the most', () => {
+  const { rows } = keepLargestCorridorMatch([
+    { realFloor: 1, realRoom: 'a', anchorFloor: 1, anchorRoom: 4, volume: 10 },
+    { realFloor: 1, realRoom: 'a', anchorFloor: 1, anchorRoom: 5, volume: 40 },
+    { realFloor: 1, realRoom: 'b', anchorFloor: 1, anchorRoom: 5, volume: 30 },
+    { realFloor: 1, realRoom: 'b', anchorFloor: 1, anchorRoom: 6, volume: 20 },
+    { realFloor: 1, realRoom: 1, anchorFloor: 1, anchorRoom: 1, volume: 100 },
+  ]);
+  const corridors = rows.filter((row) => row.realRoom === 'a' || row.realRoom === 'b');
+  assert.deepEqual(
+    corridors.map((row) => [row.realRoom, row.anchorRoom]).sort(),
+    [['a', 5], ['b', 6]],
+  );
+  assert.ok(rows.some((row) => row.realRoom === 1 && row.anchorRoom === 1));
+});
 
 test('coincident buildings pair each room and corridor segment with itself', () => {
   const rows = overlappingRooms(new THREE.Matrix4(), new THREE.Matrix4());
