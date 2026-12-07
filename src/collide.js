@@ -122,9 +122,8 @@ export function slide(x, z, dx, dz, floor, doors) {
 }
 
 // Where a world-to-building transfer would put the feet.
-// Outside the slab, or below every floor, gravity would drop them out of the building.
-// A point buried in a wall is shifted a short distance onto open floor.
-export function resolveLanding(x, z, y, doors) {
+// The horizontal spot stays exact so the same room lines up. Only a missing floor refuses the move.
+export function resolveLanding(x, z, y) {
   const overSlab = x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W;
   if (!overSlab) return { ok: false, reason: 'outside' };
   let support = null;
@@ -132,23 +131,5 @@ export function resolveLanding(x, z, y, doors) {
     if (level <= y + 0.05 && (support === null || level > support)) support = level;
   }
   if (support === null) return { ok: false, reason: 'outside' };
-  const floor = Math.max(0, Math.min(2, Math.round(Math.min(support, 10) / 5)));
-  const segs = blockersForFloor(floor, doors);
-  const clear = (px, pz) => (
-    px >= BODY_R && px <= BUILD_L - BODY_R
-    && pz >= BODY_R && pz <= BUILD_W - BODY_R
-    && !circleHits(px, pz, segs)
-  );
-  if (clear(x, z)) return { ok: true, x, z, y: support, nudged: false };
-  const step = 0.12;
-  for (let r = step; r <= 1.2; r += step) {
-    const count = Math.max(8, Math.round((2 * Math.PI * r) / step));
-    for (let i = 0; i < count; i += 1) {
-      const angle = (i / count) * Math.PI * 2;
-      const nx = x + Math.cos(angle) * r;
-      const nz = z + Math.sin(angle) * r;
-      if (clear(nx, nz)) return { ok: true, x: nx, z: nz, y: support, nudged: true };
-    }
-  }
-  return { ok: false, reason: 'stuck' };
+  return { ok: true, x, z, y: support };
 }

@@ -42,18 +42,15 @@ test('gravity drops onto the floor underfoot and through empty space', () => {
   assert.ok(dropTowardFloor(2, false, 0.5) < 2);
 });
 
-test('a landing inside a wall is nudged, and one outside the building is refused', () => {
-  const open = resolveLanding(10, 2.5, 6.2, []);
+test('a landing keeps the exact spot, even when it sits in a wall', () => {
+  const open = resolveLanding(10, 2.5, 6.2);
   assert.equal(open.ok, true);
-  assert.equal(open.nudged, false);
-  assert.equal(open.y, 5);
-  const buried = resolveLanding(10, 5, 5, []);
+  assert.deepEqual([open.x, open.z, open.y], [10, 2.5, 5]);
+  const buried = resolveLanding(10, 5, 5);
   assert.equal(buried.ok, true);
-  assert.equal(buried.nudged, true);
-  assert.ok(Math.hypot(buried.x - 10, buried.z - 5) < 1.25);
-  assert.equal(circleHits(buried.x, buried.z, blockersForFloor(1, [])), false);
-  assert.equal(resolveLanding(25, 2, 5, []).ok, false);
-  assert.equal(resolveLanding(10, 2.5, -3, []).reason, 'outside');
+  assert.deepEqual([buried.x, buried.z, buried.y], [10, 5, 5]);
+  assert.equal(resolveLanding(25, 2, 5).ok, false);
+  assert.equal(resolveLanding(10, 2.5, -3).reason, 'outside');
 });
 
 test('the middle of a room is not inside a wall', () => {

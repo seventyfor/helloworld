@@ -724,7 +724,9 @@ function createDoor(floor, room, spec) {
   const [solid, dash] = makeEdgeLines(edgesGeo, solidMat, dashMat);
   markWire(solid);
   markWire(dash);
-  pivot.add(solid, dash);
+  const leaf = new THREE.Group();
+  pivot.add(leaf);
+  leaf.add(solid, dash);
   const pack = active.packs[floor];
   const doorMat = [
     pack.doorOut, pack.doorOut, pack.doorOut, pack.doorOut,
@@ -733,11 +735,11 @@ function createDoor(floor, room, spec) {
   ];
   const doorSolid = new THREE.Mesh(box, doorMat);
   markSolid(doorSolid);
-  pivot.add(doorSolid);
+  leaf.add(doorSolid);
 
   const occ = new THREE.Mesh(box, occMat);
   markOcc(occ);
-  pivot.add(occ);
+  leaf.add(occ);
 
   const pick = new THREE.Mesh(box.clone(), pickMat);
   const id = `${floor + 1}-${room.room}`;
@@ -746,6 +748,7 @@ function createDoor(floor, room, spec) {
     floor,
     room: room.room,
     pivot,
+    leaf,
     openAngle,
     open: false,
     special: spec.special,
@@ -760,7 +763,7 @@ function createDoor(floor, room, spec) {
   };
   pick.userData = { type: 'door', door: record };
   markVisual(pick);
-  pivot.add(pick);
+  leaf.add(pick);
   pickList.push(pick);
   doorSolid.userData.type = 'door';
   doorSolid.userData.door = record;
@@ -774,7 +777,7 @@ function createDoor(floor, room, spec) {
   const inMark = makeStamp(mark, 0.4, 0.16);
   inMark.position.set(markX, markY, -spec.outsideZ * (DOOR_T / 2 + 0.02));
   placeFacing(inMark, -spec.outsideZ);
-  pivot.add(outMark, inMark);
+  leaf.add(outMark, inMark);
 
   if (spec.handle) {
     const handle = new THREE.Mesh(
@@ -788,7 +791,7 @@ function createDoor(floor, room, spec) {
     );
     handle.userData = { type: 'door', door: record };
     markVisual(handle);
-    pivot.add(handle);
+    leaf.add(handle);
     pickList.push(handle);
   }
 
@@ -836,7 +839,7 @@ function createDoor(floor, room, spec) {
     markVisual(wheelPick);
     wheel.add(wheelPick);
     pickList.push(wheelPick);
-    pivot.add(wheel);
+    leaf.add(wheel);
     record.arrow = arrow;
     record.wheelPick = wheelPick;
     record.arrowEast = false;
@@ -844,7 +847,20 @@ function createDoor(floor, room, spec) {
 
   pivot.userData.openAngle = openAngle;
   active.doors.push(record);
+  applyDoorThickness(record);
   return record;
+}
+
+function applyDoorThickness(door) {
+  if (!door.leaf) return;
+  if (!door.open) {
+    door.leaf.scale.z = 0.001;
+    door.leaf.position.z = 0;
+    return;
+  }
+  door.leaf.scale.z = 1;
+  const intoRoom = Math.sign(Math.sin(door.openAngle) * door.closedDirX) || 1;
+  door.leaf.position.z = intoRoom * (DOOR_T / 2);
 }
 
 function specialDoor(b) {
@@ -985,6 +1001,7 @@ function makeAnchor() {
 function setDoorOpen(door, open) {
   door.open = open;
   door.pivot.rotation.y = open ? door.openAngle : 0;
+  applyDoorThickness(door);
   const btn = door.button;
   if (btn) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
@@ -1906,11 +1923,9 @@ function switchWalkerBuilding(kind) {
   const worldForward = lookLocal(walker.yaw, 0).transformDirection(walker.building.root.matrixWorld);
   const inv = next.root.matrixWorld.clone().invert();
   const local = world.clone().applyMatrix4(inv);
-  const landing = resolveLanding(local.x, local.z, local.y, next.doors);
+  const landing = resolveLanding(local.x, local.z, local.y);
   if (!landing.ok) {
-    setStatus(landing.reason === 'stuck'
-      ? '此处会被墙卡住，挪不开，已取消切换'
-      : '此处危险，切换后会掉出建筑外，已取消');
+    setStatus('此处危险，切换后会掉出建筑外，已取消');
     return;
   }
   const up = new THREE.Vector3(0, 1, 0).transformDirection(next.root.matrixWorld);
@@ -1937,9 +1952,8 @@ function switchWalkerBuilding(kind) {
   applyWalkerOutfit();
   refreshEnterButton();
   const where = kind === 'anchor' ? '锚定建筑' : '现实建筑';
-  const nudge = landing.nudged ? '落点贴着墙，已偏移开一点。' : '';
   const doors = kind === 'anchor' ? '这里不能改门。' : '可以开门。';
-  setStatus(`已进入${where}。人偶已按这栋楼的重力方向站直。${nudge}${doors}`);
+  setStatus(`已进入${where}。落点与另一栋的房间位置一致。人偶已按这栋楼的重力方向站直。${doors}`);
 }
 
 let showReal = true;
