@@ -1724,7 +1724,7 @@ function makeWalkerFigure() {
   const tagTexture = new THREE.CanvasTexture(tagCanvas);
   tagTexture.colorSpace = THREE.SRGBColorSpace;
   const tagMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.24, 0.07),
+    new THREE.PlaneGeometry(0.22, 0.12),
     new THREE.MeshBasicMaterial({ map: tagTexture, transparent: true }),
   );
   tagMesh.position.set(0, 0.9, -0.135);
@@ -1802,40 +1802,70 @@ function placeWalkerGroup() {
   walker.group.traverse((obj) => {
     if (obj.isMesh) obj.visible = showBody;
   });
-  paintHeadTag(walker.group.userData.tag, headAreaText(), walker.building?.kind === 'anchor');
+  const lines = headAreaLines();
+  paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
 }
 
-function areaInBuilding(building, worldPoint) {
-  building.root.updateWorldMatrix(true, false);
-  const local = worldPoint.clone().applyMatrix4(building.root.matrixWorld.clone().invert());
-  return areaLabel(mx(local.x), local.z, local.y);
+function shortPlace(floor, room) {
+  return `${floor}-${room}`;
 }
 
-function headAreaText() {
+function headAreaLines() {
   const here = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
-  if (walker.building?.kind !== 'anchor' || !reality) return here;
-  const world = walker.pos.clone().applyMatrix4(walker.building.root.matrixWorld);
-  return `${here}（${areaInBuilding(reality, world)}）`;
+  const inAnchor = walker.building?.kind === 'anchor';
+  updatePairs();
+  const other = counterpartLabel(here, inAnchor);
+  return { top: here, bottom: other, inAnchor };
 }
 
-function paintHeadTag(tag, text, inAnchor) {
-  if (!tag || (tag.text === text && tag.anchor === inAnchor)) return;
-  tag.text = text;
-  tag.anchor = inAnchor;
+function counterpartLabel(here, inAnchor) {
+  if (!pairRows.length || !here || here === '楼外') return '无';
+  const dash = here.indexOf('-');
+  if (dash < 0) return '无';
+  const floor = Number(here.slice(0, dash));
+  const roomRaw = here.slice(dash + 1);
+  const room = /^[0-9]+$/.test(roomRaw) ? Number(roomRaw) : roomRaw;
+  const names = [];
+  for (const row of pairRows) {
+    const hit = inAnchor
+      ? row.anchorFloor === floor && row.anchorRoom === room
+      : row.realFloor === floor && row.realRoom === room;
+    if (!hit) continue;
+    const name = inAnchor
+      ? shortPlace(row.realFloor, row.realRoom)
+      : shortPlace(row.anchorFloor, row.anchorRoom);
+    if (!names.includes(name)) names.push(name);
+  }
+  return names.length ? names.join(' ') : '无';
+}
+
+function paintHeadTag(tag, top, bottom, inAnchor) {
+  const key = `${inAnchor ? 1 : 0}|${top}|${bottom}`;
+  if (!tag || tag.text === key) return;
+  tag.text = key;
   const ctx = tag.ctx;
   ctx.clearRect(0, 0, 256, 128);
-  ctx.fillStyle = inAnchor ? 'rgba(184, 90, 40, 0.94)' : 'rgba(26, 82, 120, 0.94)';
-  ctx.fillRect(4, 24, 248, 80);
-  ctx.fillStyle = inAnchor ? '#fff4e8' : '#e7f4ff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  let size = 64;
-  ctx.font = `700 ${size}px sans-serif`;
-  while (size > 28 && ctx.measureText(text).width > 236) {
-    size -= 4;
+  const drawLine = (text, y, fill, ink) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(6, y - 26, 244, 52);
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let size = 42;
     ctx.font = `700 ${size}px sans-serif`;
+    while (size > 22 && ctx.measureText(text).width > 228) {
+      size -= 2;
+      ctx.font = `700 ${size}px sans-serif`;
+    }
+    ctx.fillText(text, 128, y);
+  };
+  if (inAnchor) {
+    drawLine(top, 38, 'rgba(184, 90, 40, 0.96)', '#fff4e8');
+    drawLine(bottom, 96, 'rgba(26, 82, 120, 0.96)', '#e7f4ff');
+  } else {
+    drawLine(top, 38, 'rgba(26, 82, 120, 0.96)', '#e7f4ff');
+    drawLine(bottom, 96, 'rgba(184, 90, 40, 0.96)', '#fff4e8');
   }
-  ctx.fillText(text, 128, 66);
   tag.texture.needsUpdate = true;
 }
 
@@ -2513,6 +2543,7 @@ function paintGrid(centerHex, otherHex) {
 let showOverlap = false;
 let clipKey = '';
 let pairKey = '';
+let pairRows = [];
 
 function matrixKey() {
   reality.root.updateWorldMatrix(true, false);
@@ -2565,6 +2596,7 @@ function updatePairs() {
     if (pairKey !== 'none') {
       pairKey = 'none';
       overlapRoomKeys = null;
+      pairRows = [];
       renderPairTable(null);
     }
     return;
@@ -2574,6 +2606,7 @@ function updatePairs() {
   pairKey = key;
   const rows = overlappingRooms(reality.root.matrixWorld, anchor.root.matrixWorld);
   overlapRoomKeys = new Set();
+  pairRows = rows;
   for (const row of rows) {
     overlapRoomKeys.add(row.keyReal);
     overlapRoomKeys.add(row.keyAnchor);
