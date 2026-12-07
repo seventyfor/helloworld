@@ -367,10 +367,10 @@ function addStoreyMarks(group, floor, y0) {
     const south = room.side === 'south';
     const zWall = south ? 5 : 10;
     const towardCorridor = south ? 1 : -1;
-    const corridor = makeStamp(text, 0.38, 0.15);
+    const corridor = makeStamp(text, 0.62, 0.26);
     corridor.position.set(lx, y, zWall + towardCorridor * 0.03);
     placeFacing(corridor, towardCorridor);
-    const inner = makeStamp(text, 0.38, 0.15);
+    const inner = makeStamp(text, 0.62, 0.26);
     inner.position.set(lx, y, zWall - towardCorridor * 0.03);
     placeFacing(inner, -towardCorridor);
     group.add(corridor, inner);
@@ -699,7 +699,6 @@ function makeStamp(text, width, height) {
 
 function placeFacing(mesh, faceZ) {
   mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
-  if (faceZ < 0) mesh.scale.x = -1;
 }
 
 function createDoor(floor, room, spec) {
