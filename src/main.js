@@ -1834,9 +1834,11 @@ function counterpartLabel(here, inAnchor) {
       ? row.anchorFloor === floor && row.anchorRoom === room
       : row.realFloor === floor && row.realRoom === room;
     if (!hit) continue;
-    const name = inAnchor
-      ? shortPlace(row.realFloor, row.realRoom)
-      : shortPlace(row.anchorFloor, row.anchorRoom);
+    const name = row.outside
+      ? '外部'
+      : (inAnchor
+        ? shortPlace(row.realFloor, row.realRoom)
+        : shortPlace(row.anchorFloor, row.anchorRoom));
     if (!names.includes(name)) names.push(name);
   }
   return names.length ? names.join(' ') : '无';
@@ -2645,8 +2647,8 @@ function renderPairTable(rows) {
     other.className = 'tag-anchor';
     other.textContent = placeName(row.anchorFloor, row.anchorRoom);
     const extent = document.createElement('td');
-    extent.className = row.full ? 'tag-full' : 'tag-part';
-    extent.textContent = row.full ? '整间' : '部分';
+    extent.className = row.extent === '整间' ? 'tag-full' : 'tag-part';
+    extent.textContent = row.extent;
     tr.append(real, other, extent);
     frag.append(tr);
   }

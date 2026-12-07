@@ -12,7 +12,20 @@ test('coincident buildings pair each room and corridor segment with itself', () 
   assert.deepEqual(corridor.map((row) => row.anchorRoom), ['a']);
 });
 
-test('a separated anchor has no room pairs', () => {
+test('a separated anchor lists every space as outside', () => {
   const away = new THREE.Matrix4().makeTranslation(80, 0, 0);
-  assert.equal(overlappingRooms(new THREE.Matrix4(), away).length, 0);
+  const rows = overlappingRooms(new THREE.Matrix4(), away);
+  assert.ok(rows.length >= 66);
+  assert.ok(rows.every((row) => row.extent === '在外'));
+  assert.ok(rows.some((row) => row.realRoom === 2 && row.anchorRoom == null));
+  assert.ok(rows.some((row) => row.anchorRoom === 2 && row.realRoom == null));
+});
+
+test('room 2 overlap on one side is marked partial left or right', () => {
+  const shifted = new THREE.Matrix4().makeTranslation(5, 0, 0);
+  const rows = overlappingRooms(new THREE.Matrix4(), shifted);
+  const room2 = rows.filter((row) => row.realRoom === 2 && row.anchorRoom != null);
+  assert.ok(room2.some((row) => row.extent === '部分右'));
+  assert.ok(room2.some((row) => row.extent.includes('部分左') && row.extent.includes('部分右')));
+  assert.ok(rows.some((row) => row.extent === '在外'));
 });

@@ -1,5 +1,8 @@
+import * as THREE from 'three';
 import { CORRIDORS, ROOMS } from './layout.js';
 import {
+  BUILDING_MAX,
+  BUILDING_MIN,
   intersectOrientedBoxes,
   obbIntersects,
   worldBoxCorners,
@@ -30,12 +33,36 @@ function spaces() {
 }
 
 export function placeName(floor, roomId) {
-  if (typeof roomId === 'number') return `${floor} 层 ${roomId} 号`;
+  if (roomId == null) return '外部';
   return `${floor}-${roomId}`;
 }
 
 function sortOrder(roomId) {
+  if (roomId == null) return 100;
   return typeof roomId === 'number' ? roomId : 20 + roomId.charCodeAt(0);
+}
+
+function room2Sides(matrix, positions) {
+  const inv = matrix.clone().invert();
+  const point = new THREE.Vector3();
+  let west = false;
+  let east = false;
+  for (let i = 0; i < positions.length; i += 3) {
+    point.set(positions[i], positions[i + 1], positions[i + 2]).applyMatrix4(inv);
+    const layoutX = LENGTH - point.x;
+    if (layoutX < 9.6) west = true;
+    if (layoutX > 10.4) east = true;
+  }
+  return { west, east };
+}
+
+function partialSide(matrix, hit, ownerVolume) {
+  if (!hit || hit.volume / ownerVolume > 0.85) return null;
+  const sides = room2Sides(matrix, hit.positions);
+  if (sides.west && sides.east) return '部分左右';
+  if (sides.west) return '部分左';
+  if (sides.east) return '部分右';
+  return '部分';
 }
 
 export function overlappingRooms(matrixReal, matrixAnchor) {
@@ -63,21 +90,69 @@ export function overlappingRooms(matrixReal, matrixAnchor) {
       );
       if (!hit || hit.volume < 0.08) continue;
       const frac = hit.volume / Math.min(rooms[i].volume, rooms[j].volume);
+      const realSide = rooms[i].room === 2
+        ? partialSide(matrixReal, hit, rooms[i].volume)
+        : null;
+      const anchorSide = rooms[j].room === 2
+        ? partialSide(matrixAnchor, hit, rooms[j].volume)
+        : null;
+      let extent;
+      if (realSide && anchorSide) extent = `现实${realSide} 锚定${anchorSide}`;
+      else if (realSide || anchorSide) extent = realSide || anchorSide;
+      else extent = frac > 0.85 ? '整间' : '部分';
       rows.push({
         realFloor: rooms[i].floor + 1,
         realRoom: rooms[i].room,
         anchorFloor: rooms[j].floor + 1,
         anchorRoom: rooms[j].room,
-        full: frac > 0.85,
+        full: extent === '整间',
+        extent,
         keyReal: `real-${rooms[i].floor}-${rooms[i].room}`,
         keyAnchor: `anchor-${rooms[j].floor}-${rooms[j].room}`,
       });
     }
   }
+  const building = { min: BUILDING_MIN, max: BUILDING_MAX };
+  for (const room of rooms) {
+    const inAnchor = intersectOrientedBoxes(
+      matrixReal, room.box.min, room.box.max,
+      matrixAnchor, building.min, building.max,
+    );
+    if (room.volume - (inAnchor ? inAnchor.volume : 0) > 0.5) {
+      rows.push({
+        realFloor: room.floor + 1,
+        realRoom: room.room,
+        anchorFloor: null,
+        anchorRoom: null,
+        full: false,
+        extent: '在外',
+        outside: true,
+        keyReal: `real-${room.floor}-${room.room}`,
+        keyAnchor: '',
+      });
+    }
+    const inReal = intersectOrientedBoxes(
+      matrixAnchor, room.box.min, room.box.max,
+      matrixReal, building.min, building.max,
+    );
+    if (room.volume - (inReal ? inReal.volume : 0) > 0.5) {
+      rows.push({
+        realFloor: null,
+        realRoom: null,
+        anchorFloor: room.floor + 1,
+        anchorRoom: room.room,
+        full: false,
+        extent: '在外',
+        outside: true,
+        keyReal: '',
+        keyAnchor: `anchor-${room.floor}-${room.room}`,
+      });
+    }
+  }
   rows.sort((a, b) => (
-    a.realFloor - b.realFloor
+    (a.realFloor ?? 99) - (b.realFloor ?? 99)
     || sortOrder(a.realRoom) - sortOrder(b.realRoom)
-    || a.anchorFloor - b.anchorFloor
+    || (a.anchorFloor ?? 99) - (b.anchorFloor ?? 99)
     || sortOrder(a.anchorRoom) - sortOrder(b.anchorRoom)
   ));
   return rows;
