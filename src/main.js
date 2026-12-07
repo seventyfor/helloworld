@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CORRIDORS, ROOMS, doorPlacement, placeSpots } from './layout.js';
+import { CORRIDORS, ROOMS, doorPlacement, openingSpan, placeSpots, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
@@ -355,6 +355,38 @@ function addSolidStorey(floor, southHoles, northHoles) {
   addHorizontal(group, 0, BUILD_L, 0, 5, y1, false, pack.ceiling);
   addHorizontal(group, 0, BUILD_L, 10, BUILD_W, y1, false, pack.ceiling);
   addHorizontal(group, 0, BUILD_L, 5, 10, y1, false, pack.corridorCeiling);
+  addStoreyMarks(group, floor, y0);
+}
+
+function addStoreyMarks(group, floor, y0) {
+  for (const room of ROOMS) {
+    const spec = doorPlacement(floor, room);
+    const lx = mx(wallMarkX(room, openingSpan(spec)));
+    const text = `${floor + 1}-${room.room}`;
+    const y = y0 + 1.42;
+    const south = room.side === 'south';
+    const zWall = south ? 5 : 10;
+    const towardCorridor = south ? 1 : -1;
+    const corridor = makeStamp(text, 0.38, 0.15);
+    corridor.position.set(lx, y, zWall + towardCorridor * 0.03);
+    placeFacing(corridor, towardCorridor);
+    const inner = makeStamp(text, 0.38, 0.15);
+    inner.position.set(lx, y, zWall - towardCorridor * 0.03);
+    placeFacing(inner, -towardCorridor);
+    group.add(corridor, inner);
+  }
+  for (const part of CORRIDORS) {
+    const plate = makeStamp(part.id, 0.42, 0.26);
+    plate.position.set(
+      (mx(part.x0) + mx(part.x1)) / 2,
+      y0 + 0.04,
+      (part.z0 + part.z1) / 2,
+    );
+    plate.rotation.x = -Math.PI / 2;
+    // Local +X is west. Flip so the glyph starts on the west and reads toward the east.
+    plate.scale.x = -1;
+    group.add(plate);
+  }
 }
 
   for (let i = 0; i <= FLOORS; i += 1) {
@@ -625,6 +657,50 @@ function makeCirclePositions(radius, segments) {
 }
 
 const pickList = [];
+const stampTextures = new Map();
+
+function stampTexture(text) {
+  const cached = stampTextures.get(text);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 128);
+  ctx.fillStyle = 'rgba(32, 24, 18, 0.9)';
+  ctx.fillRect(10, 22, 236, 84);
+  ctx.fillStyle = '#f7f2e8';
+  ctx.font = '700 72px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 66);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  stampTextures.set(text, tex);
+  return tex;
+}
+
+function makeStamp(text, width, height) {
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({
+      map: stampTexture(text),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }),
+  );
+  markSolid(mesh);
+  mesh.raycast = () => {};
+  return mesh;
+}
+
+function placeFacing(mesh, faceZ) {
+  mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
+  if (faceZ < 0) mesh.scale.x = -1;
+}
 
 function createDoor(floor, room, spec) {
   const y0 = floor * FLOOR_H;
@@ -687,6 +763,16 @@ function createDoor(floor, room, spec) {
   doorSolid.userData.type = 'door';
   doorSolid.userData.door = record;
   pickList.push(doorSolid);
+  const mark = `${floor + 1}-${room.room}`;
+  const markX = closedDirX * leafW / 2;
+  const markY = Math.min(1.4, leafH - 0.35);
+  const outMark = makeStamp(mark, 0.4, 0.16);
+  outMark.position.set(markX, markY, spec.outsideZ * (DOOR_T / 2 + 0.02));
+  placeFacing(outMark, spec.outsideZ);
+  const inMark = makeStamp(mark, 0.4, 0.16);
+  inMark.position.set(markX, markY, -spec.outsideZ * (DOOR_T / 2 + 0.02));
+  placeFacing(inMark, -spec.outsideZ);
+  pivot.add(outMark, inMark);
 
   if (spec.handle) {
     const handle = new THREE.Mesh(
@@ -1274,7 +1360,7 @@ function updateLabels() {
     _camLocal.copy(camera.position);
     b.root.worldToLocal(_camLocal);
     for (const item of b.labels) {
-      const shown = visibleFloors.has(item.floor) && roomLabelShown(b, item);
+      const shown = !realMode && visibleFloors.has(item.floor) && roomLabelShown(b, item);
       item.obj.visible = shown;
       if (!shown) continue;
       const dx = _camLocal.x - item.center.x;

@@ -42,6 +42,18 @@ export function placeSpots() {
   return spots;
 }
 
+// Keep the wall number off the doorway. Prefer the room midpoint, otherwise the wider solid side.
+export function wallMarkX(room, doorSpan) {
+  const mid = (room.x0 + room.x1) / 2;
+  const half = 0.24;
+  const [d0, d1] = doorSpan;
+  if (mid + half <= d0 + 1e-4 || mid - half >= d1 - 1e-4) return mid;
+  const west = d0 - room.x0;
+  const east = room.x1 - d1;
+  if (east >= west) return d1 + east / 2;
+  return room.x0 + west / 2;
+}
+
 export function openingSpan(spec) {
   const latch = spec.hingeX + spec.closedDirX * spec.width;
   return [Math.min(spec.hingeX, latch), Math.max(spec.hingeX, latch)];
