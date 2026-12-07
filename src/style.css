@@ -40,6 +40,14 @@ button, input { font: inherit; color: inherit; }
   background: var(--panel);
   border-right: 1px solid var(--panel-line);
   padding: 16px 14px 24px;
+  transition: width 0.18s ease, padding 0.18s ease, border-color 0.18s ease;
+}
+
+body.panel-collapsed #panel {
+  width: 0;
+  padding: 0;
+  border-right-color: transparent;
+  overflow: hidden;
 }
 
 #viewport {
@@ -161,6 +169,20 @@ body.day #viewport {
 }
 
 body.day #status { background: #ffffff; }
+body.day #compass,
+body.day #panelToggle,
+body.day .state-btn,
+body.day #observerMode,
+body.day #flyHold {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: #b7c8d6;
+}
+
+body.day .state-btn.is-on {
+  background: #ffe8dc;
+  border-color: #d4652f;
+}
+
 body.day #compass {
   background: rgba(255, 255, 255, 0.82);
   border-color: #b7c8d6;
@@ -239,6 +261,108 @@ summary {
   font-size: 12px;
 }
 .notes p { margin: 8px 0 0; }
+
+#panelToggle {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: 12px;
+  min-height: 36px;
+  background: rgba(16, 24, 32, 0.88);
+}
+
+#stateDock {
+  position: absolute;
+  z-index: 3;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.dock-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+#stateDock button {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.state-btn {
+  min-width: 108px;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 10px;
+  background: rgba(16, 24, 32, 0.9);
+  text-align: left;
+}
+
+.state-btn .name {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.state-btn .val {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.state-btn .val::before {
+  content: "○ ";
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.state-btn.is-on {
+  border-color: var(--special);
+  background: rgba(72, 36, 22, 0.92);
+}
+
+.state-btn.is-on .val { color: #ffd7c4; }
+.state-btn.is-on .val::before { content: "● "; color: var(--special); }
+
+.state-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#flyHold { min-height: 40px; min-width: 96px; }
+#flyHold:active:not(:disabled) { background: var(--button-on); }
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#flyHint {
+  display: none;
+  margin: 0;
+  max-width: 280px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: right;
+  pointer-events: none;
+}
+
+body.observer #flyHint { display: block; }
 
 #compass {
   position: absolute;

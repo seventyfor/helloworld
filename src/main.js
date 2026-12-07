@@ -4,6 +4,9 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { ROOMS, doorPlacement } from './layout.js';
+import { applyVisualVisibility } from './visibility.js';
+import { overlapGeometry } from './overlap.js';
 
 // West x=0 → East x=20, South z=0 → North z=15, up +Y.
 // Left = west, right = east. Top-down: up = north.
@@ -29,16 +32,6 @@ const COLOR = {
   wheel: 0xf4f7fb,
   arrow: 0xff3355,
 };
-
-const ROOMS = [
-  { room: 1, x0: 0, x1: 5, z0: 0, z1: 5, side: 'south' },
-  { room: 2, x0: 5, x1: 15, z0: 0, z1: 5, side: 'south' },
-  { room: 3, x0: 15, x1: 20, z0: 0, z1: 5, side: 'south' },
-  { room: 4, x0: 0, x1: 5, z0: 10, z1: 15, side: 'north' },
-  { room: 5, x0: 5, x1: 10, z0: 10, z1: 15, side: 'north' },
-  { room: 6, x0: 10, x1: 15, z0: 10, z1: 15, side: 'north' },
-  { room: 7, x0: 15, x1: 20, z0: 10, z1: 15, side: 'north' },
-];
 
 const viewport = document.getElementById('viewport');
 const statusEl = document.getElementById('status');
@@ -273,46 +266,6 @@ function addWall(floor, normal, constant, u0, u1, v0, v1, holes, positions) {
   }
 }
 
-function doorPlacement(floor, room) {
-  const south = room.side === 'south';
-  const z = south ? 5 : 10;
-  const outsideZ = south ? 1 : -1;
-  if (room.room === 2 && floor === 0) {
-    return {
-      hingeX: 10, hingeZ: z, closedDirX: -1, openAngle: -Math.PI / 2,
-      width: 5, outsideZ, special: true, handle: false,
-    };
-  }
-  if (room.room === 2) {
-    return {
-      hingeX: 10.5, hingeZ: z, closedDirX: -1, openAngle: -Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
-    };
-  }
-  if (south && room.room === 1) {
-    return {
-      hingeX: room.x1, hingeZ: z, closedDirX: -1, openAngle: -Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
-    };
-  }
-  if (south && room.room === 3) {
-    return {
-      hingeX: room.x0, hingeZ: z, closedDirX: 1, openAngle: Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
-    };
-  }
-  if (!south && room.room === 7) {
-    return {
-      hingeX: room.x0, hingeZ: z, closedDirX: 1, openAngle: -Math.PI / 2,
-      width: 1, outsideZ, special: false, handle: true,
-    };
-  }
-  return {
-    hingeX: room.x1, hingeZ: z, closedDirX: -1, openAngle: Math.PI / 2,
-    width: 1, outsideZ, special: false, handle: true,
-  };
-}
-
 function holeFromDoor(spec, y0) {
   const latch = spec.hingeX + spec.closedDirX * spec.width;
   return {
@@ -356,9 +309,7 @@ function buildShell() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     const mesh = new THREE.Mesh(geo, occMat);
-    mesh.layers.set(1);
-    mesh.frustumCulled = false;
-    mesh.raycast = () => {};
+    markOcc(mesh);
     active.floorGroups[floor].add(mesh);
   }
 
@@ -369,9 +320,7 @@ function buildShell() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     const mesh = new THREE.Mesh(geo, occMat);
-    mesh.layers.set(1);
-    mesh.frustumCulled = false;
-    mesh.raycast = () => {};
+    markOcc(mesh);
     active.root.add(mesh);
     const floors = new Set();
     if (i < FLOORS) floors.add(i);
@@ -381,6 +330,17 @@ function buildShell() {
 }
 
 const visibleFloors = new Set([0, 1, 2]);
+
+function markVisual(obj) {
+  obj.userData.visual = true;
+}
+
+function markOcc(mesh) {
+  mesh.userData.occ = true;
+  mesh.frustumCulled = false;
+  mesh.layers.set(1);
+  mesh.raycast = () => {};
+}
 
 function rebuildWallLines(b = active) {
   const positions = [];
@@ -456,15 +416,17 @@ function createDoor(floor, room, spec) {
 
   const box = new THREE.BoxGeometry(leafW, leafH, DOOR_T);
   box.translate(closedDirX * leafW / 2, leafH / 2, 0);
+  box.computeBoundingSphere();
   const edgesGeo = new THREE.EdgesGeometry(box);
   const solidMat = spec.special ? specialSolidMat : doorSolidMat;
   const dashMat = spec.special ? specialDashMat : doorDashMat;
   const [solid, dash] = makeEdgeLines(edgesGeo, solidMat, dashMat);
+  markVisual(solid);
+  markVisual(dash);
   pivot.add(solid, dash);
 
   const occ = new THREE.Mesh(box, occMat);
-  occ.layers.set(1);
-  occ.raycast = () => {};
+  markOcc(occ);
   pivot.add(occ);
 
   const pick = new THREE.Mesh(box.clone(), pickMat);
@@ -485,6 +447,7 @@ function createDoor(floor, room, spec) {
     building: active,
   };
   pick.userData = { type: 'door', door: record };
+  markVisual(pick);
   pivot.add(pick);
   pickList.push(pick);
 
@@ -499,6 +462,7 @@ function createDoor(floor, room, spec) {
       spec.outsideZ * (DOOR_T / 2),
     );
     handle.userData = { type: 'door', door: record };
+    markVisual(handle);
     pivot.add(handle);
     pickList.push(handle);
   }
@@ -518,6 +482,8 @@ function createDoor(floor, room, spec) {
     ];
     ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
     const [ringSolid, ringDash] = makeEdgeLines(ringGeo, wheelSolidMat, wheelDashMat);
+    markVisual(ringSolid);
+    markVisual(ringDash);
     wheel.add(ringSolid, ringDash);
 
     const arrow = new THREE.Group();
@@ -532,6 +498,8 @@ function createDoor(floor, room, spec) {
     const arrowGeo = new THREE.BufferGeometry();
     arrowGeo.setAttribute('position', new THREE.Float32BufferAttribute(arrowPos, 3));
     const [arrowSolid, arrowDash] = makeEdgeLines(arrowGeo, arrowSolidMat, arrowDashMat);
+    markVisual(arrowSolid);
+    markVisual(arrowDash);
     arrow.add(arrowSolid, arrowDash);
     wheel.add(arrow);
 
@@ -540,6 +508,7 @@ function createDoor(floor, room, spec) {
       pickMat,
     );
     wheelPick.userData = { type: 'wheel', door: record };
+    markVisual(wheelPick);
     wheel.add(wheelPick);
     pickList.push(wheelPick);
     pivot.add(wheel);
@@ -642,6 +611,7 @@ function removeAnchor() {
   reality.root.updateMatrixWorld(true);
   const btn = document.getElementById('removeAnchor');
   if (btn) btn.disabled = true;
+  refreshStateButtons();
   setStatus('已移除锚定建筑，现实建筑回到原位');
 }
 
@@ -669,7 +639,9 @@ function makeAnchor() {
   anchor.root.quaternion.copy(reality.root.quaternion);
   anchor.root.updateMatrixWorld(true);
   alignReality();
+  applyFloorVisibility();
   document.getElementById('removeAnchor').disabled = false;
+  refreshStateButtons();
   setStatus('已复制锚定建筑。它固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
 }
 
@@ -681,17 +653,36 @@ function setDoorOpen(door, open) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
     btn.classList.toggle('open', open);
   }
-  if (door.special) alignReality();
+  if (door.special) {
+    alignReality();
+    refreshStateButtons();
+  }
 }
 
 function setArrowEast(door, east) {
   door.arrowEast = east;
   door.arrow.rotation.z = east ? Math.PI / 2 : 0;
   alignReality();
-  if (door.building === reality) {
-    const btn = document.getElementById('wheelBtn');
-    if (btn) btn.textContent = east ? '现实 1-2 方向盘：箭头朝右' : '现实 1-2 方向盘：箭头向上';
-  }
+  refreshStateButtons();
+}
+
+function paintStateButton(id, name, value, on, disabled) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.disabled = !!disabled;
+  btn.classList.toggle('is-on', !!on && !disabled);
+  btn.setAttribute('aria-pressed', on && !disabled ? 'true' : 'false');
+  btn.querySelector('.name').textContent = name;
+  btn.querySelector('.val').textContent = value;
+}
+
+function refreshStateButtons() {
+  const realDoor = specialDoor(reality);
+  const anchorDoor = specialDoor(anchor);
+  paintStateButton('realDoorState', '现实 1-2 门', realDoor?.open ? '开' : '关', realDoor?.open, false);
+  paintStateButton('realArrowState', '现实箭头', realDoor?.arrowEast ? '朝东' : '向上', realDoor?.arrowEast, false);
+  paintStateButton('anchorDoorState', '锚定 1-2 门', anchorDoor ? (anchorDoor.open ? '开' : '关') : '未建立', anchorDoor?.open, !anchorDoor);
+  paintStateButton('anchorArrowState', '锚定箭头', anchorDoor ? (anchorDoor.arrowEast ? '朝东' : '向上') : '未建立', anchorDoor?.arrowEast, !anchorDoor);
 }
 
 function buildingName(b) {
@@ -739,6 +730,7 @@ function buildDoorsAndLabels(makeButtons) {
       el.textContent = door.id;
       const obj = new CSS2DObject(el);
       obj.position.copy(center);
+      markVisual(obj);
       active.floorGroups[floor].add(obj);
       active.labels.push({
         obj,
@@ -771,6 +763,8 @@ function addGate(x, floor) {
   const box = new THREE.BoxGeometry(GATE_T, leafH, leafW);
   const edgesGeo = new THREE.EdgesGeometry(box);
   const [solid, dash] = makeEdgeLines(edgesGeo, gateSolidMat, gateDashMat);
+  markVisual(solid);
+  markVisual(dash);
   group.add(solid, dash);
   const rail = new LineSegmentsGeometry();
   rail.setPositions([
@@ -779,6 +773,7 @@ function addGate(x, floor) {
   ]);
   const railSolid = new LineSegments2(rail, gateSolidMat);
   railSolid.frustumCulled = false;
+  markVisual(railSolid);
   const railDashGeo = new LineSegmentsGeometry();
   railDashGeo.setPositions([
     0, 0, -leafW / 2, 0, 0, leafW / 2,
@@ -786,14 +781,14 @@ function addGate(x, floor) {
   ]);
   const railDash = new LineSegments2(railDashGeo, gateDashMat);
   railDash.frustumCulled = false;
+  markVisual(railDash);
   railSolid.computeLineDistances();
   railDash.computeLineDistances();
   railSolid.raycast = () => {};
   railDash.raycast = () => {};
   group.add(railSolid, railDash);
   const occ = new THREE.Mesh(box, occMat);
-  occ.layers.set(1);
-  occ.raycast = () => {};
+  markOcc(occ);
   group.add(occ);
   active.floorGroups[floor].add(group);
 }
@@ -842,6 +837,8 @@ function setMarker(building, floor, room, color) {
   halo.userData = { type: 'marker', floor, room, key, building };
   dot.userData = { type: 'marker', floor, room, key, building };
   group.add(halo, dot);
+  markVisual(group);
+  group.visible = visibleFloors.has(floor);
   building.floorGroups[floor].add(group);
   markers.set(key, group);
   pickList.push(halo, dot);
@@ -904,7 +901,11 @@ let floorOcclusion = true;
 let occlusionOn = true;
 function applyFloorVisibility() {
   for (const b of buildings) {
-    for (let i = 0; i < FLOORS; i += 1) b.floorGroups[i].visible = visibleFloors.has(i);
+    for (let i = 0; i < FLOORS; i += 1) {
+      // Keep the floor group itself visible. Hidden floors still occlude,
+      // otherwise a moved reality building reveals doors that should stay hidden.
+      applyVisualVisibility(b.floorGroups[i], visibleFloors.has(i));
+    }
     for (const slab of b.slabRecords) {
       let show = false;
       if (occlusionOn && floorOcclusion) {
@@ -1147,17 +1148,53 @@ function activatePick(result) {
 }
 
 let pointerDown = null;
+let observer = false;
+let flyButtonHeld = false;
+let holdFlying = false;
+let holdTimer = 0;
+
+function stopCanvasFly() {
+  if (holdTimer) window.clearTimeout(holdTimer);
+  holdTimer = 0;
+  holdFlying = false;
+  controls.enableRotate = true;
+}
+
 renderer.domElement.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
   pointerDown = { x: event.clientX, y: event.clientY };
+  stopCanvasFly();
+  if (observer) {
+    holdTimer = window.setTimeout(() => {
+      holdTimer = 0;
+      if (!pointerDown || !observer) return;
+      holdFlying = true;
+      controls.enableRotate = false;
+    }, 250);
+  }
 });
 renderer.domElement.addEventListener('pointerup', (event) => {
+  const wasFlying = holdFlying;
+  if (holdTimer) window.clearTimeout(holdTimer);
+  holdTimer = 0;
+  holdFlying = false;
+  controls.enableRotate = true;
   if (!pointerDown || event.button !== 0) return;
   const dx = event.clientX - pointerDown.x;
   const dy = event.clientY - pointerDown.y;
   pointerDown = null;
-  if (dx * dx + dy * dy > 16) return;
+  if (wasFlying || dx * dx + dy * dy > 16) return;
   activatePick(pickPointer(event));
+});
+window.addEventListener('pointerup', (event) => {
+  if (event.target === renderer.domElement) return;
+  stopCanvasFly();
+  pointerDown = null;
+});
+window.addEventListener('pointercancel', () => {
+  stopCanvasFly();
+  pointerDown = null;
+  flyButtonHeld = false;
 });
 renderer.domElement.addEventListener('pointermove', (event) => {
   const rect = renderer.domElement.getBoundingClientRect();
@@ -1166,6 +1203,14 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     -((event.clientY - rect.top) / rect.height) * 2 + 1,
   );
   cursorValid = true;
+  if (pointerDown && holdTimer) {
+    const dx = event.clientX - pointerDown.x;
+    const dy = event.clientY - pointerDown.y;
+    if (dx * dx + dy * dy > 144) {
+      window.clearTimeout(holdTimer);
+      holdTimer = 0;
+    }
+  }
   if (event.buttons) return;
   const { chosen, roomHit } = pickPointer(event);
   if (chosen) {
@@ -1230,22 +1275,66 @@ document.getElementById('closeAll').addEventListener('click', () => {
   for (const door of reality.doors) setDoorOpen(door, false);
   setStatus('现实建筑全部门已关闭');
 });
-document.getElementById('wheelBtn').addEventListener('click', () => {
+document.getElementById('realDoorState').addEventListener('click', () => {
+  const door = specialDoor(reality);
+  setDoorOpen(door, !door.open);
+  setStatus(`现实 1-2 房门已${door.open ? '打开' : '关闭'}`);
+});
+document.getElementById('realArrowState').addEventListener('click', () => {
   const door = specialDoor(reality);
   setArrowEast(door, !door.arrowEast);
-  setStatus(door.arrowEast ? '现实方向盘已朝右，并与锚定箭头贴合' : '现实方向盘已朝上，并与锚定箭头贴合');
+  setStatus(door.arrowEast ? '现实箭头已朝东，并与锚定箭头贴合' : '现实箭头已向上，并与锚定箭头贴合');
 });
-document.getElementById('anchorWheel').addEventListener('click', () => {
-  if (!anchor) return;
-  const door = specialDoor(anchor);
-  setArrowEast(door, !door.arrowEast);
-  setStatus(door.arrowEast ? '锚定方向盘已朝右，现实建筑已重新贴合' : '锚定方向盘已朝上，现实建筑已重新贴合');
-});
-document.getElementById('anchorDoor').addEventListener('click', () => {
-  if (!anchor) return;
+document.getElementById('anchorDoorState').addEventListener('click', () => {
+  if (!anchor) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
   const door = specialDoor(anchor);
   setDoorOpen(door, !door.open);
   setStatus(`锚定 1-2 房门已${door.open ? '打开' : '关闭'}，现实建筑已重新贴合`);
+});
+document.getElementById('anchorArrowState').addEventListener('click', () => {
+  if (!anchor) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
+  const door = specialDoor(anchor);
+  setArrowEast(door, !door.arrowEast);
+  setStatus(door.arrowEast ? '锚定箭头已朝东，现实建筑已重新贴合' : '锚定箭头已向上，现实建筑已重新贴合');
+});
+document.getElementById('panelToggle').addEventListener('click', () => {
+  const collapsed = document.body.classList.toggle('panel-collapsed');
+  const btn = document.getElementById('panelToggle');
+  btn.textContent = collapsed ? '显示面板' : '隐藏面板';
+  btn.setAttribute('aria-expanded', String(!collapsed));
+});
+document.getElementById('observerMode').addEventListener('click', () => {
+  observer = !observer;
+  document.getElementById('observerMode').classList.toggle('active', observer);
+  document.body.classList.toggle('observer', observer);
+  document.getElementById('flyHold').disabled = !observer;
+  if (!observer) {
+    stopCanvasFly();
+    flyButtonHeld = false;
+  }
+  setStatus(observer
+    ? '观察模式：按住画面或「前进」沿视线移动。拖拽旋转，滚轮缩放，右键或双指平移。'
+    : '已退出观察模式');
+});
+const flyHold = document.getElementById('flyHold');
+flyHold.addEventListener('pointerdown', (event) => {
+  if (flyHold.disabled) return;
+  event.preventDefault();
+  flyButtonHeld = true;
+  try { flyHold.setPointerCapture(event.pointerId); } catch { /* already released */ }
+});
+function releaseFlyButton() { flyButtonHeld = false; }
+flyHold.addEventListener('pointerup', releaseFlyButton);
+flyHold.addEventListener('pointercancel', releaseFlyButton);
+document.getElementById('overlap').addEventListener('change', (event) => {
+  showOverlap = event.target.checked;
+  setStatus(showOverlap ? '重叠区域单独显示，并用光影表示体积' : '已关闭重叠区域');
 });
 document.getElementById('makeAnchor').addEventListener('click', makeAnchor);
 document.getElementById('removeAnchor').addEventListener('click', removeAnchor);
@@ -1316,21 +1405,171 @@ function paintGrid(centerHex, otherHex) {
   attr.needsUpdate = true;
 }
 
+let showOverlap = false;
+const overlapScene = new THREE.Scene();
+overlapScene.add(new THREE.HemisphereLight(0xdde7f0, 0x2a3542, 0.85));
+const overlapSun = new THREE.DirectionalLight(0xffffff, 1.55);
+overlapSun.position.set(12, 28, 6);
+overlapScene.add(overlapSun);
+const overlapFrontMat = new THREE.MeshStandardMaterial({
+  color: 0xb7c6ff,
+  roughness: 0.42,
+  metalness: 0.02,
+  emissive: 0x243056,
+  emissiveIntensity: 0.45,
+  transparent: true,
+  opacity: 0.46,
+  side: THREE.FrontSide,
+  depthWrite: true,
+});
+const overlapBackMat = new THREE.MeshStandardMaterial({
+  color: 0x6e7cab,
+  roughness: 0.62,
+  metalness: 0,
+  emissive: 0x121828,
+  emissiveIntensity: 0.3,
+  transparent: true,
+  opacity: 0.28,
+  side: THREE.BackSide,
+  depthWrite: true,
+});
+const overlapFront = new THREE.Mesh(new THREE.BufferGeometry(), overlapFrontMat);
+const overlapBack = new THREE.Mesh(overlapFront.geometry, overlapBackMat);
+overlapFront.frustumCulled = false;
+overlapBack.frustumCulled = false;
+overlapFront.renderOrder = 2;
+overlapBack.renderOrder = 1;
+overlapFront.visible = false;
+overlapBack.visible = false;
+const overlapEdgeMat = makeLineMat(0xf7f1ff, false, 2.2);
+overlapEdgeMat.depthTest = true;
+overlapEdgeMat.polygonOffset = true;
+overlapEdgeMat.polygonOffsetFactor = -2;
+overlapEdgeMat.polygonOffsetUnits = -2;
+const overlapEdges = new LineSegments2(new LineSegmentsGeometry(), overlapEdgeMat);
+overlapEdges.frustumCulled = false;
+overlapEdges.visible = false;
+overlapEdges.renderOrder = 3;
+overlapScene.add(overlapBack, overlapFront, overlapEdges);
+
+const shadowMat = new THREE.MeshBasicMaterial({
+  color: 0x061018,
+  transparent: true,
+  opacity: 0.32,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const shadowMesh = new THREE.Mesh(new THREE.BufferGeometry(), shadowMat);
+shadowMesh.frustumCulled = false;
+shadowMesh.renderOrder = 0;
+shadowMesh.visible = false;
+scene.add(shadowMesh);
+const shadowDir = new THREE.Vector3(10 - 12, 6 - 28, 7.5 - 6).normalize();
+
+function shadowPositions(positions) {
+  const out = [];
+  const verts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (let i = 0; i + 8 < positions.length; i += 9) {
+    let ok = true;
+    for (let k = 0; k < 3; k += 1) {
+      verts[k].set(positions[i + k * 3], positions[i + k * 3 + 1], positions[i + k * 3 + 2]);
+      if (shadowDir.y >= -1e-4) { ok = false; break; }
+      const t = (0.02 - verts[k].y) / shadowDir.y;
+      if (t < 0) { ok = false; break; }
+      verts[k].addScaledVector(shadowDir, t);
+    }
+    if (!ok) continue;
+    for (const vert of verts) out.push(vert.x, vert.y, vert.z);
+  }
+  return out;
+}
+
+function replaceGeometry(mesh, positions, normals) {
+  mesh.geometry.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  if (normals) geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  else geo.computeVertexNormals();
+  mesh.geometry = geo;
+  return geo;
+}
+
+let overlapKey = '';
+function updateOverlap() {
+  const enabled = showOverlap && anchor && reality;
+  if (!enabled) {
+    overlapKey = '';
+    overlapFront.visible = false;
+    overlapBack.visible = false;
+    overlapEdges.visible = false;
+    shadowMesh.visible = false;
+    return;
+  }
+  reality.root.updateWorldMatrix(true, true);
+  anchor.root.updateWorldMatrix(true, true);
+  const key = `${reality.root.matrixWorld.elements.join(',')}|${anchor.root.matrixWorld.elements.join(',')}`;
+  if (key === overlapKey && overlapFront.visible) return;
+  overlapKey = key;
+  const data = overlapGeometry(reality.root.matrixWorld, anchor.root.matrixWorld);
+  if (!data) {
+    overlapFront.visible = false;
+    overlapBack.visible = false;
+    overlapEdges.visible = false;
+    shadowMesh.visible = false;
+    return;
+  }
+  const geo = replaceGeometry(overlapFront, data.positions, data.normals);
+  overlapBack.geometry = geo;
+  overlapFront.visible = true;
+  overlapBack.visible = true;
+  const edgeGeo = new LineSegmentsGeometry();
+  edgeGeo.setPositions(data.edges);
+  overlapEdges.geometry.dispose();
+  overlapEdges.geometry = edgeGeo;
+  overlapEdges.computeLineDistances();
+  overlapEdges.visible = true;
+  const shadow = shadowPositions(data.positions);
+  if (shadow.length >= 9) {
+    replaceGeometry(shadowMesh, shadow, null);
+    shadowMesh.visible = true;
+  } else {
+    shadowMesh.visible = false;
+  }
+}
+
 function applyTheme(mode) {
   document.body.classList.toggle('day', mode === 'day');
   document.getElementById('themeNight').classList.toggle('active', mode !== 'day');
   document.getElementById('themeDay').classList.toggle('active', mode === 'day');
-  if (mode === 'day') paintGrid(0x6d8496, 0xb7c6d4);
+  const day = mode === 'day';
+  if (day) paintGrid(0x6d8496, 0xb7c6d4);
   else paintGrid(0x2c4154, 0x1b2a38);
-  wheelSolidMat.color.set(mode === 'day' ? 0x243848 : 0xf4f7fb);
-  wheelDashMat.color.set(mode === 'day' ? 0x243848 : 0xf4f7fb);
-  setStatus(mode === 'day' ? '已切换到白天' : '已切换到黑夜');
+  wheelSolidMat.color.set(day ? 0x243848 : 0xf4f7fb);
+  wheelDashMat.color.set(day ? 0x243848 : 0xf4f7fb);
+  overlapFrontMat.color.set(day ? 0x6d8fd6 : 0xb7c6ff);
+  overlapFrontMat.emissive.set(day ? 0x1a3358 : 0x243056);
+  overlapBackMat.color.set(day ? 0x3d5678 : 0x6e7cab);
+  overlapEdgeMat.color.set(day ? 0x1b2838 : 0xf7f1ff);
+  shadowMat.color.set(day ? 0x1a3344 : 0x061018);
+  shadowMat.opacity = day ? 0.22 : 0.32;
+  setStatus(day ? '已切换到白天' : '已切换到黑夜');
 }
 
+const clock = new THREE.Clock();
+const flyDir = new THREE.Vector3();
 function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (observer && (flyButtonHeld || holdFlying)) {
+    const dist = Math.max(4, camera.position.distanceTo(controls.target));
+    camera.getWorldDirection(flyDir);
+    const step = dist * 0.9 * dt;
+    camera.position.addScaledVector(flyDir, step);
+    controls.target.addScaledVector(flyDir, step);
+  }
   controls.update();
   updateLabels();
   updateCompass();
+  updateOverlap();
   renderer.clear(true, true, true);
   if (occlusionOn) {
     camera.layers.set(1);
@@ -1340,7 +1579,36 @@ function frame() {
     camera.layers.set(0);
   }
   renderer.render(scene, camera);
+  if (overlapFront.visible) {
+    renderer.clearDepth();
+    renderer.render(overlapScene, camera);
+  }
   labelRenderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
+refreshStateButtons();
+resize();
+if (window.matchMedia('(max-width: 800px)').matches) {
+  document.body.classList.add('panel-collapsed');
+  const toggle = document.getElementById('panelToggle');
+  toggle.textContent = '显示面板';
+  toggle.setAttribute('aria-expanded', 'false');
+}
 requestAnimationFrame(frame);
+
+if (import.meta.env.DEV) {
+  window.__viewer = {
+    get reality() { return reality; },
+    get anchor() { return anchor; },
+    visibleFloors,
+    applyFloorVisibility,
+    buildings,
+    specialDoor,
+    setArrowEast,
+    setDoorOpen,
+    makeAnchor,
+    doorPlacement,
+    get camera() { return camera.position.toArray(); },
+    get target() { return controls.target.toArray(); },
+  };
+}

@@ -33,7 +33,7 @@
           <button type="button" id="themeNight" class="active">黑夜</button>
           <button type="button" id="themeDay">白天</button>
         </div>
-        <p class="hint">左键拖拽旋转，滚轮以鼠标所在位置为中心缩放，右键平移。</p>
+        <p class="hint">左键拖拽旋转，滚轮以鼠标所在位置为中心缩放，右键平移。观察模式在画面下方。</p>
       </section>
 
       <section>
@@ -56,7 +56,7 @@
           <button type="button" id="closeAll">全部关闭</button>
         </div>
         <div id="doorList"></div>
-        <button type="button" id="wheelBtn" class="wheel-btn">现实 1-2 方向盘：箭头向上</button>
+        <p class="hint">1-2 门和箭头的当前状态在画面下方，点一下即切换。</p>
       </section>
 
       <section>
@@ -69,11 +69,8 @@
           <button type="button" id="makeAnchor">复制锚定建筑</button>
           <button type="button" id="removeAnchor" disabled>移除锚定</button>
         </div>
-        <div class="row">
-          <button type="button" id="anchorDoor">锚定 1-2 门</button>
-          <button type="button" id="anchorWheel">锚定方向盘</button>
-        </div>
-        <p class="hint">锚定建筑复制后固定不动。两边 1-2 门上的箭头会贴在同一位置，朝向相同，正反面也相同。任意一边的门或方向盘一变，现实建筑会马上转过去重新贴合。两栋重合时按住 Shift 再点击，选中的是锚定建筑。</p>
+        <label class="check"><input type="checkbox" id="overlap" /> 单独显示重叠区域（空间光影）</label>
+        <p class="hint">锚定建筑复制后固定不动。两边 1-2 门上的箭头会贴在同一位置，朝向相同，正反面也相同。任意一边的门或箭头一变，现实建筑会马上转过去重新贴合。两栋重合时按住 Shift 再点击，选中的是锚定建筑。</p>
       </section>
 
       <section>
@@ -117,6 +114,20 @@
     </aside>
 
     <div id="viewport">
+      <button type="button" id="panelToggle" aria-expanded="true">隐藏面板</button>
+      <div id="stateDock">
+        <div class="dock-row">
+          <button type="button" id="realDoorState" class="state-btn"><span class="name">现实 1-2 门</span><span class="val">关</span></button>
+          <button type="button" id="realArrowState" class="state-btn"><span class="name">现实箭头</span><span class="val">向上</span></button>
+          <button type="button" id="anchorDoorState" class="state-btn" disabled><span class="name">锚定 1-2 门</span><span class="val">未建立</span></button>
+          <button type="button" id="anchorArrowState" class="state-btn" disabled><span class="name">锚定箭头</span><span class="val">未建立</span></button>
+        </div>
+        <div class="dock-row">
+          <button type="button" id="observerMode">观察模式</button>
+          <button type="button" id="flyHold" disabled>按住前进</button>
+        </div>
+        <p id="flyHint">按住画面或「前进」沿视线移动。拖拽旋转，滚轮缩放，右键或双指平移。</p>
+      </div>
       <div id="compass" title="北向指示">
         <div id="rose">
           <span class="n">北</span>

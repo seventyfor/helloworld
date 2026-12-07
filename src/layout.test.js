@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ROOMS, doorPlacement, openingSpan } from './layout.js';
+
+const room = (n) => ROOMS.find((item) => item.room === n);
+
+test('floors 2 and 3 of room 2 line up with room 5', () => {
+  const south = room(2);
+  const north = room(5);
+  for (const floor of [1, 2]) {
+    assert.deepEqual(
+      openingSpan(doorPlacement(floor, south)),
+      openingSpan(doorPlacement(floor, north)),
+    );
+  }
+});
+
+test('the ground-floor 1-2 door stays the full 5 metre leaf', () => {
+  const span = openingSpan(doorPlacement(0, room(2)));
+  assert.deepEqual(span, [5, 10]);
+});
+
+test('upper room 2 doors moved west of the old 9.5..10.5 opening', () => {
+  const span = openingSpan(doorPlacement(1, room(2)));
+  assert.ok(span[1] < 10.5);
+  assert.equal(span[1] - span[0], 1);
+});
