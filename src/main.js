@@ -10,7 +10,7 @@ import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './ove
 import { figureParts } from './figure.js';
 import { overlappingRooms, placeName } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { blockersForFloor, circleHits, slide } from './collide.js';
+import { blockersForFloor, dropTowardFloor, slide } from './collide.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -18,7 +18,7 @@ const THEME_COLORS = {
 };
 const ORBIT_FOV = 45;
 const EYE_FOV = 60;
-const EYE_HEIGHT = 1.7;
+const EYE_HEIGHT = 1.62;
 
 // West x=0 → East x=20, South z=0 → North z=15, up +Y.
 // Left = west, right = east. Top-down: up = north.
@@ -383,8 +383,6 @@ function addStoreyMarks(group, floor, y0) {
       (part.z0 + part.z1) / 2,
     );
     plate.rotation.x = -Math.PI / 2;
-    // Local +X is west. Flip so the glyph starts on the west and reads toward the east.
-    plate.scale.x = -1;
     group.add(plate);
   }
 }
@@ -935,6 +933,7 @@ function removeAnchor() {
   const btn = document.getElementById('removeAnchor');
   if (btn) btn.disabled = true;
   refreshStateButtons();
+  applyShownBuildings();
   setStatus('已移除锚定建筑，现实建筑回到原位');
 }
 
@@ -963,6 +962,7 @@ function makeAnchor() {
   anchor.root.updateMatrixWorld(true);
   alignReality();
   applyFloorVisibility();
+  applyShownBuildings();
   document.getElementById('removeAnchor').disabled = false;
   refreshStateButtons();
   setStatus('已复制锚定建筑。它固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
@@ -1352,25 +1352,13 @@ function roomLabelShown(building, item) {
   return overlapRoomKeys.has(`${building.kind}-${item.floor}-${item.room}`);
 }
 
-const _camLocal = new THREE.Vector3();
 function updateLabels() {
   for (const b of buildings) {
-    b.root.updateWorldMatrix(true, false);
-    _camLocal.copy(camera.position);
-    b.root.worldToLocal(_camLocal);
     for (const item of b.labels) {
       const shown = !realMode && visibleFloors.has(item.floor) && roomLabelShown(b, item);
       item.obj.visible = shown;
       if (!shown) continue;
-      const dx = _camLocal.x - item.center.x;
-      const dz = _camLocal.z - item.center.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const margin = 0.55;
-      let x = item.center.x + (dx / len) * 0.85;
-      let z = item.center.z + (dz / len) * 0.85;
-      x = Math.min(item.x1 - margin, Math.max(item.x0 + margin, x));
-      z = Math.min(item.z1 - margin, Math.max(item.z0 + margin, z));
-      item.obj.position.set(x, item.center.y + item.yLift, z);
+      item.obj.position.set(item.center.x, item.center.y + item.yLift, item.center.z);
     }
   }
 }
@@ -1515,12 +1503,20 @@ function activatePick(result) {
     const { type } = chosen.object.userData;
     if (type === 'wheel') {
       const door = chosen.object.userData.door;
+      if (walker && (walker.building?.kind === 'anchor' || door.building?.kind === 'anchor')) {
+        setStatus('在锚定建筑里不能改变门和方向盘');
+        return;
+      }
       setArrowEast(door, !door.arrowEast);
       setStatus(`${buildingName(door.building)}方向盘已${door.arrowEast ? '朝右' : '朝上'}，箭头保持贴合`);
       return;
     }
     if (type === 'door') {
       const door = chosen.object.userData.door;
+      if (walker && (walker.building?.kind === 'anchor' || door.building?.kind === 'anchor')) {
+        setStatus('在锚定建筑里不能改变门');
+        return;
+      }
       setDoorOpen(door, !door.open);
       setStatus(`${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
       return;
@@ -1552,16 +1548,71 @@ function lookLocal(yaw, pitch) {
   return new THREE.Vector3(-Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
 }
 
+function canvasTex(draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  draw(canvas.getContext('2d'));
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  return tex;
+}
+
+function flatTex(color) {
+  return canvasTex((ctx) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 64, 64);
+  });
+}
+
 function makeWalkerFigure() {
+  const skin = flatTex('#e0b48a');
+  const hair = flatTex('#4a3428');
+  const hairBack = flatTex('#3a281c');
+  const shirt = flatTex('#3d7ec9');
+  const shirtBack = flatTex('#2a568c');
+  const shirtFront = canvasTex((ctx) => {
+    ctx.fillStyle = '#3d7ec9';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = '#d8ecff';
+    ctx.fillRect(26, 18, 12, 16);
+    ctx.fillStyle = '#1d4e86';
+    ctx.fillRect(0, 40, 64, 8);
+  });
+  const pants = flatTex('#3a3a6e');
+  const face = canvasTex((ctx) => {
+    ctx.fillStyle = '#e0b48a';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = '#4a3428';
+    ctx.fillRect(0, 0, 64, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(10, 24, 14, 12);
+    ctx.fillRect(40, 24, 14, 12);
+    ctx.fillStyle = '#2a1a10';
+    ctx.fillRect(14, 28, 6, 6);
+    ctx.fillRect(44, 28, 6, 6);
+    ctx.fillStyle = '#a85a4a';
+    ctx.fillRect(24, 44, 16, 5);
+  });
+  const headMats = [hair, hair, hair, skin, face, hairBack];
+  const bodyMats = [shirt, shirt, shirt, shirt, shirtFront, shirtBack];
+  const armMat = new THREE.MeshStandardMaterial({ map: shirt, roughness: 0.8 });
+  const legMat = new THREE.MeshStandardMaterial({ map: pants, roughness: 0.8 });
   const group = new THREE.Group();
-  const material = new THREE.MeshStandardMaterial({ color: 0xf4f0e6, roughness: 0.5, metalness: 0.02 });
   for (const part of figureParts()) {
-    const mesh = new THREE.Mesh(figureGeometry(part), material);
+    const geo = figureGeometry(part);
+    let mesh;
+    if (part.role === 'head') mesh = new THREE.Mesh(geo, headMats);
+    else if (part.role === 'torso') mesh = new THREE.Mesh(geo, bodyMats);
+    else if (part.role === 'arm') mesh = new THREE.Mesh(geo, armMat);
+    else mesh = new THREE.Mesh(geo, legMat);
     mesh.position.set(part.x, part.y, part.z);
     mesh.raycast = () => {};
-    if (part.name === 'head' || part.name === 'neck') mesh.visible = false;
     group.add(mesh);
   }
+  group.visible = false;
   return group;
 }
 
@@ -1575,10 +1626,37 @@ function lookUpLocal(yaw, pitch) {
   return up.normalize();
 }
 
-function syncWalkerCamera() {
-  walker.group.updateWorldMatrix(true, false);
-  const eye = new THREE.Vector3(0, walker.eye ?? EYE_HEIGHT, 0).applyMatrix4(walker.group.matrixWorld);
+function placeWalkerGroup() {
   const root = walker.building.root;
+  root.updateWorldMatrix(true, false);
+  const localQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
+  const buildingQ = new THREE.Quaternion().setFromRotationMatrix(root.matrixWorld);
+  walker.group.quaternion.copy(buildingQ).multiply(localQ);
+  walker.group.position.copy(walker.pos).applyMatrix4(root.matrixWorld);
+  walker.group.visible = walker.view === 'god';
+}
+
+function syncWalkerCamera() {
+  const root = walker.building.root;
+  root.updateWorldMatrix(true, false);
+  placeWalkerGroup();
+  const up = new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld);
+  if (walker.view === 'god') {
+    const back = lookLocal(walker.yaw, 0).multiplyScalar(-5.2);
+    const side = new THREE.Vector3().crossVectors(lookLocal(walker.yaw, 0), new THREE.Vector3(0, 1, 0));
+    const camLocal = walker.pos.clone().add(back).addScaledVector(side, 1.3);
+    camLocal.y += 2.5;
+    const lookLocalPoint = walker.pos.clone();
+    lookLocalPoint.y += 0.95;
+    camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
+    camera.up.copy(up);
+    controls.target.copy(lookLocalPoint).applyMatrix4(root.matrixWorld);
+    camera.lookAt(controls.target);
+    return;
+  }
+  const eyeLocal = walker.pos.clone();
+  eyeLocal.y += walker.eye ?? EYE_HEIGHT;
+  const eye = eyeLocal.applyMatrix4(root.matrixWorld);
   const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
   const worldUp = lookUpLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
   camera.position.copy(eye);
@@ -1600,17 +1678,26 @@ function enterWalker() {
     return;
   }
   const floor = spot.floor - 1;
-  if (!walker) walker = { group: makeWalkerFigure(), yaw: spot.yaw, pitch: 0, eye: EYE_HEIGHT, pose: 'stand', building };
-  if (walker.group.parent) walker.group.parent.remove(walker.group);
-  building.root.add(walker.group);
-  walker.group.visible = false;
+  if (!walker) {
+    walker = {
+      group: makeWalkerFigure(),
+      pos: new THREE.Vector3(),
+      yaw: spot.yaw,
+      pitch: 0,
+      eye: EYE_HEIGHT,
+      pose: 'stand',
+      view: 'first',
+      building,
+    };
+    scene.add(walker.group);
+  }
   walker.building = building;
+  walker.view = 'first';
   walker.yaw = spot.yaw;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
-  walker.group.position.set(mx(spot.x), floor * FLOOR_H, spot.z);
-  walker.group.rotation.y = -walker.yaw;
+  walker.pos.set(mx(spot.x), floor * FLOOR_H, spot.z);
   if (!savedCamera) {
     savedCamera = {
       pos: camera.position.clone(),
@@ -1626,6 +1713,12 @@ function enterWalker() {
   document.getElementById('walkPanel').hidden = true;
   document.getElementById('joystick').hidden = false;
   document.getElementById('posePad').hidden = false;
+  document.getElementById('walkHud').hidden = false;
+  document.getElementById('teleportPlace').value = spot.value;
+  document.getElementById('enterAnchor').disabled = !anchor;
+  document.getElementById('showAnchor').disabled = !anchor;
+  document.getElementById('viewFirst').classList.add('active');
+  document.getElementById('viewGod').classList.remove('active');
   document.getElementById('observerMode').textContent = '退出平视';
   setPose('stand');
   setStatus(`人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
@@ -1650,14 +1743,58 @@ function setPose(pose) {
   syncWalkerCamera();
 }
 
-function otherBlocks(x, z, y) {
-  const other = walker.building === reality ? anchor : reality;
-  if (!other) return false;
-  const world = new THREE.Vector3(x, y + 0.9, z).applyMatrix4(walker.building.root.matrixWorld);
-  const local = world.applyMatrix4(other.root.matrixWorld.clone().invert());
-  if (local.x < -0.05 || local.x > 20.05 || local.y < -0.3 || local.y > 15.3 || local.z < -0.05 || local.z > 15.05) return false;
-  const floor = Math.max(0, Math.min(2, Math.floor(local.y / FLOOR_H)));
-  return circleHits(local.x, local.z, blockersForFloor(floor, other.doors));
+function teleportWalker(value) {
+  if (!walker) return;
+  const spot = placeSpots().find((item) => item.value === value);
+  if (!spot) return;
+  walker.pos.set(mx(spot.x), (spot.floor - 1) * FLOOR_H, spot.z);
+  walker.yaw = spot.yaw;
+  walker.pitch = 0;
+  walker.eye = EYE_HEIGHT;
+  walker.pose = 'stand';
+  setPose('stand');
+  setStatus(`已闪现到${walker.building.kind === 'anchor' ? '锚定' : '现实'} ${spot.value}`);
+}
+
+function switchWalkerBuilding(kind) {
+  const next = kind === 'anchor' ? anchor : reality;
+  if (!next) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
+  if (!walker || walker.building === next) return;
+  walker.building.root.updateWorldMatrix(true, false);
+  next.root.updateWorldMatrix(true, false);
+  const world = walker.pos.clone().applyMatrix4(walker.building.root.matrixWorld);
+  const worldForward = lookLocal(walker.yaw, 0).transformDirection(walker.building.root.matrixWorld);
+  const inv = next.root.matrixWorld.clone().invert();
+  walker.pos.copy(world).applyMatrix4(inv);
+  const localForward = worldForward.clone().transformDirection(inv);
+  localForward.y = 0;
+  if (localForward.lengthSq() > 1e-6) walker.yaw = Math.atan2(-localForward.x, localForward.z);
+  walker.building = next;
+  setStatus(kind === 'anchor'
+    ? '已进入锚定建筑。世界位置不变，重力改随锚定建筑。这里不能改门。'
+    : '已进入现实建筑。世界位置不变，重力改随现实建筑。可以开门。');
+}
+
+let showReal = true;
+let showAnchor = true;
+function applyShownBuildings() {
+  if (reality) reality.root.visible = showReal;
+  if (anchor) anchor.root.visible = showAnchor;
+  const realBtn = document.getElementById('showReal');
+  const anchorBtn = document.getElementById('showAnchor');
+  if (realBtn) realBtn.classList.toggle('active', showReal);
+  if (anchorBtn) anchorBtn.classList.toggle('active', showAnchor && !!anchor);
+}
+
+function setWalkerView(view) {
+  if (!walker) return;
+  walker.view = view;
+  document.getElementById('viewFirst').classList.toggle('active', view === 'first');
+  document.getElementById('viewGod').classList.toggle('active', view === 'god');
+  syncWalkerCamera();
 }
 
 function exitWalker(silent) {
@@ -1685,6 +1822,8 @@ function exitWalker(silent) {
   if (stick) stick.hidden = true;
   const pose = document.getElementById('posePad');
   if (pose) pose.hidden = true;
+  const hud = document.getElementById('walkHud');
+  if (hud) hud.hidden = true;
   const button = document.getElementById('observerMode');
   if (button) {
     button.classList.remove('active');
@@ -1717,23 +1856,22 @@ function stepWalker(dt) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
-    const p = walker.group.position;
+    const p = walker.pos;
     const dx = (right.x * axisX - forward.x * axisY) * speed;
     const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
-      let moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
-      if (otherBlocks(moved.x, p.z, p.y)) moved = { ...moved, x: p.x };
-      if (otherBlocks(p.x, moved.z, p.y)) moved = { ...moved, z: p.z };
-      if ((moved.x !== p.x || moved.z !== p.z) && otherBlocks(moved.x, moved.z, p.y)) moved = { x: p.x, z: p.z };
+      const moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
       p.x = moved.x;
       p.z = moved.z;
     } else {
-      p.x = Math.min(19.65, Math.max(0.35, p.x + dx));
-      p.z = Math.min(14.65, Math.max(0.35, p.z + dz));
+      p.x += dx;
+      p.z += dz;
     }
   }
-  walker.group.rotation.y = -walker.yaw;
+  const feet = walker.pos;
+  const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
+  feet.y = dropTowardFloor(feet.y, inside, dt);
   syncWalkerCamera();
 }
 
@@ -1898,13 +2036,33 @@ document.getElementById('observerMode').addEventListener('click', () => {
   setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
 });
 const walkPlace = document.getElementById('walkPlace');
+const teleportPlace = document.getElementById('teleportPlace');
 for (const spot of placeSpots()) {
-  const option = document.createElement('option');
-  option.value = spot.value;
-  option.textContent = spot.value;
-  walkPlace.appendChild(option);
+  for (const select of [walkPlace, teleportPlace]) {
+    const option = document.createElement('option');
+    option.value = spot.value;
+    option.textContent = spot.value;
+    select.appendChild(option);
+  }
 }
 walkPlace.value = '1-b';
+teleportPlace.value = '1-b';
+teleportPlace.addEventListener('change', () => {
+  if (walker) teleportWalker(teleportPlace.value);
+});
+document.getElementById('showReal').addEventListener('click', () => {
+  showReal = !showReal;
+  applyShownBuildings();
+});
+document.getElementById('showAnchor').addEventListener('click', () => {
+  if (!anchor) return;
+  showAnchor = !showAnchor;
+  applyShownBuildings();
+});
+document.getElementById('enterReal').addEventListener('click', () => switchWalkerBuilding('real'));
+document.getElementById('enterAnchor').addEventListener('click', () => switchWalkerBuilding('anchor'));
+document.getElementById('viewFirst').addEventListener('click', () => setWalkerView('first'));
+document.getElementById('viewGod').addEventListener('click', () => setWalkerView('god'));
 document.getElementById('walkPanel').addEventListener('submit', (event) => {
   event.preventDefault();
   enterWalker();

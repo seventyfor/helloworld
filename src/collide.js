@@ -83,6 +83,20 @@ export function blockersForFloor(floor, doors) {
   return segs;
 }
 
+const FLOOR_LEVELS = [0, 5, 10, 15];
+
+export function dropTowardFloor(y, inside, dt, gravity = 12) {
+  const fall = Math.max(0, y - gravity * dt);
+  if (!inside) return Math.max(-30, fall);
+  let support = null;
+  for (const level of FLOOR_LEVELS) {
+    if (level <= y + 0.05 && (support === null || level > support)) support = level;
+  }
+  if (support === null) return Math.max(-30, fall);
+  if (y <= support + 0.02) return support;
+  return Math.max(support, fall);
+}
+
 export function slide(x, z, dx, dz, floor, doors) {
   const segs = blockersForFloor(floor, doors);
   let nx = x + dx;

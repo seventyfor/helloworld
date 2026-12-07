@@ -156,6 +156,23 @@
         <button type="button" id="poseBack">平躺</button>
         <button type="button" id="poseProne">趴下</button>
       </div>
+      <div id="walkHud" hidden>
+        <label>闪现
+          <select id="teleportPlace"></select>
+        </label>
+        <div class="row">
+          <button type="button" id="showReal" class="active">显示现实</button>
+          <button type="button" id="showAnchor" class="active">显示锚定</button>
+        </div>
+        <div class="row">
+          <button type="button" id="enterReal">进入现实</button>
+          <button type="button" id="enterAnchor">进入锚定</button>
+        </div>
+        <div class="row">
+          <button type="button" id="viewFirst" class="active">第一人称</button>
+          <button type="button" id="viewGod">上帝视角</button>
+        </div>
+      </div>
       <div id="sideStack">
         <section id="pairPanel" aria-label="重叠房间对应">
           <header class="pair-head">
