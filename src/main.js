@@ -811,7 +811,7 @@ function createDoor(floor, room, spec) {
   if (spec.handle) {
     const stickerMat = new THREE.MeshBasicMaterial({ color: COLOR.handle, side: THREE.DoubleSide });
     for (const normalZ of [1, -1]) {
-      const sticker = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.22), stickerMat);
+      const sticker = new THREE.Mesh(new THREE.CircleGeometry(0.055, 24), stickerMat);
       sticker.position.set(closedDirX * leafW * 0.86, leafH * 0.48, normalZ * 0.01);
       if (normalZ < 0) sticker.rotation.y = Math.PI;
       addFace(sticker, normalZ);
