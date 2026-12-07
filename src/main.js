@@ -1886,7 +1886,6 @@ function enterWalker() {
   document.body.classList.add('walking');
   document.getElementById('walkPanel').hidden = true;
   document.getElementById('joystick').hidden = false;
-  document.getElementById('posePad').hidden = false;
   document.getElementById('walkHud').hidden = false;
   document.getElementById('teleportPlace').value = spot.value;
   document.getElementById('viewFirst').classList.add('active');
@@ -1910,9 +1909,6 @@ function setPose(pose) {
   } else {
     walker.eye = 0.16;
     walker.pitch = -1.48;
-  }
-  for (const id of ['poseStand', 'poseBack', 'poseProne']) {
-    document.getElementById(id).classList.toggle('active', id === `pose${pose === 'stand' ? 'Stand' : pose === 'back' ? 'Back' : 'Prone'}`);
   }
   syncWalkerCamera();
 }
@@ -2041,8 +2037,6 @@ function exitWalker(silent) {
   const stick = document.getElementById('joystick');
   if (panel) panel.hidden = true;
   if (stick) stick.hidden = true;
-  const pose = document.getElementById('posePad');
-  if (pose) pose.hidden = true;
   const hud = document.getElementById('walkHud');
   if (hud) hud.hidden = true;
   const button = document.getElementById('observerMode');
@@ -2349,19 +2343,6 @@ function setRealMode(on) {
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
-document.getElementById('turnLeft').addEventListener('click', () => {
-  if (!walker) return;
-  if (walker.view === 'god') walker.orbitYaw = (walker.orbitYaw || 0) - Math.PI / 2;
-  else walker.yaw -= Math.PI / 2;
-});
-document.getElementById('turnRight').addEventListener('click', () => {
-  if (!walker) return;
-  if (walker.view === 'god') walker.orbitYaw = (walker.orbitYaw || 0) + Math.PI / 2;
-  else walker.yaw += Math.PI / 2;
-});
-document.getElementById('poseStand').addEventListener('click', () => setPose('stand'));
-document.getElementById('poseBack').addEventListener('click', () => setPose('back'));
-document.getElementById('poseProne').addEventListener('click', () => setPose('prone'));
 document.getElementById('walkEnter').addEventListener('click', enterWalker);
 document.getElementById('walkExit').addEventListener('click', () => exitWalker());
 const joyBase = document.getElementById('joyBase');

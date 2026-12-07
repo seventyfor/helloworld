@@ -417,22 +417,6 @@ summary {
 
 body.walking #scalebar { bottom: 210px; }
 
-#posePad {
-  position: absolute;
-  z-index: 5;
-  left: 156px;
-  bottom: 36px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 168px;
-}
-
-#posePad button {
-  min-height: 36px;
-  background: rgba(16, 24, 32, 0.88);
-}
-
 #walkHud {
   position: absolute;
   z-index: 6;
