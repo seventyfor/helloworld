@@ -57,7 +57,7 @@
           <button type="button" id="closeAll">全部关闭</button>
         </div>
         <div id="doorList"></div>
-        <p class="hint">1-2 门和箭头的当前状态在画面下方，点一下即切换。</p>
+        <p class="hint">画面右下角：外是关门，内是开门，开是箭头向上，锁是箭头朝东。亮着的就是当前状态。</p>
       </section>
 
       <section>
@@ -129,11 +129,19 @@
     <div id="viewport">
       <button type="button" id="panelToggle" aria-expanded="true">隐藏面板</button>
       <div id="stateDock">
-        <div class="dock-row">
-          <button type="button" id="realDoorState" class="state-btn"><span class="name">现实 1-2 门</span><span class="val">关</span></button>
-          <button type="button" id="realArrowState" class="state-btn"><span class="name">现实箭头</span><span class="val">向上</span></button>
-          <button type="button" id="anchorDoorState" class="state-btn" disabled><span class="name">锚定 1-2 门</span><span class="val">未建立</span></button>
-          <button type="button" id="anchorArrowState" class="state-btn" disabled><span class="name">锚定箭头</span><span class="val">未建立</span></button>
+        <div class="dock-cluster real">
+          <span class="dock-label">现实</span>
+          <button type="button" id="realOut" class="state-chip out" title="现实门关闭">外</button>
+          <button type="button" id="realIn" class="state-chip in" title="现实门开启">内</button>
+          <button type="button" id="realUp" class="state-chip up" title="现实箭头向上">开</button>
+          <button type="button" id="realLock" class="state-chip lock" title="现实箭头朝东">锁</button>
+        </div>
+        <div class="dock-cluster anchor">
+          <span class="dock-label">锚定</span>
+          <button type="button" id="anchorOut" class="state-chip out" title="锚定门关闭" disabled>外</button>
+          <button type="button" id="anchorIn" class="state-chip in" title="锚定门开启" disabled>内</button>
+          <button type="button" id="anchorUp" class="state-chip up" title="锚定箭头向上" disabled>开</button>
+          <button type="button" id="anchorLock" class="state-chip lock" title="锚定箭头朝东" disabled>锁</button>
         </div>
         <div class="dock-row">
           <button type="button" id="observerMode">平视</button>

@@ -1048,23 +1048,26 @@ function setArrowEast(door, east) {
   refreshStateButtons();
 }
 
-function paintStateButton(id, name, value, on, disabled) {
+function paintChip(id, on, disabled) {
   const btn = document.getElementById(id);
   if (!btn) return;
   btn.disabled = !!disabled;
   btn.classList.toggle('is-on', !!on && !disabled);
   btn.setAttribute('aria-pressed', on && !disabled ? 'true' : 'false');
-  btn.querySelector('.name').textContent = name;
-  btn.querySelector('.val').textContent = value;
 }
 
 function refreshStateButtons() {
   const realDoor = specialDoor(reality);
   const anchorDoor = specialDoor(anchor);
-  paintStateButton('realDoorState', '现实 1-2 门', realDoor?.open ? '开' : '关', realDoor?.open, false);
-  paintStateButton('realArrowState', '现实箭头', realDoor?.arrowEast ? '朝东' : '向上', realDoor?.arrowEast, false);
-  paintStateButton('anchorDoorState', '锚定 1-2 门', anchorDoor ? (anchorDoor.open ? '开' : '关') : '未建立', anchorDoor?.open, !anchorDoor);
-  paintStateButton('anchorArrowState', '锚定箭头', anchorDoor ? (anchorDoor.arrowEast ? '朝东' : '向上') : '未建立', anchorDoor?.arrowEast, !anchorDoor);
+  const noAnchor = !anchorDoor;
+  paintChip('realOut', !!realDoor && !realDoor.open, false);
+  paintChip('realIn', !!realDoor && realDoor.open, false);
+  paintChip('realUp', !!realDoor && !realDoor.arrowEast, false);
+  paintChip('realLock', !!realDoor && realDoor.arrowEast, false);
+  paintChip('anchorOut', !!anchorDoor && !anchorDoor.open, noAnchor);
+  paintChip('anchorIn', !!anchorDoor && anchorDoor.open, noAnchor);
+  paintChip('anchorUp', !!anchorDoor && !anchorDoor.arrowEast, noAnchor);
+  paintChip('anchorLock', !!anchorDoor && anchorDoor.arrowEast, noAnchor);
 }
 
 function buildingName(b) {
@@ -2333,33 +2336,50 @@ document.getElementById('closeAllAnchor').addEventListener('click', () => {
   for (const door of anchor.doors) setDoorOpen(door, false);
   setStatus('锚定建筑全部门已关闭');
 });
-document.getElementById('realDoorState').addEventListener('click', () => {
-  const door = specialDoor(reality);
-  setDoorOpen(door, !door.open);
-  setStatus(`现实 1-2 房门已${door.open ? '打开' : '关闭'}`);
+function bindStateChip(id, kind, apply) {
+  document.getElementById(id).addEventListener('click', () => {
+    const building = kind === 'anchor' ? anchor : reality;
+    if (!building) {
+      setStatus('请先复制锚定建筑');
+      return;
+    }
+    const door = specialDoor(building);
+    if (!door) return;
+    const who = kind === 'anchor' ? '锚定' : '现实';
+    apply(door, who);
+  });
+}
+bindStateChip('realOut', 'real', (door, who) => {
+  setDoorOpen(door, false);
+  setStatus(`${who} 1-2 门已关闭`);
 });
-document.getElementById('realArrowState').addEventListener('click', () => {
-  const door = specialDoor(reality);
-  setArrowEast(door, !door.arrowEast);
-  setStatus(door.arrowEast ? '现实箭头已朝东，并与锚定箭头贴合' : '现实箭头已向上，并与锚定箭头贴合');
+bindStateChip('realIn', 'real', (door, who) => {
+  setDoorOpen(door, true);
+  setStatus(`${who} 1-2 门已向内打开`);
 });
-document.getElementById('anchorDoorState').addEventListener('click', () => {
-  if (!anchor) {
-    setStatus('请先复制锚定建筑');
-    return;
-  }
-  const door = specialDoor(anchor);
-  setDoorOpen(door, !door.open);
-  setStatus(`锚定 1-2 房门已${door.open ? '打开' : '关闭'}，现实建筑已重新贴合`);
+bindStateChip('realUp', 'real', (door, who) => {
+  setArrowEast(door, false);
+  setStatus(`${who}箭头已向上，并与另一栋贴合`);
 });
-document.getElementById('anchorArrowState').addEventListener('click', () => {
-  if (!anchor) {
-    setStatus('请先复制锚定建筑');
-    return;
-  }
-  const door = specialDoor(anchor);
-  setArrowEast(door, !door.arrowEast);
-  setStatus(door.arrowEast ? '锚定箭头已朝东，现实建筑已重新贴合' : '锚定箭头已向上，现实建筑已重新贴合');
+bindStateChip('realLock', 'real', (door, who) => {
+  setArrowEast(door, true);
+  setStatus(`${who}箭头已朝东，并与另一栋贴合`);
+});
+bindStateChip('anchorOut', 'anchor', (door, who) => {
+  setDoorOpen(door, false);
+  setStatus(`${who} 1-2 门已关闭，现实建筑已重新贴合`);
+});
+bindStateChip('anchorIn', 'anchor', (door, who) => {
+  setDoorOpen(door, true);
+  setStatus(`${who} 1-2 门已向内打开，现实建筑已重新贴合`);
+});
+bindStateChip('anchorUp', 'anchor', (door, who) => {
+  setArrowEast(door, false);
+  setStatus(`${who}箭头已向上，现实建筑已重新贴合`);
+});
+bindStateChip('anchorLock', 'anchor', (door, who) => {
+  setArrowEast(door, true);
+  setStatus(`${who}箭头已朝东，现实建筑已重新贴合`);
 });
 document.getElementById('panelToggle').addEventListener('click', () => {
   const collapsed = document.body.classList.toggle('panel-collapsed');

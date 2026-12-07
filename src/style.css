@@ -291,13 +291,52 @@ summary {
   pointer-events: none;
 }
 
-.dock-row {
+.dock-row,
+.dock-cluster {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
   gap: 6px;
   pointer-events: none;
 }
+
+.dock-cluster {
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  background: rgba(12, 18, 24, 0.9);
+  border: 1px solid rgba(110, 175, 212, 0.45);
+}
+
+.dock-cluster.anchor { border-color: rgba(226, 161, 90, 0.55); }
+
+.dock-label {
+  min-width: 28px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #8ec8e8;
+}
+
+.dock-cluster.anchor .dock-label { color: #e2a15a; }
+
+.state-chip {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #9aabba;
+  background: rgba(16, 24, 32, 0.55);
+}
+
+.state-chip.out.is-on { color: #e7f4ff; background: #1a5278; border-color: #8ec8e8; }
+.state-chip.in.is-on { color: #062033; background: #7ec8ef; border-color: #d7f3ff; }
+.dock-cluster.anchor .state-chip.out.is-on { color: #fff4e8; background: #8a3e1c; border-color: #e2a15a; }
+.dock-cluster.anchor .state-chip.in.is-on { color: #2a1408; background: #f0b56a; border-color: #ffe0b8; }
+.state-chip.up.is-on { color: #e9fff6; background: #1f7a56; border-color: #8ee0bf; }
+.state-chip.lock.is-on { color: #2a2108; background: #e2b93b; border-color: #ffe08a; }
 
 #stateDock button {
   pointer-events: auto;
