@@ -382,7 +382,12 @@ function addStoreyMarks(group, floor, y0) {
       y0 + 0.04,
       (part.z0 + part.z1) / 2,
     );
-    plate.rotation.x = -Math.PI / 2;
+    // Lay flat, face up. Texture up is north, so the letter reads with north at the top.
+    plate.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 1, 0),
+    ));
     group.add(plate);
   }
 }
