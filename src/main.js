@@ -431,6 +431,7 @@ const overlapUniforms = {
   realInv: { value: new THREE.Matrix4() },
   anchorInv: { value: new THREE.Matrix4() },
   hasAnchor: { value: 0 },
+  homeFloor: { value: -1 },
 };
 const textureCache = new Map();
 let realPacks = null;
@@ -455,7 +456,7 @@ function getTexture(style, part) {
   return tex;
 }
 
-function styleMaterial(map, sciMap, anchorOffset, part) {
+function styleMaterial(map, sciMap, anchorOffset, part, homeMaps) {
   const mat = new THREE.MeshStandardMaterial({
     map,
     roughness: 0.84,
@@ -475,12 +476,16 @@ function styleMaterial(map, sciMap, anchorOffset, part) {
     shader.uniforms.realInv = overlapUniforms.realInv;
     shader.uniforms.anchorInv = overlapUniforms.anchorInv;
     shader.uniforms.hasAnchor = overlapUniforms.hasAnchor;
+    shader.uniforms.homeFloor = overlapUniforms.homeFloor;
     shader.uniforms.sciMap = { value: sciMap };
+    shader.uniforms.home0 = { value: homeMaps[0] };
+    shader.uniforms.home1 = { value: homeMaps[1] };
+    shader.uniforms.home2 = { value: homeMaps[2] };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRealWorld;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRealWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRealWorld;\nuniform mat4 realInv;\nuniform mat4 anchorInv;\nuniform float hasAnchor;\nuniform sampler2D sciMap;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRealWorld;\nuniform mat4 realInv;\nuniform mat4 anchorInv;\nuniform float hasAnchor;\nuniform float homeFloor;\nuniform sampler2D sciMap;\nuniform sampler2D home0;\nuniform sampler2D home1;\nuniform sampler2D home2;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           vec3 lr = (realInv * vec4(vRealWorld, 1.0)).xyz;
@@ -490,7 +495,12 @@ function styleMaterial(map, sciMap, anchorOffset, part) {
             vec3 la = (anchorInv * vec4(vRealWorld, 1.0)).xyz;
             inA = la.x >= -0.08 && la.x <= 20.08 && la.y >= -0.08 && la.y <= 15.08 && la.z >= -0.08 && la.z <= 15.08;
           }
-          if (inR && inA) diffuseColor.rgb = texture2D(sciMap, vMapUv).rgb;
+          if (inR && inA) {
+            if (homeFloor > 1.5) diffuseColor.rgb = texture2D(home2, vMapUv).rgb;
+            else if (homeFloor > 0.5) diffuseColor.rgb = texture2D(home1, vMapUv).rgb;
+            else if (homeFloor > -0.5) diffuseColor.rgb = texture2D(home0, vMapUv).rgb;
+            else diffuseColor.rgb = texture2D(sciMap, vMapUv).rgb;
+          }
         }`);
   };
   mat.customProgramCacheKey = () => `solid-${part}`;
@@ -498,10 +508,20 @@ function styleMaterial(map, sciMap, anchorOffset, part) {
 }
 
 function makePack(anchorOffset) {
-  return STYLE_NAMES.map((style) => {
+  const homeMaps = {};
+  for (const part of SURFACE_KEYS) {
+    homeMaps[part] = STYLE_NAMES.map((style) => getTexture(style, part));
+  }
+  return STYLE_NAMES.map((style, index) => {
     const pack = {};
     for (const part of SURFACE_KEYS) {
-      pack[part] = styleMaterial(getTexture(style, part), getTexture('scifi', part), anchorOffset, part);
+      pack[part] = styleMaterial(
+        homeMaps[part][index],
+        getTexture('scifi', part),
+        anchorOffset,
+        part,
+        homeMaps[part],
+      );
     }
     return pack;
   });
@@ -2357,7 +2377,7 @@ function setRealMode(on) {
   sun.intensity = on ? 1.85 : 1.35;
   applyFloorVisibility();
   setStatus(on
-    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。重叠处变为科幻。平视时墙会挡住人偶，开门才能通过。'
+    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。平视时重叠处按人偶所在楼层绘制，不再换科幻。平视时墙会挡住人偶，开门才能通过。'
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
@@ -2749,8 +2769,12 @@ function frame() {
       anchor.root.updateWorldMatrix(true, false);
       overlapUniforms.anchorInv.value.copy(anchor.root.matrixWorld).invert();
       overlapUniforms.hasAnchor.value = 1;
+      overlapUniforms.homeFloor.value = walker
+        ? Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)))
+        : -1;
     } else {
       overlapUniforms.hasAnchor.value = 0;
+      overlapUniforms.homeFloor.value = -1;
     }
   }
   updateOverlap();
