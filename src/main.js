@@ -3005,95 +3005,116 @@ function placeReplayItems() {
   }
 }
 
-function cutMaterial(color, kind) {
-  return new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL1,
-    uniforms: {
-      color: { value: new THREE.Color(color) },
-      pastInv: { value: new THREE.Matrix4() },
-      active: { value: 0 },
-    },
-    vertexShader: `
+const CUT_IDS = ['seal', 'key', 'pot'];
+const CUT_KIND = { seal: 1, key: 2, pot: 3 };
+
+function enableSolidCut(material) {
+  if (material.userData.solidCut) return;
+  const uniforms = {};
+  for (let i = 0; i < 3; i += 1) {
+    uniforms[`cutInv${i}`] = { value: new THREE.Matrix4() };
+    uniforms[`cutKind${i}`] = { value: 0 };
+  }
+  material.userData.solidCut = uniforms;
+  material.customProgramCacheKey = () => 'solid-overlap-cut';
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = `varying vec3 vCutWorld;\n${shader.vertexShader}`.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+       vCutWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+    );
+    shader.fragmentShader = `
       varying vec3 vCutWorld;
-      void main() {
-        vec4 world = modelMatrix * vec4(position, 1.0);
-        vCutWorld = world.xyz;
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 color;
-      uniform mat4 pastInv;
-      uniform float active;
-      varying vec3 vCutWorld;
+      uniform mat4 cutInv0;
+      uniform mat4 cutInv1;
+      uniform mat4 cutInv2;
+      uniform float cutKind0;
+      uniform float cutKind1;
+      uniform float cutKind2;
       float sdBox(vec3 p, vec3 b) {
         vec3 q = abs(p) - b;
         return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
       }
       float sdRoundBox(vec3 p, vec3 b, float r) {
-        return sdBox(p, b - r) - r;
+        return sdBox(p, max(b - r, 0.0)) - r;
       }
       float sdTorus(vec3 p, float R, float r) {
         vec2 q = vec2(length(p.xy) - R, p.z);
         return length(q) - r;
       }
-      float sealSdf(vec3 p) {
+      float sealCut(vec3 p) {
         return sdRoundBox(p, vec3(0.017, 0.039, 0.017), 0.006);
       }
-      float keySdf(vec3 p) {
+      float keyCut(vec3 p) {
         vec3 bow = vec3(p.z, p.y, -p.x);
         float a = sdTorus(bow, 0.035, 0.008);
         float b = sdBox(p - vec3(0.07, 0.0, 0.0), vec3(0.055, 0.006, 0.009));
         float c = sdBox(p - vec3(0.11, -0.016, 0.0), vec3(0.01, 0.014, 0.006));
         return min(a, min(b, c));
       }
-      float sphereSdf(vec3 p) {
+      float potCut(vec3 p) {
         return length(p) - 0.15;
       }
-      void main() {
-        if (active > 0.5) {
-          vec3 local = (pastInv * vec4(vCutWorld, 1.0)).xyz;
-          float dist = ${kind === 'key' ? 'keySdf(local)' : kind === 'pot' ? 'sphereSdf(local)' : 'sealSdf(local)'};
-          if (dist < 0.0) discard;
-        }
-        gl_FragColor = vec4(color, 1.0);
+      float shapeCut(float kind, vec3 p) {
+        if (kind < 1.5) return sealCut(p);
+        if (kind < 2.5) return keyCut(p);
+        return potCut(p);
       }
-    `,
-  });
+      void discardOverlap(mat4 inv, float kind) {
+        if (kind < 0.5) return;
+        vec3 local = (inv * vec4(vCutWorld, 1.0)).xyz;
+        if (shapeCut(kind, local) < 0.0) discard;
+      }
+      ${shader.fragmentShader}
+    `.replace(
+      '#include <clipping_planes_fragment>',
+      `#include <clipping_planes_fragment>
+       discardOverlap(cutInv0, cutKind0);
+       discardOverlap(cutInv1, cutKind1);
+       discardOverlap(cutInv2, cutKind2);`,
+    );
+  };
+  material.needsUpdate = true;
 }
 
-function rememberMaterial(mesh, kind) {
-  mesh.traverse((obj) => {
-    if (!obj.isMesh || obj.userData.type || obj.userData.cutReady) return;
+function prepareCutMeshes(group) {
+  if (!group) return;
+  group.traverse((obj) => {
+    if (!obj.isMesh || obj.userData.type || obj.material?.wireframe || obj.userData.cutReady) return;
+    obj.material = obj.material.clone();
+    enableSolidCut(obj.material);
     obj.userData.cutReady = true;
-    obj.userData.plainMat = obj.material;
-    const color = obj.material?.color ? obj.material.color.getHex() : 0xffffff;
-    obj.userData.cutMat = cutMaterial(color, kind);
   });
 }
 
 function applyAnnihilation() {
   const live = seal.phase === 'in' || seal.phase === 'prep-out';
   if (anchor) anchor.root.updateMatrixWorld(true);
-  for (const id of ['seal', 'key', 'pot']) {
-    const echo = echoItems[id];
+  const past = [];
+  if (live) {
+    for (const id of CUT_IDS) {
+      const echo = echoItems[id];
+      if (!echo?.visible) continue;
+      echo.updateWorldMatrix(true, false);
+      past.push({ inv: echo.matrixWorld.clone().invert(), kind: CUT_KIND[id] });
+    }
+  }
+  for (const id of CUT_IDS) {
     const carried = itemCarried(id);
     const real = carried ? handMesh(id) : itemMesh(id);
     const inAnchor = carried ? walker?.building === anchor : meshInBuilding(real, anchor);
-    const bound = (seal.boundIds || []).includes(id) && inAnchor;
+    const bound = live && (seal.boundIds || []).includes(id) && inAnchor;
     if (!real) continue;
-    rememberMaterial(real, id);
-    const on = !!(live && bound && echo && echo.visible);
-    const inv = on ? echo.matrixWorld.clone().invert() : null;
+    prepareCutMeshes(real);
     real.traverse((obj) => {
-      if (!obj.isMesh || obj.userData.type || !obj.userData.cutMat) return;
-      if (!on) {
-        obj.material = obj.userData.plainMat;
-        return;
+      const uniforms = obj.material?.userData?.solidCut;
+      if (!obj.isMesh || !uniforms) return;
+      for (let i = 0; i < 3; i += 1) {
+        const hit = bound ? past[i] : null;
+        uniforms[`cutKind${i}`].value = hit ? hit.kind : 0;
+        if (hit) uniforms[`cutInv${i}`].value.copy(hit.inv);
       }
-      obj.userData.cutMat.uniforms.pastInv.value.copy(inv);
-      obj.userData.cutMat.uniforms.active.value = 1;
-      obj.material = obj.userData.cutMat;
     });
   }
 }
