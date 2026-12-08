@@ -2717,8 +2717,9 @@ function placeWorldProps() {
     reality.floorGroups[1].add(pod);
   }
 
-  const pot = makePotModel();
-  pot.position.set(12.5, 5.15, 12.5);
+  const pot = makePotModel(true);
+  // Room 2-5, clear of the sleep pod that occupies the middle.
+  pot.position.set(14.2, 5.15, 13.9);
   const potPick = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), pickMat);
   potPick.userData = { type: 'pot' };
   markVisual(potPick);
@@ -2940,15 +2941,23 @@ function ensureItemEcho(id) {
   return group;
 }
 
-function makePotModel() {
+function makePotModel(forWorld) {
   const group = new THREE.Group();
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(0.15, 28, 18),
-    new THREE.MeshStandardMaterial({ color: 0xb7c2cc, metalness: 0.92, roughness: 0.28 }),
+    new THREE.MeshLambertMaterial({ color: 0xd5dde6 }),
   );
   ball.raycast = () => {};
-  markSolid(ball);
-  group.add(ball);
+  const wire = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15, 14, 10),
+    new THREE.MeshBasicMaterial({ color: 0xf2f6fa, wireframe: true }),
+  );
+  wire.raycast = () => {};
+  if (forWorld) {
+    markSolid(ball);
+    markWire(wire);
+  }
+  group.add(ball, wire);
   return group;
 }
 
