@@ -1811,8 +1811,12 @@ function placeWalkerGroup() {
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
 }
 
+function walkerCellLabel() {
+  return areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5);
+}
+
 function headAreaLines() {
-  const here = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+  const here = walkerCellLabel();
   const inAnchor = walker.building?.kind === 'anchor';
   updatePairs();
   const other = counterpartLabel(here, inAnchor);
@@ -2014,14 +2018,13 @@ function switchWalkerBuilding(kind) {
   walker.building.root.updateWorldMatrix(true, false);
   next.root.updateWorldMatrix(true, false);
   updatePairs();
-  const here = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+  const here = walkerCellLabel();
   const dash = here.indexOf('-');
   const hereFloor = dash < 0 ? NaN : Number(here.slice(0, dash));
-  const hereRaw = dash < 0 ? '' : here.slice(dash + 1);
-  const hereRoom = /^[0-9]+$/.test(hereRaw) ? Number(hereRaw) : hereRaw;
+  const hereRoom = dash < 0 ? '' : here.slice(dash + 1);
   const inAnchor = walker.building.kind === 'anchor';
-  const target = transferTarget(pairRows, hereFloor, hereRoom, mx(walker.pos.x), inAnchor);
-  const spot = target ? spotInSpace(target.floor, target.room, target.side) : null;
+  const target = transferTarget(pairRows, hereFloor, hereRoom, inAnchor);
+  const spot = target ? spotInSpace(target.floor, target.room) : null;
   if (!spot) {
     showHeadWarning('此处危险，不能闪现');
     setStatus('此处危险，表格里对应到建筑外，已取消闪现');
@@ -2032,31 +2035,10 @@ function switchWalkerBuilding(kind) {
   const localForward = worldForward.clone().transformDirection(inv);
   localForward.y = 0;
   const floor = target.floor - 1;
-  const roomBounds = {
-    x0: mx(target.side === '右' && target.room === 2 ? 15 : spot.x + 2.5),
-    x1: mx(target.side === '左' && target.room === 2 ? 5 : spot.x - 2.5),
-    z0: spot.z - 2.5,
-    z1: spot.z + 2.5,
-  };
-  const space = target.room === 2 && target.side === '左'
-    ? { x0: 5, x1: 10, z0: 0, z1: 5 }
-    : target.room === 2 && target.side === '右'
-      ? { x0: 10, x1: 15, z0: 0, z1: 5 }
-      : null;
-  if (space) {
-    roomBounds.x0 = mx(space.x1);
-    roomBounds.x1 = mx(space.x0);
-    roomBounds.z0 = space.z0;
-    roomBounds.z1 = space.z1;
-  } else {
-    const found = regionAt(spot.x, spot.z);
-    if (found) {
-      roomBounds.x0 = mx(found.x1);
-      roomBounds.x1 = mx(found.x0);
-      roomBounds.z0 = found.z0;
-      roomBounds.z1 = found.z1;
-    }
-  }
+  const found = regionAt(spot.x, spot.z);
+  const roomBounds = found
+    ? { x0: mx(found.x1), x1: mx(found.x0), z0: found.z0, z1: found.z1 }
+    : { x0: mx(spot.x + 2.5), x1: mx(spot.x - 2.5), z0: spot.z - 2.5, z1: spot.z + 2.5 };
   const settled = stepIntoRegion(mx(spot.x), spot.z, floor, next.doors, roomBounds);
   walker.pos.set(settled.x, spot.y, settled.z);
   let landedYaw = walker.yaw;
@@ -2085,7 +2067,7 @@ function switchWalkerBuilding(kind) {
   refreshEnterButton();
   const where = kind === 'anchor' ? '锚定建筑' : '现实建筑';
   const doors = kind === 'anchor' ? '这里不能改门。' : '可以开门。';
-  const landed = `${target.floor}-${target.room}${target.side || ''}`;
+  const landed = `${target.floor}-${target.room}`;
   setStatus(`已进入${where} ${landed}，与重叠表对应。人偶已按这栋楼的重力方向站直。${doors}`);
 }
 
@@ -2422,7 +2404,7 @@ let syncingTeleport = false;
 function syncTeleportSelect() {
   const select = document.getElementById('teleportPlace');
   if (!select || !walker) return;
-  const label = areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y);
+  const label = walkerCellLabel();
   if (!label || label === '楼外' || select.value === label) return;
   if (![...select.options].some((option) => option.value === label)) return;
   syncingTeleport = true;

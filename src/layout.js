@@ -17,59 +17,61 @@ export const ROOMS = [
   { room: 7, x0: 15, x1: 20, z0: 10, z1: 15, side: 'north' },
 ];
 
-// Layout coordinates: west x = 0. y is the foot height, so 0, 5 and 10 are floors 1–3.
-export function areaLabel(x, z, y) {
-  if (x < -1e-4 || x > 20 + 1e-4 || z < -1e-4 || z > 15 + 1e-4) return '楼外';
-  const floor = Math.max(0, Math.min(2, Math.floor((y + 0.001) / 5))) + 1;
-  const hit = (part) => x >= part.x0 - 1e-4 && x <= part.x1 + 1e-4 && z >= part.z0 - 1e-4 && z <= part.z1 + 1e-4;
-  const strict = (part) => x > part.x0 + 1e-4 && x < part.x1 - 1e-4 && z > part.z0 + 1e-4 && z < part.z1 - 1e-4;
-  const rooms = ROOMS.filter(hit);
-  const corridors = CORRIDORS.filter(hit);
-  const room = rooms.find(strict);
-  const corridor = corridors.find(strict);
-  if (room) return `${floor}-${room.room}`;
-  if (corridor) return `${floor}-${corridor.id}`;
-  if (corridors.length) return `${floor}-${corridors[0].id}`;
-  if (rooms.length) return `${floor}-${rooms[rooms.length - 1].room}`;
-  return '楼外';
+// Every label is one 5×5×5 cell. Room 2 is split into west (左) and east (右).
+export function cells() {
+  const list = [];
+  for (const room of ROOMS) {
+    const yaw = room.side === 'south' ? 0 : Math.PI;
+    if (room.room === 2) {
+      list.push({ id: '2左', x0: 5, x1: 10, z0: room.z0, z1: room.z1, yaw });
+      list.push({ id: '2右', x0: 10, x1: 15, z0: room.z0, z1: room.z1, yaw });
+    } else {
+      list.push({ id: room.room, x0: room.x0, x1: room.x1, z0: room.z0, z1: room.z1, yaw });
+    }
+  }
+  for (const part of CORRIDORS) {
+    list.push({ id: part.id, x0: part.x0, x1: part.x1, z0: part.z0, z1: part.z1, yaw: Math.PI / 2 });
+  }
+  return list;
 }
 
-// The room or corridor that contains this layout point. Shared edges prefer the corridor.
-export function regionAt(x, z) {
+function containsCell(cell, x, z) {
+  const xIn = x >= cell.x0 - 1e-4 && (x < cell.x1 - 1e-4 || (cell.x1 >= 20 && x <= cell.x1 + 1e-4));
+  const zIn = z >= cell.z0 - 1e-4 && (z < cell.z1 - 1e-4 || (cell.z1 >= 15 && z <= cell.z1 + 1e-4));
+  return xIn && zIn;
+}
+
+export function cellAt(x, z) {
   if (x < -1e-4 || x > 20 + 1e-4 || z < -1e-4 || z > 15 + 1e-4) return null;
-  const hit = (part) => x >= part.x0 - 1e-4 && x <= part.x1 + 1e-4 && z >= part.z0 - 1e-4 && z <= part.z1 + 1e-4;
-  const strict = (part) => x > part.x0 + 1e-4 && x < part.x1 - 1e-4 && z > part.z0 + 1e-4 && z < part.z1 - 1e-4;
-  const room = ROOMS.find(strict);
-  if (room) return { id: String(room.room), x0: room.x0, x1: room.x1, z0: room.z0, z1: room.z1 };
-  const corridor = CORRIDORS.find(strict);
-  if (corridor) return { id: corridor.id, x0: corridor.x0, x1: corridor.x1, z0: corridor.z0, z1: corridor.z1 };
-  const edgeHall = CORRIDORS.find(hit);
-  if (edgeHall) return { id: edgeHall.id, x0: edgeHall.x0, x1: edgeHall.x1, z0: edgeHall.z0, z1: edgeHall.z1 };
-  const rooms = ROOMS.filter(hit);
-  if (!rooms.length) return null;
-  const last = rooms[rooms.length - 1];
-  return { id: String(last.room), x0: last.x0, x1: last.x1, z0: last.z0, z1: last.z1 };
+  return cells().find((cell) => containsCell(cell, x, z)) || null;
+}
+
+// Layout coordinates: west x = 0. y is the point height, so 0–5, 5–10 and 10–15 are floors 1–3.
+export function areaLabel(x, z, y) {
+  if (y < -1e-4 || y > 15 + 1e-4) return '楼外';
+  const cell = cellAt(x, z);
+  if (!cell) return '楼外';
+  const floor = Math.floor((y + 0.001) / 5) + 1;
+  if (floor < 1 || floor > 3) return '楼外';
+  return `${floor}-${cell.id}`;
+}
+
+export function regionAt(x, z) {
+  const cell = cellAt(x, z);
+  if (!cell) return null;
+  return { id: String(cell.id), x0: cell.x0, x1: cell.x1, z0: cell.z0, z1: cell.z1 };
 }
 
 export function placeSpots() {
   const spots = [];
   for (let floor = 1; floor <= 3; floor += 1) {
-    for (const room of ROOMS) {
+    for (const cell of cells()) {
       spots.push({
-        value: `${floor}-${room.room}`,
+        value: `${floor}-${cell.id}`,
         floor,
-        x: (room.x0 + room.x1) / 2,
-        z: (room.z0 + room.z1) / 2,
-        yaw: room.side === 'south' ? 0 : Math.PI,
-      });
-    }
-    for (const part of CORRIDORS) {
-      spots.push({
-        value: `${floor}-${part.id}`,
-        floor,
-        x: (part.x0 + part.x1) / 2,
-        z: (part.z0 + part.z1) / 2,
-        yaw: Math.PI / 2,
+        x: (cell.x0 + cell.x1) / 2,
+        z: (cell.z0 + cell.z1) / 2,
+        yaw: cell.yaw,
       });
     }
   }

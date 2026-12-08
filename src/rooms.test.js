@@ -19,34 +19,36 @@ test('each corridor keeps only the region it overlaps the most', () => {
   assert.ok(rows.some((row) => row.realRoom === 1 && row.anchorRoom === 1));
 });
 
-test('coincident buildings pair each room and corridor segment with itself', () => {
+test('coincident buildings pair each 5 metre cell with itself', () => {
   const rows = overlappingRooms(new THREE.Matrix4(), new THREE.Matrix4());
-  assert.equal(rows.length, 33);
-  assert.ok(rows.every((row) => row.full));
-  assert.ok(rows.every((row) => row.realFloor === row.anchorFloor && row.realRoom === row.anchorRoom));
-  const corridor = rows.filter((row) => row.realRoom === 'a' && row.realFloor === 1);
-  assert.deepEqual(corridor.map((row) => row.anchorRoom), ['a']);
+  const pairs = rows.filter((row) => row.extent === '对应');
+  assert.equal(pairs.length, 36);
+  assert.ok(pairs.every((row) => row.realFloor === row.anchorFloor && row.realRoom === row.anchorRoom));
+  assert.ok(pairs.some((row) => row.realRoom === '2左'));
+  assert.ok(pairs.some((row) => row.realRoom === '2右'));
+  assert.equal(rows.filter((row) => row.extent === '在外').length, 0);
+});
+
+test('a partial shift keeps each cell paired with itself', () => {
+  const nudged = new THREE.Matrix4().makeTranslation(1, 0, 0);
+  const pairs = overlappingRooms(new THREE.Matrix4(), nudged).filter((row) => row.extent === '对应');
+  assert.equal(pairs.length, 36);
+  assert.ok(pairs.every((row) => row.realFloor === row.anchorFloor && row.realRoom === row.anchorRoom));
 });
 
 test('a separated anchor lists every space as outside', () => {
   const away = new THREE.Matrix4().makeTranslation(80, 0, 0);
   const rows = overlappingRooms(new THREE.Matrix4(), away);
-  assert.ok(rows.length >= 66);
+  assert.ok(rows.length >= 72);
   assert.ok(rows.every((row) => row.extent === '在外'));
-  assert.ok(rows.some((row) => row.realRoom === 2 && row.anchorRoom == null));
-  assert.ok(rows.some((row) => row.anchorRoom === 2 && row.realRoom == null));
+  assert.ok(rows.some((row) => row.realRoom === '2左' && row.anchorRoom == null));
+  assert.ok(rows.some((row) => row.anchorRoom === '2右' && row.realRoom == null));
 });
 
-test('room 2 overlap on one side is marked partial left or right', () => {
-  const shifted = new THREE.Matrix4().makeTranslation(5, 0, 0);
-  const rows = overlappingRooms(new THREE.Matrix4(), shifted);
-  const room2 = rows.filter((row) => row.realRoom === 2 && row.anchorRoom != null);
-  assert.ok(room2.some((row) => row.extent === '部分右'));
-  assert.ok(room2.some((row) => row.extent.includes('部分左') && row.extent.includes('部分右')));
-  assert.ok(rows.some((row) => row.extent === '在外'));
-  assert.equal(labelCounterparts(rows, 1, 2, false), '1-2右 1-3右');
-  assert.equal(labelCounterparts(rows, 1, 1, false), '1-2左');
-  assert.deepEqual(transferTarget(rows, 1, 2, 7, false), { floor: 1, room: 2, side: '右' });
-  assert.deepEqual(transferTarget(rows, 1, 2, 12, false), { floor: 1, room: 3, side: '' });
-  assert.deepEqual(transferTarget(rows, 1, 1, 2.5, false), { floor: 1, room: 2, side: '左' });
+test('room 2 west and east are separate cells', () => {
+  const rows = overlappingRooms(new THREE.Matrix4(), new THREE.Matrix4());
+  assert.equal(labelCounterparts(rows, 1, '2左', false), '1-2左');
+  assert.equal(labelCounterparts(rows, 1, '2右', false), '1-2右');
+  assert.deepEqual(transferTarget(rows, 1, '2左', false), { floor: 1, room: '2左' });
+  assert.deepEqual(transferTarget(rows, 1, '2右', false), { floor: 1, room: '2右' });
 });
