@@ -61,8 +61,10 @@ function leafSegment(door) {
   return [door.hingeX + dx / len * inset, door.hingeZ + dz / len * inset, x1, z1];
 }
 
-export function blockersForFloor(floor, doors) {
+export function blockersForFloor(floor, doors, options = {}) {
   const mine = doors.filter((door) => door.floor === floor);
+  const minOpening = options.minOpening ?? 0;
+  const wide = (door) => (door.width ?? door.leafW) + 1e-4 >= minOpening;
   const segs = [];
   pushSeg(segs, 0, 0, 20, 0);
   pushSeg(segs, 0, 15, 20, 15);
@@ -70,10 +72,10 @@ export function blockersForFloor(floor, doors) {
   pushSeg(segs, 20, 0, 20, 15);
 
   for (const z of [5, 10]) {
-    const holes = mine.filter((door) => Math.abs(door.hingeZ - z) < 0.2).map(doorSpan);
+    const holes = mine.filter((door) => Math.abs(door.hingeZ - z) < 0.2 && wide(door)).map(doorSpan);
     for (const [a, b] of subtractIntervals(0, 20, holes)) pushSeg(segs, a, z, b, z);
     for (const door of mine) {
-      if (Math.abs(door.hingeZ - z) > 0.2) continue;
+      if (Math.abs(door.hingeZ - z) > 0.2 || !wide(door)) continue;
       if (!door.open) {
         const [a, b] = doorSpan(door);
         pushSeg(segs, a, z, b, z);
@@ -155,21 +157,28 @@ export function yawWithClearance(x, z, yaw, floor, doors, center) {
   return toward;
 }
 
-export function slide(x, z, dx, dz, floor, doors) {
-  const segs = blockersForFloor(floor, doors);
+function slideAgainst(x, z, dx, dz, segs, radius) {
   let nx = x + dx;
   let nz = z + dz;
-  if (circleHits(nx, z, segs)) nx = x;
-  if (circleHits(x, nz, segs)) nz = z;
-  if ((nx !== x || nz !== z) && circleHits(nx, nz, segs)) {
+  if (circleHits(nx, z, segs, radius)) nx = x;
+  if (circleHits(x, nz, segs, radius)) nz = z;
+  if ((nx !== x || nz !== z) && circleHits(nx, nz, segs, radius)) {
     nx = x;
     nz = z;
   }
-  const margin = BODY_R + 0.04;
+  const margin = radius + 0.04;
   return {
     x: Math.min(BUILD_L - margin, Math.max(margin, nx)),
     z: Math.min(BUILD_W - margin, Math.max(margin, nz)),
   };
+}
+
+export function slide(x, z, dx, dz, floor, doors) {
+  return slideAgainst(x, z, dx, dz, blockersForFloor(floor, doors), BODY_R);
+}
+
+export function slideRadius(x, z, dx, dz, floor, doors, radius, minOpening) {
+  return slideAgainst(x, z, dx, dz, blockersForFloor(floor, doors, { minOpening }), radius);
 }
 
 // Where a world-to-building transfer would put the feet.

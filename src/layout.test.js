@@ -15,6 +15,11 @@ test('floors 2 and 3 of room 2 line up with room 5', () => {
   }
 });
 
+test('the ground-floor room 6 door is 1.3 metres wide', () => {
+  const span = openingSpan(doorPlacement(0, room(6)));
+  assert.ok(Math.abs(span[1] - span[0] - 1.3) < 1e-6);
+});
+
 test('the ground-floor 1-2 door stays the full 5 metre leaf', () => {
   const span = openingSpan(doorPlacement(0, room(2)));
   assert.deepEqual(span, [5, 10]);

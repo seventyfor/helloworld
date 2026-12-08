@@ -12,6 +12,17 @@ const room1 = {
   openAngle: Math.PI / 2,
 };
 
+test('a shell 1.2 metres wide cannot use a door narrower than that', () => {
+  const wide = {
+    floor: 0, hingeX: 5, hingeZ: 10, closedDirX: 1, leafW: 1.28, width: 1.3,
+    open: true, openAngle: -Math.PI / 2,
+  };
+  const narrow = { ...wide, leafW: 1.08, width: 1.1 };
+  const center = 5 + 1.28 / 2;
+  assert.equal(circleHits(center, 10, blockersForFloor(0, [narrow], { minOpening: 1.2 }), 0.6), true);
+  assert.equal(circleHits(center, 10, blockersForFloor(0, [wide], { minOpening: 1.2 }), 0.6), false);
+});
+
 test('a closed door blocks its opening and an open door swings clear', () => {
   const closed = blockersForFloor(0, [room1]);
   assert.equal(circleHits(15.5, 5.12, closed), true);

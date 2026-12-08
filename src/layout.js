@@ -126,6 +126,12 @@ export function doorPlacement(floor, room) {
       width: DOOR_W, outsideZ, special: false, handle: true,
     };
   }
+  if (!south && room.room === 6 && floor === 0) {
+    return {
+      hingeX: room.x1, hingeZ: z, closedDirX: -1, openAngle: Math.PI / 2,
+      width: 1.3, outsideZ, special: false, handle: true,
+    };
+  }
   if (!south && room.room === 7) {
     return {
       hingeX: room.x0, hingeZ: z, closedDirX: 1, openAngle: -Math.PI / 2,

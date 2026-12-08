@@ -11,7 +11,7 @@ import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './ove
 import { figureParts } from './figure.js';
 import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
+import { BODY_R, dropTowardFloor, resolveLanding, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
   CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayLocalT,
   sealPhaseAction, sealPhaseLabel,
@@ -856,6 +856,7 @@ function createDoor(floor, room, spec) {
     special: spec.special,
     closedDirX,
     leafW,
+    width: spec.width,
     hingeX,
     hingeZ: spec.hingeZ,
     outsideZ: spec.outsideZ,
@@ -1774,6 +1775,10 @@ function activatePick(result) {
   const { chosen, roomHit } = result;
   if (chosen) {
     const { type } = chosen.object.userData;
+    if (type === 'held') {
+      dropHeldItem(chosen.object.userData.id);
+      return;
+    }
     if (type === 'seal') {
       takeSeal();
       return;
@@ -2512,6 +2517,7 @@ function makeHeldStamp() {
   group.traverse((obj) => {
     if (obj.isMesh) obj.raycast = () => {};
   });
+  attachHoldPick(group, 'seal');
   return group;
 }
 
@@ -3092,6 +3098,47 @@ function applyAnnihilation() {
   }
 }
 
+function attachHoldPick(group, id, size = 0.14) {
+  if (group.userData.holdPick) return;
+  const pick = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), pickMat);
+  pick.userData = { type: 'held', id };
+  group.add(pick);
+  pickList.push(pick);
+  group.userData.holdPick = pick;
+}
+
+function dropHeldItem(id) {
+  if (!walker || !itemCarried(id)) return;
+  const forward = lookLocal(walker.yaw, 0);
+  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const reach = 0.75;
+  const placed = slide(
+    walker.pos.x,
+    walker.pos.z,
+    forward.x * reach,
+    forward.z * reach,
+    floor,
+    walker.building.doors,
+  );
+  const lift = id === 'pot' ? 0.15 : id === 'seal' ? 0.04 : 0.02;
+  const mesh = itemMesh(id);
+  walker.building.floorGroups[floor].add(mesh);
+  mesh.position.set(placed.x, floor * FLOOR_H + lift, placed.z);
+  mesh.visible = true;
+  if (id === 'seal') {
+    seal.carried = false;
+    seal.parked = walkerCellLabel();
+  } else if (id === 'key') {
+    keyItem.carried = false;
+    keyItem.parked = walkerCellLabel();
+  } else {
+    potItem.carried = false;
+    potItem.parked = walkerCellLabel();
+  }
+  const name = id === 'seal' ? '印章' : id === 'key' ? '钥匙' : '透析壶';
+  setStatus(`${name}已放在面前的地上`);
+}
+
 function syncHandItems() {
   if (!walker?.group?.userData?.pivots) return;
   const arms = walker.group.userData.pivots;
@@ -3103,6 +3150,7 @@ function syncHandItems() {
       obj.userData.handItem = true;
     });
     seal.hand.position.set(0, -0.4, 0.05);
+    attachHoldPick(seal.hand, 'seal');
   }
   if (!keyItem.hand) {
     keyItem.hand = makeKeyModel();
@@ -3113,6 +3161,7 @@ function syncHandItems() {
       obj.userData.handItem = true;
     });
     keyItem.hand.position.set(0, -0.4, 0.05);
+    attachHoldPick(keyItem.hand, 'key');
   }
   if (seal.carried) {
     if (seal.hand.parent !== arms.armR) arms.armR.add(seal.hand);
@@ -3134,6 +3183,7 @@ function syncHandItems() {
       obj.userData.handItem = true;
     });
     potItem.hand.position.set(0.12, -0.42, 0.08);
+    attachHoldPick(potItem.hand, 'pot', 0.22);
   }
   if (potItem.carried) {
     if (potItem.hand.parent !== arms.armR) arms.armR.add(potItem.hand);
@@ -3179,6 +3229,7 @@ function syncHeldKey(show) {
     mini.traverse((obj) => {
       if (obj.isMesh) obj.raycast = () => {};
     });
+    attachHoldPick(mini, 'key');
     keyItem.held = mini;
   }
   const want = !!(show && keyItem.carried && walker && walker.view === 'first');
@@ -3785,6 +3836,35 @@ function stepWalker(dt) {
     const dz = feet.z - seal.token.position.z;
     if (dx * dx + dz * dz < 0.75 * 0.75) takeSeal();
   }
+  if (walker.building === reality && nuke.group && feet.y < 4.6) {
+    const shell = 0.6;
+    const minDist = shell + BODY_R;
+    const dx = nuke.group.position.x - feet.x;
+    const dz = nuke.group.position.z - feet.z;
+    const dist = Math.hypot(dx, dz) || 0.0001;
+    if (dist < minDist) {
+      const push = minDist - dist + 0.01;
+      const moved = slideRadius(
+        nuke.group.position.x,
+        nuke.group.position.z,
+        (dx / dist) * push,
+        (dz / dist) * push,
+        0,
+        reality.doors,
+        shell,
+        1.2,
+      );
+      nuke.group.position.x = moved.x;
+      nuke.group.position.z = moved.z;
+      const leftX = nuke.group.position.x - feet.x;
+      const leftZ = nuke.group.position.z - feet.z;
+      const left = Math.hypot(leftX, leftZ) || 0.0001;
+      if (left < minDist) {
+        feet.x = nuke.group.position.x - (leftX / left) * minDist;
+        feet.z = nuke.group.position.z - (leftZ / left) * minDist;
+      }
+    }
+  }
   if (walker.building === reality && meteor.stone) {
     const dx = feet.x - METEOR_MESH.x;
     const dz = feet.z - METEOR_MESH.z;
@@ -3866,7 +3946,8 @@ renderer.domElement.addEventListener('pointermove', (event) => {
   if (chosen) {
     const { type, door } = chosen.object.userData;
     renderer.domElement.style.cursor = 'pointer';
-    if (type === 'seal') setStatus('1-4 的印章，点击拾取');
+    if (type === 'held') setStatus('点击放到面前的地上');
+    else if (type === 'seal') setStatus('1-4 的印章，点击拾取');
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：拾取 1-4 的印章后，点这里选择印记');
     else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
