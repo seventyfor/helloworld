@@ -456,6 +456,31 @@ summary {
 
 body.walking #scalebar { bottom: 210px; }
 
+#radBadge {
+  position: absolute;
+  z-index: 8;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(120, 20, 16, 0.92);
+  color: #ffe08a;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+#radBadge[hidden] { display: none !important; }
+
+.rad-mark {
+  font-size: 28px;
+  line-height: 1;
+  color: #ffe08a;
+  text-shadow: 0 0 8px rgba(255, 60, 40, 0.9);
+  pointer-events: none;
+}
+
 #sealClock {
   position: absolute;
   z-index: 8;

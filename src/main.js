@@ -5,7 +5,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
+import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts } from './figure.js';
@@ -16,6 +16,10 @@ import {
   CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayLocalT,
   sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
+import {
+  DECIPHER_RADIUS, DECIPHER_SECONDS, METEOR_MESH, decipherProgress, hoverPoint, inDecipherCircle,
+  meteorScale, strongRadiation,
+} from './worldprops.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -1770,6 +1774,34 @@ function activatePick(result) {
       takeSeal();
       return;
     }
+    if (type === 'key') {
+      if (keyItem.carried) return;
+      keyItem.carried = true;
+      keyItem.parked = walker ? walkerCellLabel() : '1-5';
+      if (keyItem.mesh) keyItem.mesh.visible = false;
+      setStatus('已拿起钥匙');
+      return;
+    }
+    if (type === 'pod') {
+      const data = chosen.object.userData;
+      data.open = !data.open;
+      data.lid.rotation.z = data.open ? -1.15 : 0;
+      setStatus(data.open ? '休眠仓已打开' : '休眠仓已关闭');
+      return;
+    }
+    if (type === 'terminal') {
+      const data = chosen.object.userData;
+      if (docItem.carried && (data.floor === 2 || data.floor === 3)) {
+        docItem.carried = false;
+        if (docItem.page && docItem.page !== data.page) docItem.page.visible = false;
+        data.page.visible = true;
+        docItem.page = data.page;
+        setStatus(`破译文档已存入 ${data.floor} 楼这间终端机`);
+        return;
+      }
+      setStatus(data.page.visible ? '这台终端机里有破译文档' : `${data.floor} 楼终端机`);
+      return;
+    }
     if (type === 'arrow' || type === 'wheel') {
       const door = chosen.object.userData.door;
       if (type === 'wheel' && door.special && door.building?.kind === 'real') {
@@ -2113,6 +2145,7 @@ function openSealChoices() {
 function takeSeal() {
   if (seal.carried) return;
   seal.carried = true;
+  seal.parked = walker ? walkerCellLabel() : '1-4';
   if (seal.token) seal.token.visible = false;
   setSealNotice('已拾取印章。点 1-2 门箭头周围的圆盘，再选要烙的印记', false);
 }
@@ -2345,11 +2378,318 @@ function placeRoomSeal() {
   markVisual(pick);
   group.add(pick);
   pickList.push(pick);
-  group.position.set(SEAL_HOME.x, 0.02 + 0.039, SEAL_HOME.z);
+  group.position.set(SEAL_HOME.x, 1.55, SEAL_HOME.z);
   reality.floorGroups[0].add(group);
   seal.token = group;
 }
 placeRoomSeal();
+
+const meteor = {
+  root: null,
+  stone: null,
+  green: null,
+  progress: 0,
+  last: null,
+  done: false,
+};
+const keyItem = { carried: false, mesh: null, parked: null, held: null };
+const docItem = { carried: false, held: null, page: null };
+
+function glyphTexture() {
+  return canvasTex((ctx) => {
+    ctx.fillStyle = '#6a5b48';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.strokeStyle = '#f0ddb0';
+    ctx.fillStyle = '#f0ddb0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(18, 18, 10, 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(18, 18, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(40, 14);
+    ctx.lineTo(54, 20);
+    ctx.lineTo(42, 26);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(8, 46);
+    ctx.lineTo(18, 38);
+    ctx.lineTo(28, 46);
+    ctx.lineTo(40, 36);
+    ctx.lineTo(56, 48);
+    ctx.stroke();
+  });
+}
+
+function paperTexture() {
+  return canvasTex((ctx) => {
+    ctx.fillStyle = '#f4efe2';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = '#2a241c';
+    ctx.fillRect(8, 10, 48, 3);
+    ctx.fillRect(8, 18, 40, 2);
+    ctx.fillRect(8, 24, 44, 2);
+    ctx.fillRect(8, 30, 36, 2);
+    ctx.fillRect(8, 36, 42, 2);
+    ctx.fillStyle = '#8a3b2a';
+    ctx.font = '700 10px sans-serif';
+    ctx.fillText('破译', 8, 54);
+  });
+}
+
+function placeWorldProps() {
+  const stone = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(1, 1),
+    new THREE.MeshLambertMaterial({ map: glyphTexture(), color: 0x8d7b66 }),
+  );
+  stone.scale.set(0.15, 0.25, 0.15);
+  stone.position.y = 0.28;
+  stone.raycast = () => {};
+  markSolid(stone);
+  const root = new THREE.Group();
+  root.add(stone);
+  root.position.set(METEOR_MESH.x, METEOR_MESH.floorY, METEOR_MESH.z);
+  const red = new THREE.Mesh(
+    new THREE.CircleGeometry(DECIPHER_RADIUS, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0xc43737, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false,
+    }),
+  );
+  red.rotation.x = -Math.PI / 2;
+  red.position.y = 0.03;
+  red.raycast = () => {};
+  markSolid(red);
+  const green = new THREE.Mesh(
+    new THREE.CircleGeometry(DECIPHER_RADIUS, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0x2f9e4f, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false,
+    }),
+  );
+  green.rotation.x = -Math.PI / 2;
+  green.position.y = 0.045;
+  green.scale.setScalar(0.001);
+  green.raycast = () => {};
+  markSolid(green);
+  root.add(red, green);
+  reality.floorGroups[2].add(root);
+  meteor.root = root;
+  meteor.stone = stone;
+  meteor.green = green;
+
+  for (const label of ['1-1', '1-4', '1-5']) {
+    const spot = hoverPoint(label);
+    const pad = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 1.05, 36),
+      new THREE.MeshLambertMaterial({ color: 0xb9c6d2, side: THREE.DoubleSide }),
+    );
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(spot.x, 0.04, spot.z);
+    pad.raycast = () => {};
+    markSolid(pad);
+    reality.floorGroups[0].add(pad);
+  }
+
+  const key = new THREE.Group();
+  const gold = new THREE.MeshLambertMaterial({ color: 0xd4b15a });
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 8, 16), gold);
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.018), gold);
+  shaft.position.x = 0.07;
+  const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.028, 0.012), gold);
+  tooth.position.set(0.11, -0.016, 0);
+  bow.rotation.y = Math.PI / 2;
+  key.add(bow, shaft, tooth);
+  const keySpot = hoverPoint('1-5');
+  key.position.set(keySpot.x, keySpot.y, keySpot.z);
+  key.traverse((obj) => {
+    if (obj.isMesh) markSolid(obj);
+  });
+  const keyPick = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.12), pickMat);
+  keyPick.userData = { type: 'key' };
+  markVisual(keyPick);
+  key.add(keyPick);
+  pickList.push(keyPick);
+  reality.floorGroups[0].add(key);
+  keyItem.mesh = key;
+
+  const podRooms = [
+    { x: 10, z: 2.5 },
+    { x: 17.5, z: 12.5 },
+    { x: 12.5, z: 12.5 },
+    { x: 7.5, z: 12.5 },
+    { x: 2.5, z: 12.5 },
+  ];
+  for (const spot of podRooms) {
+    const pod = new THREE.Group();
+    const shellMat = new THREE.MeshLambertMaterial({ color: 0xd5dde4 });
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.42, 0.82), shellMat);
+    shell.position.y = 0.28;
+    shell.raycast = () => {};
+    markSolid(shell);
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(0, 0.5, -0.4);
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 0.06, 0.78),
+      new THREE.MeshLambertMaterial({ color: 0x8fd0e8, transparent: true, opacity: 0.45 }),
+    );
+    glass.position.set(0, 0.03, 0.39);
+    glass.raycast = () => {};
+    markSolid(glass);
+    lidPivot.add(glass);
+    pod.add(shell, lidPivot);
+    const podPick = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 0.9), pickMat);
+    podPick.position.y = 0.35;
+    podPick.userData = { type: 'pod', lid: lidPivot, open: false };
+    markVisual(podPick);
+    pod.add(podPick);
+    pickList.push(podPick);
+    pod.position.set(spot.x, 5, spot.z);
+    reality.floorGroups[1].add(pod);
+  }
+
+  for (const floor of [1, 2]) {
+    for (const cell of cells()) {
+      if (typeof cell.id === 'string' && ['I', 'II', 'III', 'IV'].includes(cell.id)) continue;
+      const cx = (mx(cell.x0) + mx(cell.x1)) / 2;
+      const south = cell.z0 < 5;
+      const cz = south ? cell.z0 + 0.7 : cell.z1 - 0.7;
+      const term = new THREE.Group();
+      const desk = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 0.75, 0.42),
+        new THREE.MeshLambertMaterial({ color: 0x2c343c }),
+      );
+      desk.position.y = 0.38;
+      desk.raycast = () => {};
+      markSolid(desk);
+      const screen = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.4, 0.04),
+        new THREE.MeshLambertMaterial({ color: 0x173c32 }),
+      );
+      screen.position.set(0, 0.95, south ? 0.12 : -0.12);
+      screen.rotation.x = south ? -0.25 : 0.25;
+      screen.raycast = () => {};
+      markSolid(screen);
+      const page = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.2, 0.26),
+        new THREE.MeshLambertMaterial({ map: paperTexture(), color: 0xf4efe2 }),
+      );
+      page.position.set(0, 0.78, south ? 0.22 : -0.22);
+      page.visible = false;
+      page.raycast = () => {};
+      term.add(desk, screen, page);
+      const termPick = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.5), pickMat);
+      termPick.position.y = 0.55;
+      termPick.userData = { type: 'terminal', floor: floor + 1, page };
+      markVisual(termPick);
+      term.add(termPick);
+      pickList.push(termPick);
+      term.position.set(cx, floor * 5, cz);
+      reality.floorGroups[floor].add(term);
+    }
+  }
+}
+placeWorldProps();
+
+function heldSheet() {
+  if (docItem.held) return docItem.held;
+  const group = new THREE.Group();
+  const page = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.22, 0.008),
+    new THREE.MeshLambertMaterial({ map: paperTexture(), color: 0xf4efe2 }),
+  );
+  page.raycast = () => {};
+  group.add(page);
+  group.position.set(0.12, -0.06, -0.24);
+  group.rotation.set(-0.4, -0.3, 0.1);
+  docItem.held = group;
+  return group;
+}
+
+function syncHeldDoc(show) {
+  const sheet = heldSheet();
+  const want = !!(show && docItem.carried && walker && walker.view === 'first');
+  if (want && sheet.parent !== camera) camera.add(sheet);
+  else if (!want && sheet.parent) sheet.parent.remove(sheet);
+}
+
+function syncHeldKey(show) {
+  if (!keyItem.held) {
+    const mini = new THREE.Group();
+    const gold = new THREE.MeshLambertMaterial({ color: 0xd4b15a });
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.007, 8, 14), gold);
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.01, 0.014), gold);
+    shaft.position.x = 0.055;
+    bow.rotation.y = Math.PI / 2;
+    mini.add(bow, shaft);
+    mini.position.set(-0.1, -0.07, -0.22);
+    mini.rotation.set(0.2, 0.6, 1.2);
+    mini.traverse((obj) => {
+      if (obj.isMesh) obj.raycast = () => {};
+    });
+    keyItem.held = mini;
+  }
+  const want = !!(show && keyItem.carried && walker && walker.view === 'first');
+  if (want && keyItem.held.parent !== camera) camera.add(keyItem.held);
+  else if (!want && keyItem.held.parent) keyItem.held.parent.remove(keyItem.held);
+}
+
+function syncHoverItems() {
+  if (!walker || walker.building !== reality) return;
+  const label = walkerCellLabel();
+  const pad = hoverPoint(label);
+  if (seal.carried && pad && seal.parked !== label) {
+    const spot = hoverPoint(label);
+    seal.carried = false;
+    seal.parked = label;
+    if (seal.token) {
+      reality.floorGroups[0].add(seal.token);
+      seal.token.visible = true;
+      seal.token.position.set(spot.x, spot.y, spot.z);
+    }
+    setStatus('印章是金属的，放上悬浮台后停在房间中央');
+  }
+  if (keyItem.carried && pad && keyItem.parked !== label) {
+    const spot = hoverPoint(label);
+    keyItem.carried = false;
+    keyItem.parked = label;
+    keyItem.mesh.visible = true;
+    keyItem.mesh.position.set(spot.x, spot.y, spot.z);
+    setStatus('钥匙停在悬浮台上方');
+  }
+  if (!pad) {
+    if (seal.carried) seal.parked = null;
+    if (keyItem.carried) keyItem.parked = null;
+  }
+}
+
+function updateMeteorAndDecipher() {
+  if (!meteor.stone) return;
+  const now = sealNowSeconds();
+  meteor.stone.scale.set(0.15, 0.25, 0.15).multiplyScalar(meteorScale(now));
+  const inside = !!(walker && walker.building === reality && !meteor.done
+    && inDecipherCircle(walker.pos.x, walker.pos.z, walker.pos.y));
+  if (!meteor.done) {
+    const step = decipherProgress(meteor.progress, inside, now, meteor.last);
+    meteor.progress = step.progress;
+    meteor.last = step.last;
+    if (meteor.green) meteor.green.scale.setScalar(Math.max(0.001, meteor.progress / DECIPHER_SECONDS));
+    if (step.done) {
+      meteor.done = true;
+      docItem.carried = true;
+      setStatus('破译完成。文档可以拿在手上，点二楼或三楼任一房间的终端机存入');
+    }
+  }
+}
+
+function updateRadiationMark() {
+  const on = !!(walker && walker.building === reality && strongRadiation(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5));
+  const badge = document.getElementById('radBadge');
+  if (badge) badge.hidden = !on;
+  const mark = walker?.group?.userData?.rad;
+  if (mark) mark.visible = on && walker.view === 'god';
+}
 
 function updateSealHud() {
   const on = !!(realMode && walker);
@@ -2359,6 +2699,10 @@ function updateSealHud() {
   if (clock) clock.hidden = !on;
   if (box) box.hidden = !on;
   syncHeldStamp(on);
+  syncHeldDoc(on);
+  syncHeldKey(on);
+  updateMeteorAndDecipher();
+  updateRadiationMark();
   if (!on) return;
   ensureSealClock();
   const now = sealNowSeconds();
@@ -2443,6 +2787,7 @@ function placeWalkerGroup() {
   });
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
+  updateRadiationMark();
 }
 
 function walkerCellLabel() {
@@ -2559,6 +2904,14 @@ function enterWalker() {
       building,
     };
     scene.add(walker.group);
+    const radEl = document.createElement('div');
+    radEl.className = 'rad-mark';
+    radEl.textContent = '☢';
+    const rad = new CSS2DObject(radEl);
+    rad.position.set(0, 1.18, 0);
+    rad.visible = false;
+    walker.group.add(rad);
+    walker.group.userData.rad = rad;
   }
   walker.building = building;
   walker.view = 'first';
@@ -2826,7 +3179,13 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
-  if (mag > 0.12) {
+  const decoding = walker.building === reality && !meteor.done
+    && inDecipherCircle(walker.pos.x, walker.pos.z, walker.pos.y);
+  if (decoding) {
+    axisX = 0;
+    axisY = 0;
+  }
+  if (!decoding && mag > 0.12) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
@@ -2848,18 +3207,30 @@ function stepWalker(dt) {
   feet.y = dropTowardFloor(feet.y, inside, dt);
   const pivots = walker.group.userData.pivots;
   if (pivots) {
-    if (mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
-    const swing = mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
+    if (!decoding && mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
+    const swing = !decoding && mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
     pivots.legL.rotation.x = swing;
     pivots.legR.rotation.x = -swing;
     pivots.armL.rotation.x = -swing * 0.85;
     pivots.armR.rotation.x = swing * 0.85;
   }
-  if (!seal.carried && walker.building === reality && feet.y < 4.5) {
-    const dx = feet.x - SEAL_HOME.x;
-    const dz = feet.z - SEAL_HOME.z;
+  if (!seal.carried && walker.building === reality && feet.y < 4.5 && seal.token) {
+    const dx = feet.x - seal.token.position.x;
+    const dz = feet.z - seal.token.position.z;
     if (dx * dx + dz * dz < 0.75 * 0.75) takeSeal();
   }
+  if (walker.building === reality && meteor.stone) {
+    const dx = feet.x - METEOR_MESH.x;
+    const dz = feet.z - METEOR_MESH.z;
+    const reach = 0.28 * meteor.stone.scale.x / 0.15 + 0.2;
+    if (feet.y > 9.4 && feet.y < 14.6 && dx * dx + dz * dz < reach * reach) {
+      const dist = Math.hypot(dx, dz) || 1;
+      feet.x = METEOR_MESH.x + (dx / dist) * reach;
+      feet.z = METEOR_MESH.z + (dz / dist) * reach;
+    }
+  }
+  syncHoverItems();
+  updateMeteorAndDecipher();
   syncWalkerCamera();
   syncTeleportSelect();
   sampleSealWalker(false);
