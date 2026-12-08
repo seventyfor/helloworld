@@ -868,10 +868,7 @@ function createDoor(floor, room, spec) {
   pivot.add(leaf);
   leaf.add(solid, dash);
   const pack = active.packs[floor];
-  const doorSolid = new THREE.Mesh(box, new THREE.MeshLambertMaterial({
-    map: pack.doorOut,
-    side: THREE.DoubleSide,
-  }));
+  const doorSolid = new THREE.Mesh(box, pack.doorOut);
   markSolid(doorSolid);
   doorSolid.userData.blocksSight = true;
   sightMeshes.push(doorSolid);
@@ -2885,6 +2882,8 @@ function makeNukeModel(forWorld) {
   const shellMat = new THREE.MeshLambertMaterial({
     color: 0xb7c3ce, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide,
   });
+  // Double-sided transparency otherwise recompiles the shader on every frame and freezes the view.
+  shellMat.forceSinglePass = true;
   const halfA = new THREE.Group();
   const halfB = new THREE.Group();
   const addHemisphere = (parent, phiStart) => {
