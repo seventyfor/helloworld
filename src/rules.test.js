@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canToggleDoor, door13Open, forcedOpen, lastSignalAt, segmentHitsSphere } from './rules.js';
+import { DOLLS, canToggleDoor, door13Open, forcedOpen, lastSignalAt, segmentHitsSphere } from './rules.js';
 
 test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
   assert.equal(lastSignalAt(8 * 3600), null);
@@ -24,6 +24,13 @@ test('floor doors follow who may open them', () => {
   assert.equal(key.consumeKey, true);
   assert.equal(canToggleDoor('3-2', true, { holdingKey: false, keyGone: true }).ok, false);
   assert.equal(canToggleDoor('1-6', true, { used16: true, open: false, side: 'in' }).message.includes('内侧'), true);
+});
+
+test('men and Fina have short hair, Cecilia and Echo have long hair', () => {
+  for (const doll of DOLLS) {
+    const long = doll.id === 'cecilia' || doll.id === 'echo';
+    assert.equal(doll.hairLong, long, doll.name);
+  }
 });
 
 test('a barrier film blocks a sight line that crosses it', () => {

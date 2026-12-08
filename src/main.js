@@ -2086,6 +2086,41 @@ function flatTex(color) {
   });
 }
 
+function armNamePlate(name) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 256;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.055, 0.26),
+    new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }),
+  );
+  mesh.raycast = () => {};
+  mesh.userData.canvas = canvas;
+  mesh.userData.texture = texture;
+  paintArmName(mesh, name);
+  return mesh;
+}
+
+function paintArmName(mesh, name) {
+  if (!mesh?.userData?.canvas) return;
+  const ctx = mesh.userData.canvas.getContext('2d');
+  ctx.clearRect(0, 0, 64, 256);
+  ctx.fillStyle = '#141414';
+  ctx.fillRect(4, 8, 56, 240);
+  ctx.fillStyle = '#f7f4ee';
+  ctx.save();
+  ctx.translate(32, 128);
+  ctx.rotate(-Math.PI / 2);
+  ctx.font = '700 42px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name, 0, 0);
+  ctx.restore();
+  mesh.userData.texture.needsUpdate = true;
+}
+
 function makeWalkerFigure(look = dollById(currentDoll)) {
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xe0b48a });
   const hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
@@ -2139,10 +2174,18 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   addBox(0.20, 0.38, 0.012, 0, 0.57, 0.056, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, -0.056, shirtBackMat);
   addBox(0.20, 0.20, 0.20, 0, 0.90, 0, skinMat);
-  addBox(0.21, 0.06, 0.21, 0, 0.97, 0, hairMat);
-  addBox(0.21, 0.20, 0.02, 0, 0.88, -0.11, hairMat);
-  const longHair = addBox(0.16, 0.46, 0.05, 0, 0.58, -0.11, hairMat);
-  longHair.visible = !!look.hairLong;
+  addBox(0.21, 0.07, 0.21, 0, 0.97, 0, hairMat);
+  const nape = addBox(0.16, 0.07, 0.05, 0, 0.86, -0.1, hairMat);
+  const longHair = addBox(0.18, 0.7, 0.05, 0, 0.48, -0.12, hairMat);
+  const lockL = addBox(0.045, 0.55, 0.04, -0.09, 0.52, -0.04, hairMat);
+  const lockR = addBox(0.045, 0.55, 0.04, 0.09, 0.52, -0.04, hairMat);
+  const longLocks = [longHair, lockL, lockR];
+  for (const lock of longLocks) lock.visible = !!look.hairLong;
+  nape.visible = !look.hairLong;
+  const armName = armNamePlate(look.name);
+  armName.position.set(-0.072, -0.2, 0);
+  armName.rotation.y = -Math.PI / 2;
+  armL.add(armName);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), faceMat);
   face.position.set(0, 0.88, 0.11);
   face.raycast = () => {};
@@ -2179,7 +2222,9 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   group.add(warn);
   group.userData.warn = warn;
   group.userData.pivots = { legL, legR, armL, armR };
-  group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, longHair };
+  group.userData.clothes = {
+    shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName,
+  };
   group.visible = false;
   return group;
 }
@@ -2200,7 +2245,10 @@ function applyWalkerOutfit() {
   clothes.shirtBack.color.set(look.coat);
   clothes.pants.color.set(look.pants);
   clothes.hair?.color.set(look.hair);
-  if (clothes.longHair) clothes.longHair.visible = !!look.hairLong;
+  const showHair = walker?.view !== 'first';
+  if (clothes.nape) clothes.nape.visible = showHair && !look.hairLong;
+  for (const lock of clothes.longLocks || []) lock.visible = showHair && !!look.hairLong;
+  paintArmName(clothes.armName, look.name);
 }
 
 function sealNowSeconds() {
@@ -4053,6 +4101,7 @@ function placeWalkerGroup() {
   });
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
+  applyWalkerOutfit();
   updateRadiationMark();
 }
 
