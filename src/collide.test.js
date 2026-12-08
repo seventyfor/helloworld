@@ -21,10 +21,13 @@ test('a closed door blocks its opening and an open door swings clear', () => {
   assert.equal(circleHits(14.2, 4.5, closed), false);
 });
 
-test('ground-floor rooms 1 and 2 connect under the arch', () => {
+test('ground-floor rooms 1 and 2 connect through the full-height opening', () => {
   const walls = blockersForFloor(0, []);
   assert.equal(circleHits(15, 2.5, walls), false);
   assert.equal(circleHits(15, 0.1, walls), true);
+  assert.equal(circleHits(15, 0.8, walls), false);
+  assert.equal(circleHits(15, 4.2, walls), false);
+  assert.equal(circleHits(15, 4.9, walls), true);
   assert.equal(circleHits(15, 2.5, blockersForFloor(1, [])), true);
   let x = 16.2;
   let z = 2.5;

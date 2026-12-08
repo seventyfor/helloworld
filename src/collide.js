@@ -86,9 +86,9 @@ export function blockersForFloor(floor, doors) {
 
   pushSeg(segs, 5, 0, 5, 5);
   if (floor === 0) {
-    // Arch between rooms 1 and 2: only the side jambs block.
-    pushSeg(segs, 15, 0, 15, 0.28);
-    pushSeg(segs, 15, 4.72, 15, 5);
+    // Opening between rooms 1 and 2: 0.5 m jambs, open to the ceiling.
+    pushSeg(segs, 15, 0, 15, 0.5);
+    pushSeg(segs, 15, 4.5, 15, 5);
   } else {
     pushSeg(segs, 15, 0, 15, 5);
   }
