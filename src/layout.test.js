@@ -23,16 +23,22 @@ test('the ground-floor 1-2 door stays the full 5 metre leaf', () => {
 test('a wall point belongs to one 5 metre cell', () => {
   assert.equal(regionAt(5, 2.5).id, '2左');
   assert.equal(regionAt(12.5, 2.5).id, '2右');
-  assert.equal(regionAt(2.5, 7.5).id, 'a');
+  assert.equal(regionAt(2.5, 7.5).id, 'I');
+  assert.equal(regionAt(7.5, 7.5).id, 'II');
+  assert.equal(regionAt(12.5, 7.5).id, 'III');
+  assert.equal(regionAt(17.5, 7.5).id, 'IV');
   assert.equal(regionAt(-1, 2), null);
 });
 
 test('a body center reports the 5 metre cell it stands in', () => {
   assert.equal(areaLabel(7.5, 2.5, 0.5), '1-2左');
   assert.equal(areaLabel(12.5, 2.5, 5.5), '2-2右');
-  assert.equal(areaLabel(2.5, 7.5, 0.5), '1-a');
+  assert.equal(areaLabel(2.5, 7.5, 0.5), '1-I');
+  assert.equal(areaLabel(7.5, 7.5, 5.5), '2-II');
+  assert.equal(areaLabel(12.5, 7.5, 10.5), '3-III');
+  assert.equal(areaLabel(17.5, 7.5, 0.5), '1-IV');
   assert.equal(areaLabel(17.5, 12.5, 10.5), '3-7');
-  assert.equal(areaLabel(2.5, 5, 0.5), '1-a');
+  assert.equal(areaLabel(2.5, 5, 0.5), '1-I');
   assert.equal(areaLabel(-1, 7, 0.5), '楼外');
 });
 
@@ -40,7 +46,7 @@ test('place labels sit on the center of each 5 metre cell', () => {
   const spots = placeSpots();
   const west = spots.find((spot) => spot.value === '2-2左');
   const east = spots.find((spot) => spot.value === '2-2右');
-  const corridor = spots.find((spot) => spot.value === '1-a');
+  const corridor = spots.find((spot) => spot.value === '1-I');
   assert.deepEqual([west.x, west.z, west.floor], [7.5, 2.5, 2]);
   assert.deepEqual([east.x, east.z, east.floor], [12.5, 2.5, 2]);
   assert.deepEqual([corridor.x, corridor.z, corridor.floor], [2.5, 7.5, 1]);

@@ -5,16 +5,16 @@ import { keepLargestCorridorMatch, labelCounterparts, overlappingRooms, transfer
 
 test('each corridor keeps only the region it overlaps the most', () => {
   const { rows } = keepLargestCorridorMatch([
-    { realFloor: 1, realRoom: 'a', anchorFloor: 1, anchorRoom: 4, volume: 10 },
-    { realFloor: 1, realRoom: 'a', anchorFloor: 1, anchorRoom: 5, volume: 40 },
-    { realFloor: 1, realRoom: 'b', anchorFloor: 1, anchorRoom: 5, volume: 30 },
-    { realFloor: 1, realRoom: 'b', anchorFloor: 1, anchorRoom: 6, volume: 20 },
+    { realFloor: 1, realRoom: 'I', anchorFloor: 1, anchorRoom: 4, volume: 10 },
+    { realFloor: 1, realRoom: 'I', anchorFloor: 1, anchorRoom: 5, volume: 40 },
+    { realFloor: 1, realRoom: 'II', anchorFloor: 1, anchorRoom: 5, volume: 30 },
+    { realFloor: 1, realRoom: 'II', anchorFloor: 1, anchorRoom: 6, volume: 20 },
     { realFloor: 1, realRoom: 1, anchorFloor: 1, anchorRoom: 1, volume: 100 },
   ]);
-  const corridors = rows.filter((row) => row.realRoom === 'a' || row.realRoom === 'b');
+  const corridors = rows.filter((row) => row.realRoom === 'I' || row.realRoom === 'II');
   assert.deepEqual(
     corridors.map((row) => [row.realRoom, row.anchorRoom]).sort(),
-    [['a', 5], ['b', 6]],
+    [['I', 5], ['II', 6]],
   );
   assert.ok(rows.some((row) => row.realRoom === 1 && row.anchorRoom === 1));
 });
@@ -26,6 +26,8 @@ test('coincident buildings pair each 5 metre cell with itself', () => {
   assert.ok(pairs.every((row) => row.realFloor === row.anchorFloor && row.realRoom === row.anchorRoom));
   assert.ok(pairs.some((row) => row.realRoom === '2左'));
   assert.ok(pairs.some((row) => row.realRoom === '2右'));
+  assert.ok(pairs.some((row) => row.realRoom === 'I' && row.anchorRoom === 'I'));
+  assert.ok(pairs.some((row) => row.realRoom === 'IV' && row.anchorRoom === 'IV'));
   assert.equal(rows.filter((row) => row.extent === '在外').length, 0);
 });
 

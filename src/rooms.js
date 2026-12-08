@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { cells } from './layout.js';
+import { CORRIDORS, cells } from './layout.js';
 import { BUILDING_MAX, BUILDING_MIN } from './overlap.js';
 
 const FLOOR_H = 5;
@@ -34,9 +34,14 @@ export function placeName(floor, roomId) {
   return `${floor}-${roomId}`;
 }
 
+const corridorOrder = new Map(CORRIDORS.map((part, index) => [part.id, index]));
+
 function sortOrder(roomId) {
   if (roomId == null) return 100;
-  return typeof roomId === 'number' ? roomId : 20 + String(roomId).charCodeAt(0);
+  if (typeof roomId === 'number') return roomId;
+  const text = String(roomId);
+  if (corridorOrder.has(text)) return 80 + corridorOrder.get(text);
+  return 20 + text.charCodeAt(0);
 }
 
 function centersMatch(matrixA, boxA, matrixB, boxB) {
@@ -162,7 +167,7 @@ export function overlappingRooms(matrixReal, matrixAnchor) {
 }
 
 function isCorridor(roomId) {
-  return roomId === 'a' || roomId === 'b' || roomId === 'c' || roomId === 'd';
+  return corridorOrder.has(roomId);
 }
 
 // Each corridor keeps only its largest overlap. A room or corridor already
