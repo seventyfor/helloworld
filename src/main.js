@@ -1129,6 +1129,7 @@ function removeAnchor() {
   seal.echo = null;
   echoItems.seal = null;
   echoItems.key = null;
+  echoItems.pot = null;
   refreshStateButtons();
   applyShownBuildings();
   setStatus('已移除锚定建筑，现实建筑回到原位');
@@ -1785,13 +1786,26 @@ function activatePick(result) {
       keyItem.carried = true;
       keyItem.parked = walker ? walkerCellLabel() : '1-5';
       if (keyItem.mesh) keyItem.mesh.visible = false;
-      setStatus('已拿起钥匙');
+      setStatus('已拿起钥匙（0.2 千克）');
+      return;
+    }
+    if (type === 'pot') {
+      if (potItem.carried) return;
+      if (!canCarry(carriedIds(), 'pot')) {
+        setStatus(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+        return;
+      }
+      potItem.carried = true;
+      potItem.parked = walker ? walkerCellLabel() : '2-5';
+      if (potItem.mesh) potItem.mesh.visible = false;
+      setStatus('已拿起透析壶（1 千克）');
       return;
     }
     if (type === 'pod') {
       const data = chosen.object.userData;
       data.open = !data.open;
-      data.lid.rotation.z = data.open ? -1.15 : 0;
+      data.lid.rotation.z = 0;
+    data.lid.rotation.x = data.open ? -1.25 : 0;
       setStatus(data.open ? '休眠仓已打开' : '休眠仓已关闭');
       return;
     }
@@ -2077,18 +2091,34 @@ function carriedIds() {
   const ids = [];
   if (seal.carried) ids.push('seal');
   if (keyItem.carried) ids.push('key');
+  if (potItem.carried) ids.push('pot');
   return ids;
 }
 
 function itemMesh(id) {
-  return id === 'seal' ? seal.token : keyItem.mesh;
+  if (id === 'seal') return seal.token;
+  if (id === 'key') return keyItem.mesh;
+  return potItem.mesh;
+}
+
+function handMesh(id) {
+  if (id === 'seal') return seal.hand;
+  if (id === 'key') return keyItem.hand;
+  return potItem.hand;
+}
+
+function itemCarried(id) {
+  if (id === 'seal') return seal.carried;
+  if (id === 'key') return keyItem.carried;
+  return potItem.carried;
 }
 
 function itemRecordPose(id) {
-  const carried = id === 'seal' ? seal.carried : keyItem.carried;
+  const carried = itemCarried(id);
   if (carried && walker?.building === reality) {
+    const side = id === 'key' ? -0.16 : id === 'pot' ? 0.28 : 0.16;
     return {
-      x: walker.pos.x + (id === 'seal' ? 0.16 : -0.16),
+      x: walker.pos.x + side,
       y: walker.pos.y + 0.55,
       z: walker.pos.z,
       carried: true,
@@ -2101,7 +2131,7 @@ function itemRecordPose(id) {
 
 function itemPoses() {
   const items = {};
-  for (const id of ['seal', 'key']) {
+  for (const id of ['seal', 'key', 'pot']) {
     const pose = itemRecordPose(id);
     if (pose) items[id] = pose;
   }
@@ -2120,7 +2150,7 @@ function meshInBuilding(mesh, building) {
 function sampleCarriedItems() {
   if (!seal.branded || walker?.building !== reality) return;
   if (!seal.itemLast) seal.itemLast = {};
-  for (const id of ['seal', 'key']) {
+  for (const id of ['seal', 'key', 'pot']) {
     const pose = itemRecordPose(id);
     if (!pose) continue;
     const last = seal.itemLast[id];
@@ -2301,12 +2331,16 @@ function offerItemBinding() {
   const box = document.getElementById('bindBox');
   const sealRow = document.getElementById('bindSealRow');
   const keyRow = document.getElementById('bindKeyRow');
+  const potRow = document.getElementById('bindPotRow');
   if (sealRow) sealRow.hidden = !seal.carried;
   if (keyRow) keyRow.hidden = !keyItem.carried;
+  if (potRow) potRow.hidden = !potItem.carried;
   const sealBox = document.getElementById('bindSeal');
   const keyBox = document.getElementById('bindKey');
+  const potBox = document.getElementById('bindPot');
   if (sealBox) sealBox.checked = !!seal.carried;
   if (keyBox) keyBox.checked = !!keyItem.carried;
+  if (potBox) potBox.checked = !!potItem.carried;
   if (box) box.hidden = false;
   setSealNotice('选择要绑定的物品。绑定后会和人偶处于同一阶段，锚入位置按各自当前所在位置', false);
 }
@@ -2320,6 +2354,7 @@ function confirmItemBinding(skip) {
     const ids = [];
     if (document.getElementById('bindSeal')?.checked && seal.carried) ids.push('seal');
     if (document.getElementById('bindKey')?.checked && keyItem.carried) ids.push('key');
+    if (document.getElementById('bindPot')?.checked && potItem.carried) ids.push('pot');
     seal.boundIds = ids;
   }
   triggerReturnMark();
@@ -2517,7 +2552,8 @@ const meteor = {
   done: false,
 };
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
-const echoItems = { seal: null, key: null };
+const potItem = { carried: false, mesh: null, parked: null, hand: null };
+const echoItems = { seal: null, key: null, pot: null };
 const nuke = {
   code: String(Math.floor(Math.random() * 1000000)).padStart(6, '0'),
   armed: false,
@@ -2661,12 +2697,12 @@ function placeWorldProps() {
     shell.raycast = () => {};
     markSolid(shell);
     const lidPivot = new THREE.Group();
-    lidPivot.position.set(0, 0.5, -0.4);
+    lidPivot.position.set(0, 0.5, -0.41);
     const glass = new THREE.Mesh(
-      new THREE.BoxGeometry(1.9, 0.06, 0.78),
+      new THREE.BoxGeometry(1.9, 0.06, 0.8),
       new THREE.MeshLambertMaterial({ color: 0x8fd0e8, transparent: true, opacity: 0.45 }),
     );
-    glass.position.set(0, 0.03, 0.39);
+    glass.position.set(0, 0.03, 0.4);
     glass.raycast = () => {};
     markSolid(glass);
     lidPivot.add(glass);
@@ -2680,6 +2716,16 @@ function placeWorldProps() {
     pod.position.set(spot.x, 5, spot.z);
     reality.floorGroups[1].add(pod);
   }
+
+  const pot = makePotModel();
+  pot.position.set(12.5, 5.15, 12.5);
+  const potPick = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), pickMat);
+  potPick.userData = { type: 'pot' };
+  markVisual(potPick);
+  pot.add(potPick);
+  pickList.push(potPick);
+  reality.floorGroups[1].add(pot);
+  potItem.mesh = pot;
 
   for (const floor of [1, 2]) {
     for (const cell of cells()) {
@@ -2841,8 +2887,7 @@ function shiftBoundItems(toKind) {
   if (!ids.length || !reality || !anchor) return;
   updatePairs();
   for (const id of ids) {
-    const carried = id === 'seal' ? seal.carried : keyItem.carried;
-    if (carried) continue;
+    if (itemCarried(id)) continue;
     moveFreeItem(id, toKind);
   }
 }
@@ -2886,12 +2931,24 @@ function parseAreaLabel(label) {
 function ensureItemEcho(id) {
   if (!anchor) return null;
   if (echoItems[id]) return echoItems[id];
-  const group = id === 'seal' ? buildInkSeal() : makeKeyModel();
+  const group = id === 'seal' ? buildInkSeal() : id === 'key' ? makeKeyModel() : makePotModel();
   group.traverse((obj) => {
     if (obj.isMesh) obj.raycast = () => {};
   });
   anchor.root.add(group);
   echoItems[id] = group;
+  return group;
+}
+
+function makePotModel() {
+  const group = new THREE.Group();
+  const ball = new THREE.Mesh(
+    new THREE.SphereGeometry(0.15, 28, 18),
+    new THREE.MeshStandardMaterial({ color: 0xb7c2cc, metalness: 0.92, roughness: 0.28 }),
+  );
+  ball.raycast = () => {};
+  markSolid(ball);
+  group.add(ball);
   return group;
 }
 
@@ -2911,7 +2968,7 @@ function makeKeyModel() {
 function placeReplayItems() {
   if (!seal.live || !anchor || !seal.phase) return;
   const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.triggerAt));
-  for (const id of ['seal', 'key']) {
+  for (const id of ['seal', 'key', 'pot']) {
     const pose = state.items?.[id];
     const echo = ensureItemEcho(id);
     if (!echo) continue;
@@ -2921,9 +2978,9 @@ function placeReplayItems() {
     }
     echo.visible = true;
     if (pose.carried && seal.echo?.userData?.pivots) {
-      const arm = id === 'seal' ? seal.echo.userData.pivots.armR : seal.echo.userData.pivots.armL;
+      const arm = id === 'key' ? seal.echo.userData.pivots.armL : seal.echo.userData.pivots.armR;
       if (echo.parent !== arm) arm.add(echo);
-      echo.position.set(0, -0.4, 0.06);
+      echo.position.set(id === 'pot' ? 0.2 : 0, -0.4, 0.06);
       echo.rotation.set(0, 0, 0);
     } else {
       if (echo.parent !== anchor.root) anchor.root.add(echo);
@@ -2974,10 +3031,13 @@ function cutMaterial(color, kind) {
         float c = sdBox(p - vec3(0.11, -0.016, 0.0), vec3(0.01, 0.014, 0.006));
         return min(a, min(b, c));
       }
+      float sphereSdf(vec3 p) {
+        return length(p) - 0.15;
+      }
       void main() {
         if (active > 0.5) {
           vec3 local = (pastInv * vec4(vCutWorld, 1.0)).xyz;
-          float dist = ${kind === 'key' ? 'keySdf(local)' : 'sealSdf(local)'};
+          float dist = ${kind === 'key' ? 'keySdf(local)' : kind === 'pot' ? 'sphereSdf(local)' : 'sealSdf(local)'};
           if (dist < 0.0) discard;
         }
         gl_FragColor = vec4(color, 1.0);
@@ -2999,10 +3059,10 @@ function rememberMaterial(mesh, kind) {
 function applyAnnihilation() {
   const live = seal.phase === 'in' || seal.phase === 'prep-out';
   if (anchor) anchor.root.updateMatrixWorld(true);
-  for (const id of ['seal', 'key']) {
+  for (const id of ['seal', 'key', 'pot']) {
     const echo = echoItems[id];
-    const carried = id === 'seal' ? seal.carried : keyItem.carried;
-    const real = carried ? (id === 'seal' ? seal.hand : keyItem.hand) : itemMesh(id);
+    const carried = itemCarried(id);
+    const real = carried ? handMesh(id) : itemMesh(id);
     const inAnchor = carried ? walker?.building === anchor : meshInBuilding(real, anchor);
     const bound = (seal.boundIds || []).includes(id) && inAnchor;
     if (!real) continue;
@@ -3055,6 +3115,21 @@ function syncHandItems() {
     keyItem.hand.visible = true;
   } else {
     keyItem.hand.visible = false;
+  }
+  if (!potItem.hand) {
+    potItem.hand = makePotModel();
+    potItem.hand.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.raycast = () => {};
+      obj.userData.handItem = true;
+    });
+    potItem.hand.position.set(0.12, -0.42, 0.08);
+  }
+  if (potItem.carried) {
+    if (potItem.hand.parent !== arms.armR) arms.armR.add(potItem.hand);
+    potItem.hand.visible = true;
+  } else {
+    potItem.hand.visible = false;
   }
 }
 
@@ -3120,13 +3195,24 @@ function syncHoverItems() {
     const spot = hoverPoint(label);
     keyItem.carried = false;
     keyItem.parked = label;
+    reality.floorGroups[0].add(keyItem.mesh);
     keyItem.mesh.visible = true;
     keyItem.mesh.position.set(spot.x, spot.y, spot.z);
     setStatus('钥匙停在悬浮台上方');
   }
+  if (potItem.carried && pad && potItem.parked !== label) {
+    const spot = hoverPoint(label);
+    potItem.carried = false;
+    potItem.parked = label;
+    reality.floorGroups[0].add(potItem.mesh);
+    potItem.mesh.visible = true;
+    potItem.mesh.position.set(spot.x, spot.y, spot.z);
+    setStatus('透析壶是金属的，放上悬浮台后停在房间中央');
+  }
   if (!pad) {
     if (seal.carried) seal.parked = null;
     if (keyItem.carried) keyItem.parked = null;
+    if (potItem.carried) potItem.parked = null;
   }
 }
 

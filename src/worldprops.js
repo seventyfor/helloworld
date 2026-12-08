@@ -52,7 +52,7 @@ export function hoverPoint(label) {
 }
 
 export const BODY_KG = 90;
-export const ITEM_KG = { seal: 0.1, key: 0.2 };
+export const ITEM_KG = { seal: 0.1, key: 0.2, pot: 1 };
 
 export function canCarry(carried, id) {
   const weight = ITEM_KG[id];
