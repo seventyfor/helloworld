@@ -1,0 +1,87 @@
+export const SIGNAL_START = 8 * 3600 + 1;
+export const SIGNAL_PERIOD = 48 * 3600;
+export const DOOR_HOLD = 10 * 60;
+
+export const DOLLS = [
+  { id: 'bolchi', name: 'Bolchi', room: '2-4', hair: 0xb5b5b5, coat: 0x4a3428, shirt: 0x4a3428, pants: 0x2c3a55, hairLong: false },
+  { id: 'cecilia', name: 'Cecilia', room: '2-2', hair: 0xf4f4f4, coat: 0xf7f7f7, shirt: 0xf7f7f7, pants: 0xe4e4e4, hairLong: true },
+  { id: 'deepak', name: 'Deepak', room: '2-5', hair: 0x1a1a1a, coat: 0xf4f4f4, shirt: 0xf4f4f4, pants: 0x161616, hairLong: false },
+  { id: 'echo', name: 'Echo', room: '2-6', hair: 0x111111, coat: 0x1a1a1a, shirt: 0x1a1a1a, pants: 0x243044, hairLong: true },
+  { id: 'fina', name: 'Fina', room: '2-7', hair: 0x6b4423, coat: 0x141414, shirt: 0xf4f4f4, pants: 0x141414, hairLong: false },
+];
+
+const ALWAYS_OPEN = new Set(['1-1', '1-4', '1-7', '2-5']);
+const ALWAYS_LOCKED = new Set(['2-1', '2-3', '3-1', '3-3', '3-4', '3-5', '3-6', '3-7']);
+const DOLL_DOOR = { '2-2': 'cecilia', '2-4': 'bolchi', '2-6': 'echo', '2-7': 'fina' };
+
+export function lastSignalAt(seconds) {
+  if (seconds + 1e-9 < SIGNAL_START) return null;
+  const n = Math.floor((seconds - SIGNAL_START) / SIGNAL_PERIOD + 1e-9);
+  return SIGNAL_START + n * SIGNAL_PERIOD;
+}
+
+// 1-3 closes at each midnight and stays shut until the next 08:00:01 signal.
+export function door13Open(seconds) {
+  const signal = lastSignalAt(seconds);
+  if (signal == null) return false;
+  const midnight = Math.floor(seconds / 86400) * 86400;
+  return signal >= midnight;
+}
+
+export function dollById(id) {
+  return DOLLS.find((doll) => doll.id === id) || DOLLS[0];
+}
+
+// Tick: what open state the door should be forced to. null means leave it.
+export function forcedOpen(id, ctx) {
+  if (ALWAYS_OPEN.has(id)) return true;
+  if (ALWAYS_LOCKED.has(id)) return false;
+  if (id === '1-3') return door13Open(ctx.seconds);
+  if (id === '1-5' && !ctx.metalOn15) return false;
+  if (id === '1-6' && ctx.used16 && ctx.open16At != null && ctx.seconds - ctx.open16At >= DOOR_HOLD) return false;
+  if (id === '3-2' && ctx.open32At != null && ctx.seconds - ctx.open32At >= DOOR_HOLD) return false;
+  if (DOLL_DOOR[id] && ctx.open && ctx.doll !== DOLL_DOOR[id]) return false;
+  if (DOLL_DOOR[id] && ctx.open && !ctx.dollInRoom) return false;
+  return null;
+}
+
+// Player tries to open or close. Returns whether the click is allowed.
+export function canToggleDoor(id, open, ctx) {
+  if (ALWAYS_OPEN.has(id)) return { ok: false, message: `${id} 常开，不会关闭` };
+  if (ALWAYS_LOCKED.has(id)) return { ok: false, message: `${id} 锁着` };
+  if (id === '1-3') return { ok: false, message: door13Open(ctx.seconds) ? '1-3 要等零点后才会自动关闭' : '1-3 等陨石下次 08:00:01 的信号才会打开' };
+  if (id === '1-5' && open && !ctx.metalOn15) return { ok: false, message: '1-5 悬浮台上没有金属物品，防盗锁已锁上' };
+  if (id === '1-6') {
+    if (ctx.used16 && !ctx.open) {
+      return { ok: false, message: ctx.side === 'in' ? '1-6 已锁死，从内侧无法打开' : '1-6 只能开启一次，已经锁死' };
+    }
+    if (open && ctx.used16) return { ok: false, message: '1-6 只能开启一次' };
+  }
+  if (id === '3-2' && open) {
+    if (ctx.keyGone || !ctx.holdingKey) return { ok: false, message: '3-2 内外都要钥匙，钥匙用过一次就会消失' };
+    return { ok: true, message: '钥匙打开了 3-2，钥匙消失了。十分钟后自动关闭', consumeKey: true };
+  }
+  const owner = DOLL_DOOR[id];
+  if (owner && open && ctx.doll !== owner) {
+    const doll = DOLLS.find((item) => item.id === owner);
+    return { ok: false, message: `${id} 只认 ${doll.name}，其他人打不开` };
+  }
+  if (id === '1-6' && open) return { ok: true, message: '1-6 打开了。十分钟后关闭并锁死，内侧再也打不开', use16: true };
+  return { ok: true, message: '' };
+}
+
+export function segmentHitsSphere(ax, ay, az, bx, by, bz, cx, cy, cz, radius) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const acx = cx - ax;
+  const acy = cy - ay;
+  const acz = cz - az;
+  const ab2 = abx * abx + aby * aby + abz * abz || 1;
+  let t = (acx * abx + acy * aby + acz * abz) / ab2;
+  t = Math.max(0, Math.min(1, t));
+  const dx = ax + abx * t - cx;
+  const dy = ay + aby * t - cy;
+  const dz = az + abz * t - cz;
+  return dx * dx + dy * dy + dz * dz <= radius * radius;
+}

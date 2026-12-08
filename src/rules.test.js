@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { canToggleDoor, door13Open, forcedOpen, lastSignalAt, segmentHitsSphere } from './rules.js';
+
+test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
+  assert.equal(lastSignalAt(8 * 3600), null);
+  assert.equal(lastSignalAt(8 * 3600 + 1), 8 * 3600 + 1);
+  assert.equal(lastSignalAt(8 * 3600 + 1 + 48 * 3600), 8 * 3600 + 1 + 48 * 3600);
+  assert.equal(door13Open(8 * 3600), false);
+  assert.equal(door13Open(8 * 3600 + 1), true);
+  assert.equal(door13Open(24 * 3600), false);
+  assert.equal(door13Open(8 * 3600 + 1 + 48 * 3600), true);
+});
+
+test('floor doors follow who may open them', () => {
+  assert.equal(forcedOpen('1-1', {}), true);
+  assert.equal(forcedOpen('3-7', {}), false);
+  assert.equal(forcedOpen('2-5', {}), true);
+  assert.equal(canToggleDoor('1-5', true, { metalOn15: false }).ok, false);
+  assert.equal(canToggleDoor('1-5', true, { metalOn15: true }).ok, true);
+  assert.equal(canToggleDoor('2-4', true, { doll: 'cecilia' }).ok, false);
+  assert.equal(canToggleDoor('2-4', true, { doll: 'bolchi' }).ok, true);
+  const key = canToggleDoor('3-2', true, { holdingKey: true, keyGone: false });
+  assert.equal(key.consumeKey, true);
+  assert.equal(canToggleDoor('3-2', true, { holdingKey: false, keyGone: true }).ok, false);
+  assert.equal(canToggleDoor('1-6', true, { used16: true, open: false, side: 'in' }).message.includes('内侧'), true);
+});
+
+test('a barrier film blocks a sight line that crosses it', () => {
+  assert.equal(segmentHitsSphere(0, 1, 0, 0, 1, 4, 0, 1, 2, 0.5), true);
+  assert.equal(segmentHitsSphere(0, 1, 0, 0, 1, 4, 3, 1, 2, 0.5), false);
+});

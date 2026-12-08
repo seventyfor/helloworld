@@ -25,6 +25,9 @@ import {
 import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
+import {
+  DOLLS, canToggleDoor, dollById, forcedOpen, segmentHitsSphere,
+} from './rules.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -1264,11 +1267,90 @@ function setDoorOpen(door, open) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
     btn.classList.toggle('open', open);
   }
-  if (changed && door.building?.kind === 'real') recordSeal({ type: 'door', id: door.id, open });
+  if (changed && door.building?.kind === 'real' && !doorState.forcing) recordSeal({ type: 'door', id: door.id, open });
   if (door.special) {
     alignReality();
     refreshStateButtons();
   }
+}
+
+function doorContext(door) {
+  return {
+    seconds: sealNowSeconds(),
+    doll: currentDoll,
+    side: walker && walkerCellLabel() === door.id ? 'in' : 'out',
+    metalOn15: metalNearPad('1-5'),
+    keyGone: doorState.keyGone,
+    holdingKey: !!keyItem.carried && !doorState.keyGone,
+    used16: doorState.used16 || doorState.open16At != null,
+    open: door.open,
+    open16At: doorState.open16At,
+    open32At: doorState.open32At,
+    dollInRoom: !!(walker && walkerCellLabel() === door.id),
+  };
+}
+
+function metalNearPad(label) {
+  const pad = hoverPoint(label);
+  if (!pad) return false;
+  const near = (mesh, skip) => {
+    if (!mesh || skip || mesh.visible === false) return false;
+    const dx = mesh.position.x - pad.x;
+    const dz = mesh.position.z - pad.z;
+    return dx * dx + dz * dz <= HOVER_RADIUS * HOVER_RADIUS && mesh.position.y < 5;
+  };
+  if (near(seal.token, seal.carried)) return true;
+  if (near(keyItem.mesh, keyItem.carried || doorState.keyGone)) return true;
+  if (near(potItem.mesh, potItem.carried)) return true;
+  if (near(nuke.core, nuke.carried || nuke.seated)) return true;
+  if (near(nuke.group, false)) return true;
+  return barriers.some((barrier) => barrier.form === 'ball' && near(barrier.mesh, barrier.carried || barrier.trapped));
+}
+
+function consumeKey() {
+  doorState.keyGone = true;
+  keyItem.carried = false;
+  if (keyItem.mesh) {
+    keyItem.mesh.visible = false;
+    keyItem.mesh.position.set(0, -20, 0);
+  }
+}
+
+function tryPlayerDoor(door) {
+  if (!door || door.building?.kind !== 'real') {
+    setStatus('在锚定建筑里不能改变门');
+    return;
+  }
+  const decision = canToggleDoor(door.id, !door.open, doorContext(door));
+  if (!decision.ok) {
+    setStatus(decision.message);
+    return;
+  }
+  if (decision.consumeKey) consumeKey();
+  if (decision.use16) doorState.open16At = sealNowSeconds();
+  if (door.id === '3-2' && decision.consumeKey) doorState.open32At = sealNowSeconds();
+  setDoorOpen(door, !door.open);
+  setStatus(decision.message || `${door.id} 房门已${door.open ? '打开' : '关闭'}`);
+}
+
+function applyDoorPolicy() {
+  if (!reality) return;
+  const seconds = sealNowSeconds();
+  doorState.forcing = true;
+  for (const door of reality.doors) {
+    if (seal.phase && door.building?.kind === 'anchor') continue;
+    const ctx = doorContext(door);
+    const forced = forcedOpen(door.id, ctx);
+    if (forced == null || forced === door.open) continue;
+    setDoorOpen(door, forced);
+  }
+  if (anchor && !seal.phase) {
+    for (const door of reality.doors) {
+      const copy = anchor.doors.find((item) => item.id === door.id);
+      if (copy && copy.open !== door.open && !copy.special) setDoorOpen(copy, door.open);
+    }
+  }
+  doorState.forcing = false;
 }
 
 function setArrowEast(door, east) {
@@ -1376,8 +1458,11 @@ function buildDoorsAndLabels(makeButtons) {
         btn.className = `door-btn${door.special ? ' special' : ''}`;
         btn.textContent = `${door.id} 关`;
         btn.addEventListener('click', () => {
-          setDoorOpen(door, !door.open);
-          setStatus(`${buildingName(door.building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
+          if (door.building?.kind === 'real') tryPlayerDoor(door);
+          else {
+            setDoorOpen(door, !door.open);
+            setStatus(`${buildingName(door.building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
+          }
         });
         door.button = btn;
         row.appendChild(btn);
@@ -1854,6 +1939,10 @@ function activatePick(result) {
       return;
     }
     if (type === 'key') {
+      if (doorState.keyGone) {
+        setStatus('这把钥匙已经用掉，彻底消失了');
+        return;
+      }
       if (keyItem.carried) return;
       if (!canCarry(carriedIds(), 'key')) {
         setStatus(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
@@ -1887,21 +1976,14 @@ function activatePick(result) {
     }
     if (type === 'terminal') {
       const data = chosen.object.userData;
-      if (docItem.carried && (data.floor === 2 || data.floor === 3)) {
+      const live = `各终端连通。现实陨石当前累计破译 ${formatDuration(meteor.progress)}${decipherReady(meteor.progress) ? '，已超过四小时' : ''}`;
+      if (docItem.carried) {
         docItem.carried = false;
         if (docItem.page && docItem.page !== data.page) docItem.page.visible = false;
         data.page.visible = true;
         docItem.page = data.page;
         paintDecipherSheet(data.page, meteor.progress);
-        const done = decipherReady(meteor.progress);
-        setStatus(done
-          ? `破译文档已存入 ${data.floor} 楼终端，累计 ${formatDuration(meteor.progress)}，陨石破译成功`
-          : `破译文档已存入 ${data.floor} 楼终端，累计 ${formatDuration(meteor.progress)}，未满四小时`);
-        return;
-      }
-      if (data.page?.visible && data.page.userData.seconds != null) {
-        const seconds = data.page.userData.seconds;
-        setStatus(`终端记录 ${formatDuration(seconds)}${decipherReady(seconds) ? '，陨石破译成功' : '，未满四小时'}`);
+        setStatus(`${live}。文档已存入这台终端`);
         return;
       }
       const pad = document.getElementById('codePad');
@@ -1911,7 +1993,7 @@ function activatePick(result) {
         pad.hidden = false;
         entry.focus();
       }
-      setStatus(nuke.armed ? '核弹已激活' : '输入终端密钥');
+      setStatus(`${live}。${nuke.armed ? '核弹已激活' : '也可在这里输入终端密钥'}`);
       return;
     }
     if (type === 'hatch') {
@@ -1947,13 +2029,15 @@ function activatePick(result) {
       return;
     }
     if (type === 'door') {
-      const door = chosen.object.userData.door;
-      if (walker && (walker.building?.kind === 'anchor' || door.building?.kind === 'anchor')) {
-        setStatus('在锚定建筑里不能改变门');
-        return;
-      }
-      setDoorOpen(door, !door.open);
-      setStatus(`${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
+      tryPlayerDoor(chosen.object.userData.door);
+      return;
+    }
+    if (type === 'barrier') {
+      takeBarrier(chosen.object.userData.barrier);
+      return;
+    }
+    if (type === 'barrier-film') {
+      recoverBarrier(chosen.object.userData.barrier);
       return;
     }
     if (type === 'marker') {
@@ -2002,12 +2086,12 @@ function flatTex(color) {
   });
 }
 
-function makeWalkerFigure() {
+function makeWalkerFigure(look = dollById(currentDoll)) {
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xe0b48a });
-  const hairMat = new THREE.MeshLambertMaterial({ color: 0x4a3428 });
-  const shirtMat = new THREE.MeshLambertMaterial({ color: 0x3d7ec9 });
-  const shirtBackMat = new THREE.MeshLambertMaterial({ color: 0x2a568c });
-  const pantsMat = new THREE.MeshLambertMaterial({ color: 0x3a3a6e });
+  const hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
+  const shirtMat = new THREE.MeshLambertMaterial({ color: look.shirt });
+  const shirtBackMat = new THREE.MeshLambertMaterial({ color: look.coat });
+  const pantsMat = new THREE.MeshLambertMaterial({ color: look.pants });
   const faceMap = canvasTex((ctx) => {
     ctx.fillStyle = '#e0b48a';
     ctx.fillRect(0, 0, 64, 64);
@@ -2057,6 +2141,8 @@ function makeWalkerFigure() {
   addBox(0.20, 0.20, 0.20, 0, 0.90, 0, skinMat);
   addBox(0.21, 0.06, 0.21, 0, 0.97, 0, hairMat);
   addBox(0.21, 0.20, 0.02, 0, 0.88, -0.11, hairMat);
+  const longHair = addBox(0.16, 0.46, 0.05, 0, 0.58, -0.11, hairMat);
+  longHair.visible = !!look.hairLong;
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), faceMat);
   face.position.set(0, 0.88, 0.11);
   face.raycast = () => {};
@@ -2093,7 +2179,7 @@ function makeWalkerFigure() {
   group.add(warn);
   group.userData.warn = warn;
   group.userData.pivots = { legL, legR, armL, armR };
-  group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat };
+  group.userData.clothes = { shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, longHair };
   group.visible = false;
   return group;
 }
@@ -2109,10 +2195,12 @@ function showHeadWarning(text) {
 function applyWalkerOutfit() {
   const clothes = walker?.group?.userData?.clothes;
   if (!clothes) return;
-  const inAnchor = walker.building?.kind === 'anchor';
-  clothes.shirt.color.set(inAnchor ? 0xd06a32 : 0x3d7ec9);
-  clothes.shirtBack.color.set(inAnchor ? 0x8a3e1c : 0x2a568c);
-  clothes.pants.color.set(inAnchor ? 0x6b3a4a : 0x3a3a6e);
+  const look = dollById(currentDoll);
+  clothes.shirt.color.set(look.shirt);
+  clothes.shirtBack.color.set(look.coat);
+  clothes.pants.color.set(look.pants);
+  clothes.hair?.color.set(look.hair);
+  if (clothes.longHair) clothes.longHair.visible = !!look.hairLong;
 }
 
 function sealNowSeconds() {
@@ -2190,7 +2278,9 @@ function captureSealSnapshot() {
 const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke'];
 
 function carriedIds() {
-  return CARRIED_IDS.filter((id) => itemCarried(id));
+  const ids = CARRIED_IDS.filter((id) => itemCarried(id));
+  for (const barrier of barriers) if (barrier.carried) ids.push('barrier');
+  return ids;
 }
 
 function itemMesh(id) {
@@ -2669,6 +2759,9 @@ const meteor = {
   last: null,
   active: false,
 };
+let currentDoll = 'bolchi';
+const doorState = { used16: false, open16At: null, open32At: null, keyGone: false };
+const barriers = [];
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
 const potItem = { carried: false, mesh: null, parked: null, hand: null };
 const echoItems = { seal: null, key: null, pot: null, nuke: null };
@@ -2874,6 +2967,7 @@ function placeWorldProps() {
 }
 placeWorldProps();
 placeNuke();
+placeBarriers();
 initItemSolids();
 
 function makeNukeModel(forWorld) {
@@ -2983,6 +3077,199 @@ function placeNuke() {
   nuke.core = group.userData.coreGroup;
   nuke.seated = true;
   nuke.split = false;
+}
+
+function barrierHosts() {
+  const list = [];
+  if (nuke.group) list.push({ id: 'nuke-shell', group: nuke.group, radius: NUKE_SHELL_R + 0.08, localY: 0 });
+  if (meteor.stone) list.push({ id: 'meteor', group: meteor.stone, radius: 0.78, localY: 0.61 });
+  if (seal.token && !seal.carried) list.push({ id: 'seal', group: seal.token, radius: 0.22, localY: 0 });
+  if (keyItem.mesh && !keyItem.carried && !doorState.keyGone) list.push({ id: 'key', group: keyItem.mesh, radius: 0.16, localY: 0 });
+  if (potItem.mesh && !potItem.carried) list.push({ id: 'pot', group: potItem.mesh, radius: 0.22, localY: 0 });
+  if (nuke.core && !nuke.carried && !nuke.seated) list.push({ id: 'nuke-core', group: nuke.core, radius: 0.18, localY: 0 });
+  return list;
+}
+
+function makeBarrierRecord() {
+  const mesh = new THREE.Group();
+  const ball = new THREE.Mesh(
+    new THREE.SphereGeometry(0.06, 18, 12),
+    new THREE.MeshLambertMaterial({ color: 0x0a0a0a }),
+  );
+  ball.raycast = () => {};
+  markSolid(ball);
+  const pick = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), pickMat);
+  pick.userData = { type: 'barrier' };
+  markVisual(pick);
+  mesh.add(ball, pick);
+  pickList.push(pick);
+  const film = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 28, 16),
+    new THREE.MeshLambertMaterial({ color: 0x070707, side: THREE.DoubleSide }),
+  );
+  film.userData.blocksSight = true;
+  sightMeshes.push(film);
+  const filmPick = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), pickMat);
+  filmPick.userData = { type: 'barrier-film' };
+  markVisual(filmPick);
+  film.add(filmPick);
+  pickList.push(filmPick);
+  film.visible = false;
+  const record = { mesh, film, pick, filmPick, form: 'ball', host: null, carried: false, trapped: false, radius: 0.06 };
+  pick.userData.barrier = record;
+  filmPick.userData.barrier = record;
+  return record;
+}
+
+function showBarrierForm(barrier) {
+  barrier.mesh.visible = barrier.form === 'ball' && !barrier.carried;
+  barrier.film.visible = barrier.form === 'film';
+}
+
+function coatHost(barrier, host, quiet) {
+  const existing = barriers.find((item) => item !== barrier && item.form === 'film' && item.host === host.id);
+  if (existing) {
+    existing.form = 'ball';
+    existing.trapped = true;
+    existing.host = host.id;
+    host.group.add(existing.mesh);
+    existing.mesh.position.set(0.1, (host.localY || 0) + 0.08, 0.08);
+    showBarrierForm(existing);
+    if (!quiet) setStatus('内层屏障收回成小球，外层黑膜把小球和物体一起包住');
+  } else if (!quiet) {
+    setStatus('屏障贴在物体表面，变成双向隔绝的不透明黑膜');
+  }
+  barrier.form = 'film';
+  barrier.host = host.id;
+  barrier.trapped = false;
+  barrier.carried = false;
+  barrier.radius = host.radius;
+  host.group.add(barrier.film);
+  barrier.film.position.set(0, host.localY || 0, 0);
+  barrier.film.scale.setScalar(host.radius);
+  showBarrierForm(barrier);
+}
+
+function nearestHost(x, y, z) {
+  let best = null;
+  let bestDist = 1.15;
+  for (const host of barrierHosts()) {
+    const dx = host.group.position.x - x;
+    const dy = host.group.position.y + (host.localY || 0) - y;
+    const dz = host.group.position.z - z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < bestDist) {
+      best = host;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function takeBarrier(barrier) {
+  if (!barrier || barrier.form !== 'ball') return;
+  if (barrier.trapped) {
+    setStatus('这颗屏障小球被外层黑膜盖住了');
+    return;
+  }
+  if (barrier.carried) {
+    dropBarrier(barrier);
+    return;
+  }
+  if (!canCarry(carriedIds(), 'barrier')) {
+    setStatus(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+    return;
+  }
+  barrier.carried = true;
+  barrier.mesh.visible = false;
+  setStatus('已拿起屏障小球（0.5 千克）。扔到物体上会贴成黑膜');
+}
+
+function dropBarrier(barrier) {
+  if (!walker) return;
+  const forward = lookLocal(walker.yaw, 0);
+  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const x = walker.pos.x + forward.x * 0.75;
+  const z = walker.pos.z + forward.z * 0.75;
+  const y = floor * FLOOR_H + 0.08;
+  barrier.carried = false;
+  const host = nearestHost(x, y, z);
+  if (host) {
+    coatHost(barrier, host, false);
+    return;
+  }
+  barrier.form = 'ball';
+  barrier.host = null;
+  barrier.trapped = false;
+  walker.building.floorGroups[floor].add(barrier.mesh);
+  barrier.mesh.position.set(x, y, z);
+  showBarrierForm(barrier);
+  setStatus('屏障小球已放下');
+}
+
+function recoverBarrier(barrier) {
+  if (!barrier || barrier.form !== 'film' || !walker || !barrier.film) return;
+  const center = new THREE.Vector3();
+  barrier.film.getWorldPosition(center);
+  const body = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z).applyMatrix4(walker.building.root.matrixWorld);
+  const dist = body.distanceTo(center);
+  if (Math.abs(dist - barrier.radius) > 0.5) {
+    setStatus('要碰到黑膜表面，屏障才会收回成小球');
+    return;
+  }
+  const hostId = barrier.host;
+  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  barrier.form = 'ball';
+  barrier.host = null;
+  barrier.trapped = false;
+  barrier.radius = 0.06;
+  barrier.film.visible = false;
+  if (barrier.film.parent) barrier.film.parent.remove(barrier.film);
+  walker.building.floorGroups[floor].add(barrier.mesh);
+  barrier.mesh.position.set(walker.pos.x + 0.45, floor * FLOOR_H + 0.08, walker.pos.z);
+  showBarrierForm(barrier);
+  for (const inner of barriers) {
+    if (!inner.trapped || inner.host !== hostId) continue;
+    inner.trapped = false;
+    inner.host = null;
+    walker.building.floorGroups[floor].add(inner.mesh);
+    inner.mesh.position.set(walker.pos.x + 0.75, floor * FLOOR_H + 0.08, walker.pos.z);
+    showBarrierForm(inner);
+  }
+  setStatus('黑膜已收回成屏障小球');
+}
+
+function placeBarriers() {
+  const loose = makeBarrierRecord();
+  loose.mesh.position.set(7.5, 10.08, 2.5);
+  reality.floorGroups[2].add(loose.mesh);
+  barriers.push(loose);
+  const wrap = makeBarrierRecord();
+  barriers.push(wrap);
+  coatHost(wrap, barrierHosts().find((host) => host.id === 'nuke-shell'), true);
+}
+
+function barrierBlocksPoint(eye, point) {
+  for (const barrier of barriers) {
+    if (barrier.form !== 'film' || !barrier.film) continue;
+    const center = new THREE.Vector3();
+    barrier.film.getWorldPosition(center);
+    if (segmentHitsSphere(eye.x, eye.y, eye.z, point.x, point.y, point.z, center.x, center.y, center.z, barrier.radius * 0.98)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function playerShielded() {
+  if (!walker) return false;
+  const body = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z).applyMatrix4(walker.building.root.matrixWorld);
+  return barriers.some((barrier) => {
+    if (barrier.form !== 'film' || !barrier.film) return false;
+    const center = new THREE.Vector3();
+    barrier.film.getWorldPosition(center);
+    return body.distanceTo(center) < barrier.radius - 0.05;
+  });
 }
 
 function submitNukeCode() {
@@ -3592,6 +3879,7 @@ function meteorSurfacePoints(stone, count = 10) {
 
 function meteorInSight() {
   if (!walker) return false;
+  if (barriers.some((barrier) => barrier.form === 'film' && barrier.host === 'meteor')) return false;
   const root = walker.building?.root;
   if (!root) return false;
   root.updateWorldMatrix(true, false);
@@ -3603,6 +3891,7 @@ function meteorInSight() {
     if (!entry.stone || !isShown(entry.stone)) continue;
     for (const point of meteorSurfacePoints(entry.stone)) {
       if (!lookingAtPoint(eye.toArray(), look.toArray(), point.toArray())) continue;
+      if (barrierBlocksPoint(eye, point)) continue;
       const dir = point.clone().sub(eye);
       const dist = dir.length();
       if (dist < 0.2) return true;
@@ -3654,7 +3943,9 @@ function updateMeteorAndDecipher() {
 }
 
 function updateRadiationMark() {
-  const on = !!(walker && walker.building === reality && strongRadiation(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5));
+  const meteorCovered = barriers.some((barrier) => barrier.form === 'film' && barrier.host === 'meteor');
+  const on = !!(walker && walker.building === reality && !meteorCovered && !playerShielded()
+    && strongRadiation(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5));
   const badge = document.getElementById('radBadge');
   if (badge) badge.hidden = !on;
   const mark = walker?.group?.userData?.rad;
@@ -3674,6 +3965,7 @@ function updateSealHud() {
   updateMeteorAndDecipher();
   updateRadiationMark();
   syncHandItems();
+  applyDoorPolicy();
   placeReplayItems();
   applyAnnihilation();
   updateNukeBroadcast();
@@ -3845,10 +4137,42 @@ function syncWalkerCamera() {
   const eye = eyeLocal.applyMatrix4(root.matrixWorld);
   const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
   const worldUp = lookUpLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
+  if (walker.wakeUntil && performance.now() < walker.wakeUntil) {
+    const k = (walker.wakeUntil - performance.now()) / 1400;
+    eye.y += Math.sin(k * 48) * 0.04 * k;
+    worldDir.applyAxisAngle(worldUp, Math.sin(k * 32) * 0.08 * k);
+  }
   camera.position.copy(eye);
   camera.up.copy(worldUp);
   controls.target.copy(eye).add(worldDir);
   camera.lookAt(controls.target);
+}
+
+function switchDoll(id) {
+  const look = dollById(id);
+  currentDoll = look.id;
+  applyWalkerOutfit();
+  document.querySelectorAll('#dollBar button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.doll === look.id);
+  });
+  if (!walker) {
+    setStatus(`已选定 ${look.name}。进入平视后，切换人偶会在 ${look.room} 的休眠仓醒来`);
+    return;
+  }
+  const pods = {
+    '2-2': [10, 2.5, 0],
+    '2-4': [17.5, 12.5, Math.PI],
+    '2-5': [12.5, 12.5, Math.PI],
+    '2-6': [7.5, 12.5, Math.PI],
+    '2-7': [2.5, 12.5, Math.PI],
+  };
+  const pod = pods[look.room];
+  walker.pos.set(pod[0], 5, pod[1] + (look.room === '2-2' ? 0.85 : -0.85));
+  walker.yaw = pod[2];
+  walker.pitch = 0.25;
+  walker.view = 'first';
+  walker.wakeUntil = performance.now() + 1400;
+  setStatus(`${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
 }
 
 function enterWalker() {
@@ -4289,6 +4613,17 @@ function stepWalker(dt) {
       feet.z = METEOR_MESH.z + (dz / dist) * reach;
     }
   }
+  for (const barrier of barriers) {
+    if (barrier.form === 'film') {
+      const center = new THREE.Vector3();
+      barrier.film.getWorldPosition(center);
+      const body = new THREE.Vector3(feet.x, feet.y + 0.9, feet.z).applyMatrix4(walker.building.root.matrixWorld);
+      if (Math.abs(body.distanceTo(center) - barrier.radius) < 0.28) {
+        recoverBarrier(barrier);
+        break;
+      }
+    }
+  }
   syncHoverItems();
   sampleCarriedItems();
   updateMeteorAndDecipher();
@@ -4646,6 +4981,11 @@ function toggleDecipher() {
 }
 
 document.getElementById('decipherSkill').addEventListener('click', toggleDecipher);
+document.getElementById('dollBar').addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-doll]');
+  if (!btn) return;
+  switchDoll(btn.dataset.doll);
+});
 document.getElementById('sectionToggle').addEventListener('click', () => {
   if (section.on) {
     setSection(false);

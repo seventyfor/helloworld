@@ -561,7 +561,8 @@ body.walking #scalebar { bottom: 210px; }
 
 #clockSet,
 #clockSkip,
-#sectionTools {
+#sectionTools,
+#dollBar {
   pointer-events: auto;
 }
 
@@ -600,7 +601,8 @@ body.walking #scalebar { bottom: 210px; }
 }
 
 #clockSkip,
-#sectionTools {
+#sectionTools,
+#dollBar {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
