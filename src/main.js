@@ -12,8 +12,8 @@ import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTa
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
-  CLOCK_START, SEAL_CIRCLE, anchorMoment, facingArrow, formatClock, inGreenCircle,
-  nextSealPhase, reduceSealState, replayLocalT, sealPhaseAction, sealPhaseLabel,
+  CLOCK_START, anchorMoment, formatClock, nextSealPhase, reduceSealState, replayLocalT,
+  sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
 
 const THEME_COLORS = {
@@ -413,7 +413,6 @@ function addStoreyMarks(group, floor, y0) {
     if (i > 0) floors.add(i - 1);
     active.slabRecords.push({ mesh, floors });
   }
-  addControlCircle();
 }
 
 const visibleFloors = new Set([0, 1, 2]);
@@ -457,6 +456,9 @@ const seal = {
   events: [],
   lastSample: null,
   echo: null,
+  carried: false,
+  menuOpen: false,
+  token: null,
 };
 let applyingReplay = false;
 const SEAL_COLOR = { gray: 0x9aa3ab, green: 0x2f9e4f, red: 0xd64545 };
@@ -736,38 +738,6 @@ function makeEdgeLines(geometry, solidMat, dashMat) {
   return [solid, dash];
 }
 
-function addControlCircle() {
-  const { x, z, radius } = SEAL_CIRCLE;
-  const y = 0.03;
-  const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 40),
-    new THREE.MeshBasicMaterial({
-      color: 0x2f9e4f,
-      transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    }),
-  );
-  disc.rotation.x = -Math.PI / 2;
-  disc.position.set(x, y, z);
-  disc.raycast = () => {};
-  markSolid(disc);
-  active.floorGroups[0].add(disc);
-
-  const ringGeo = new THREE.BufferGeometry();
-  ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(makeCirclePositions(radius, 40), 3));
-  const ringMat = makeLineMat(0x2f9e4f, false, 2.2);
-  const ring = makeEdgeLines(ringGeo, ringMat, ringMat)[0];
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.set(x, y + 0.01, z);
-  markWire(ring);
-  active.floorGroups[0].add(ring);
-}
-
 function makeCirclePositions(radius, segments) {
   const out = [];
   for (let i = 0; i < segments; i += 1) {
@@ -983,6 +953,12 @@ function createDoor(floor, room, spec) {
     arrowMesh.renderOrder = 3;
     arrowMesh.raycast = () => {};
     markSolid(arrowMesh);
+    const arrowPick = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), pickMat);
+    arrowPick.position.z = -0.02;
+    arrowPick.userData = { type: 'arrow', door: record };
+    markVisual(arrowPick);
+    arrow.add(arrowPick);
+    pickList.push(arrowPick);
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xb7c0c8,
       side: THREE.DoubleSide,
@@ -1102,7 +1078,7 @@ function setBuildingColor(b, hex) {
 function dropBuildingPicks(b) {
   const drop = new Set();
   b.root.traverse((obj) => {
-    if (obj.userData && (obj.userData.type === 'door' || obj.userData.type === 'wheel' || obj.userData.type === 'marker')) {
+    if (obj.userData && (obj.userData.type === 'door' || obj.userData.type === 'wheel' || obj.userData.type === 'arrow' || obj.userData.type === 'marker')) {
       drop.add(obj);
     }
   });
@@ -1187,9 +1163,6 @@ function makeAnchor() {
 function rejectSealEdit(door) {
   if (applyingReplay || !door.special) return '';
   if (door.building?.kind === 'anchor' && seal.phase) return '锚定建筑正在重演过去，不能改变';
-  if (realMode && walker && !standingInCircle(walker.building)) {
-    return '走到走廊 1-II 的绿色圆圈上，才能改 1-2 密封门';
-  }
   return '';
 }
 
@@ -1251,14 +1224,11 @@ function paintChip(id, on, disabled) {
 function refreshStateButtons() {
   const realDoor = specialDoor(reality);
   const anchorDoor = specialDoor(anchor);
-  const gated = !!(realMode && walker);
-  const inCircle = !gated || standingInCircle(walker.building);
-  const realBlocked = gated && !inCircle;
-  const anchorBlocked = !anchorDoor || (gated && !inCircle) || !!seal.phase;
-  paintChip('realOut', !!realDoor && !realDoor.open, realBlocked);
-  paintChip('realIn', !!realDoor && realDoor.open, realBlocked);
-  paintChip('realUp', !!realDoor && !realDoor.arrowEast, realBlocked);
-  paintChip('realLock', !!realDoor && realDoor.arrowEast, realBlocked);
+  const anchorBlocked = !anchorDoor || !!seal.phase;
+  paintChip('realOut', !!realDoor && !realDoor.open, false);
+  paintChip('realIn', !!realDoor && realDoor.open, false);
+  paintChip('realUp', !!realDoor && !realDoor.arrowEast, false);
+  paintChip('realLock', !!realDoor && realDoor.arrowEast, false);
   paintChip('anchorOut', !!anchorDoor && !anchorDoor.open, anchorBlocked);
   paintChip('anchorIn', !!anchorDoor && anchorDoor.open, anchorBlocked);
   paintChip('anchorUp', !!anchorDoor && !anchorDoor.arrowEast, anchorBlocked);
@@ -1777,12 +1747,10 @@ function pickPointer(event) {
   }
   if (chosen && chosen.object.userData.type === 'door' && chosen.object.userData.door.special) {
     const door = chosen.object.userData.door;
+    const arrowHit = hits.find((h) => h.object.userData.type === 'arrow' && h.object.userData.door === door);
     const wheelHit = hits.find((h) => h.object.userData.type === 'wheel' && h.object.userData.door === door);
-    if (wheelHit && Math.abs(wheelHit.distance - chosen.distance) < 0.45) {
-      const center = new THREE.Vector3();
-      door.wheelPick.getWorldPosition(center);
-      if (wheelHit.point.distanceTo(center) < 0.62) chosen = wheelHit;
-    }
+    if (arrowHit && Math.abs(arrowHit.distance - chosen.distance) < 0.55) chosen = arrowHit;
+    else if (wheelHit && Math.abs(wheelHit.distance - chosen.distance) < 0.55) chosen = wheelHit;
   }
   return { chosen, roomHit };
 }
@@ -1791,14 +1759,22 @@ function activatePick(result) {
   const { chosen, roomHit } = result;
   if (chosen) {
     const { type } = chosen.object.userData;
-    if (type === 'wheel') {
+    if (type === 'seal') {
+      takeSeal();
+      return;
+    }
+    if (type === 'arrow' || type === 'wheel') {
       const door = chosen.object.userData.door;
+      if (type === 'wheel' && door.special && door.building?.kind === 'real') {
+        openSealChoices();
+        return;
+      }
       if (walker && (walker.building?.kind === 'anchor' || door.building?.kind === 'anchor')) {
-        setStatus('在锚定建筑里不能改变门和方向盘');
+        setStatus('在锚定建筑里不能改变门和箭头');
         return;
       }
       setArrowEast(door, !door.arrowEast);
-      setStatus(`${buildingName(door.building)}方向盘已${door.arrowEast ? '朝东（开）' : '向上（锁）'}，箭头保持贴合`);
+      setStatus(`${buildingName(door.building)}箭头已${door.arrowEast ? '朝东（开）' : '向上（锁）'}`);
       return;
     }
     if (type === 'door') {
@@ -1981,11 +1957,6 @@ function ensureSealClock() {
   seal.clockStartMs = performance.now();
 }
 
-function standingInCircle(building) {
-  if (!walker || !building || walker.building !== building) return false;
-  return inGreenCircle(walker.pos.x, walker.pos.z, walker.pos.y);
-}
-
 function recordSeal(event) {
   if (applyingReplay || !seal.branded) return;
   seal.events.push({ t: sealNowSeconds() - seal.brandAt, ...event });
@@ -2023,44 +1994,6 @@ function captureSealSnapshot() {
       pitch: walker.pitch,
     } : null,
   };
-}
-
-function arrowLocalFrame(door) {
-  door.building.root.updateWorldMatrix(true, true);
-  door.arrow.updateWorldMatrix(true, true);
-  const point = door.building.root.worldToLocal(door.arrow.getWorldPosition(new THREE.Vector3()));
-  const worldNormal = new THREE.Vector3(0, 0, -1)
-    .applyQuaternion(door.arrow.getWorldQuaternion(new THREE.Quaternion()));
-  const normal = worldNormal.transformDirection(door.building.root.matrixWorld.clone().invert());
-  return { point, normal };
-}
-
-function stampBlockReason() {
-  if (!realMode || !walker) return '先进入真实模式的平视';
-  if (walker.view !== 'first') return '先切回第一人称，再对着门内箭头烙印';
-  if (walker.building !== reality) return '要站在现实建筑里才能烙印';
-  const door = specialDoor(reality);
-  if (!door?.arrow) return '找不到 1-2 密封门的箭头';
-  const { point, normal } = arrowLocalFrame(door);
-  const eye = walker.pos.clone();
-  eye.y += walker.eye ?? EYE_HEIGHT;
-  const look = lookLocal(walker.yaw, walker.pitch);
-  const seen = facingArrow(
-    [eye.x, eye.y, eye.z],
-    [look.x, look.y, look.z],
-    [point.x, point.y, point.z],
-    [normal.x, normal.y, normal.z],
-    6,
-    0.2,
-  );
-  if (seen) return '';
-  const side = (eye.x - point.x) * normal.x + (eye.y - point.y) * normal.y + (eye.z - point.z) * normal.z;
-  if (side <= 0.05) return '要站到 1-2 密封门内侧，走廊那一侧不能烙印';
-  return '离箭头太远，或没有看向箭头。往门内走近，视线对准灰色箭头';
-}
-
-function canStampNow() {
-  return stampBlockReason() === '';
 }
 
 function setSealNotice(text, warn) {
@@ -2131,15 +2064,31 @@ function tickSealReplay() {
 }
 
 function closeSealMenu() {
+  seal.menuOpen = false;
   const menu = document.getElementById('sealMenu');
   if (menu) menu.hidden = true;
 }
 
+function openSealChoices() {
+  if (!seal.carried) {
+    setSealNotice('印章在 1-4 房间里，走近或点击它即可拾取', true);
+    return;
+  }
+  seal.menuOpen = true;
+  setSealNotice('选一枚印章：绿的烙锚定印记，红的烙回归印记，也可以触发回归', false);
+}
+
+function takeSeal() {
+  if (seal.carried) return;
+  seal.carried = true;
+  if (seal.token) seal.token.visible = false;
+  setSealNotice('已拾取印章。点 1-2 门箭头周围的圆盘，再选要烙的印记', false);
+}
+
 function stampAnchorMark() {
   if (seal.branded || seal.phase) return;
-  const blocked = stampBlockReason();
-  if (blocked) {
-    setSealNotice(blocked, true);
+  if (!seal.carried) {
+    setSealNotice('先到 1-4 拾取印章', true);
     return;
   }
   paintArrow(specialDoor(reality), 'green');
@@ -2154,30 +2103,26 @@ function stampAnchorMark() {
     z: walker.pos.z,
     yaw: walker.yaw,
   };
-  closeSealMenu();
   setSealNotice('已烙下绿色锚定印记。当前建筑和人偶已记为锚定起点，还没有生成锚定建筑', false);
 }
 
 function stampReturnMark() {
   if (!seal.branded || seal.returnMarked || seal.phase) return;
-  const blocked = stampBlockReason();
-  if (blocked) {
-    setSealNotice(blocked, true);
+  if (!seal.carried) {
+    setSealNotice('先到 1-4 拾取印章', true);
     return;
   }
   const door = specialDoor(reality);
   paintArrow(door, 'red');
   recordSeal({ type: 'seal', id: door.id, seal: 'red' });
   seal.returnMarked = true;
-  closeSealMenu();
-  setSealNotice('已烙下红色回归印记。再站在门内侧看着箭头，点印章可以选择触发', false);
+  setSealNotice('已烙下红色回归印记。可以再点红色印章，选择是否触发', false);
 }
 
 function triggerReturnMark() {
   if (!seal.returnMarked || seal.phase) return;
-  const blocked = stampBlockReason();
-  if (blocked) {
-    setSealNotice(blocked, true);
+  if (!seal.carried) {
+    setSealNotice('先到 1-4 拾取印章', true);
     return;
   }
   seal.triggerAt = sealNowSeconds();
@@ -2291,10 +2236,49 @@ function makeHeldStamp() {
 
 function syncHeldStamp(show) {
   if (!heldStamp) heldStamp = makeHeldStamp();
-  const want = !!(show && walker && walker.view === 'first');
+  const want = !!(show && seal.carried && walker && walker.view === 'first');
   if (want && heldStamp.parent !== camera) camera.add(heldStamp);
   else if (!want && heldStamp.parent) heldStamp.parent.remove(heldStamp);
 }
+
+const SEAL_HOME = { x: 17.5, z: 12.5 };
+
+function placeRoomSeal() {
+  const group = new THREE.Group();
+  const stone = new THREE.MeshLambertMaterial({ color: 0xd9c7a4 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), stone);
+  base.position.y = 0.09;
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.16), stone);
+  grip.position.y = 0.35;
+  const knob = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.24), stone);
+  knob.position.y = 0.56;
+  const map = stampArrowTexture();
+  const face = new THREE.PlaneGeometry(0.24, 0.24);
+  const green = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
+    map, color: 0x2f9e4f, transparent: true, side: THREE.DoubleSide,
+  }));
+  green.position.set(0, 0.09, 0.161);
+  const red = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
+    map, color: 0xd64545, transparent: true, side: THREE.DoubleSide,
+  }));
+  red.position.set(0, 0.09, -0.161);
+  red.rotation.y = Math.PI;
+  for (const mesh of [base, grip, knob, green, red]) {
+    mesh.raycast = () => {};
+    markSolid(mesh);
+    group.add(mesh);
+  }
+  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.78, 0.46), pickMat);
+  pick.position.y = 0.36;
+  pick.userData = { type: 'seal' };
+  markVisual(pick);
+  group.add(pick);
+  pickList.push(pick);
+  group.position.set(SEAL_HOME.x, 0.02, SEAL_HOME.z);
+  reality.floorGroups[0].add(group);
+  seal.token = group;
+}
+placeRoomSeal();
 
 function updateSealHud() {
   const on = !!(realMode && walker);
@@ -2319,10 +2303,21 @@ function updateSealHud() {
       : '';
     if (anchorEl.textContent !== label) anchorEl.textContent = label;
   }
-  const btn = document.getElementById('sealBtn');
-  if (btn) btn.textContent = sealPhaseAction(seal.phase) || '印章';
+  const choosing = !!(on && (seal.menuOpen || seal.phase));
+  if (box) box.hidden = !choosing;
   const menu = document.getElementById('sealMenu');
-  if (menu && seal.phase) menu.hidden = true;
+  if (menu) menu.hidden = !choosing;
+  const phaseBtn = document.getElementById('sealBtn');
+  if (phaseBtn) {
+    phaseBtn.hidden = !seal.phase;
+    const caption = phaseBtn.querySelector('.seal-caption');
+    const label = sealPhaseAction(seal.phase) || '下一时期';
+    if (caption && caption.textContent !== label) caption.textContent = label;
+  }
+  for (const id of ['stampAnchor', 'stampReturn', 'triggerReturn', 'sealCancel']) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !!seal.phase;
+  }
   const stampAnchorBtn = document.getElementById('stampAnchor');
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
@@ -2332,14 +2327,13 @@ function updateSealHud() {
   const hint = document.getElementById('sealHint');
   if (hint) {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
-    let text = '站在 1-2 门内侧、看得到箭头时，可烙绿色锚定印记。印章长 5 厘米，底边 2 厘米，重 100 克。';
+    let text = '点绿色印章烙锚定印记，点红色印章烙回归印记。';
     if (noticed) text = seal.notice;
-    else if (seal.phase === 'prep-in') text = '锚入准备期：看得到锚定建筑，人仍在现实。按印章进入下一时期。';
+    else if (seal.phase === 'prep-in') text = '锚入准备期：看得到锚定建筑，人仍在现实。再按印章进入下一时期。';
     else if (seal.phase === 'in') text = '锚入期：人在锚定建筑，现实已隐藏。锚定时间早于现实，差值不再变。';
-    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实建筑，人仍在锚定。再按一次删除锚定并回到现实。';
-    else if (seal.returnMarked) text = '红色回归印记已在门上。看着箭头，可以触发。';
-    else if (seal.branded) text = '绿色锚定印记已记下起点。再烙红色回归印记。';
-    else if (canStampNow()) text = '已经对着门内箭头，可以烙绿色锚定印记。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实建筑，人仍在锚定。再按一次回到现实。';
+    else if (seal.returnMarked) text = '回归印记已在门上。点红色印章选择是否触发。';
+    else if (seal.branded) text = '锚定印记已记下起点。再点红色印章烙回归印记。';
     if (hint.textContent !== text) hint.textContent = text;
     hint.classList.toggle('is-warn', !!(noticed && seal.noticeWarn));
   }
@@ -2530,7 +2524,7 @@ function enterWalker() {
   refreshStateButtons();
   updateSealHud();
   setStatus(realMode
-    ? `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value}。右上角从 08:00:00 计时。改 1-2 门要站在走廊 1-II 的绿圈里。`
+    ? `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value}。右上角从 08:00:00 计时。印章在 1-4，点门切换外内，点箭头切换锁开。`
     : `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
 }
 
@@ -2768,6 +2762,11 @@ function stepWalker(dt) {
     pivots.armL.rotation.x = -swing * 0.85;
     pivots.armR.rotation.x = swing * 0.85;
   }
+  if (!seal.carried && walker.building === reality && feet.y < 4.5) {
+    const dx = feet.x - SEAL_HOME.x;
+    const dz = feet.z - SEAL_HOME.z;
+    if (dx * dx + dz * dz < 0.75 * 0.75) takeSeal();
+  }
   syncWalkerCamera();
   syncTeleportSelect();
   sampleSealWalker(false);
@@ -2835,8 +2834,10 @@ renderer.domElement.addEventListener('pointermove', (event) => {
   if (chosen) {
     const { type, door } = chosen.object.userData;
     renderer.domElement.style.cursor = 'pointer';
-    if (type === 'wheel') setStatus(`${buildingName(door.building)}方向盘：点击切换箭头向上（锁）/ 朝东（开）`);
-    else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开 90°'}`);
+    if (type === 'seal') setStatus('1-4 的印章，点击拾取');
+    else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
+    else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：拾取 1-4 的印章后，点这里选择印记');
+    else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
     return;
   }
@@ -3053,19 +3054,14 @@ function setRealMode(on) {
   refreshStateButtons();
   updateSealHud();
   setStatus(on
-    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。平视从 08:00:00 计时。1-2 门内侧箭头为灰色，改门要站在 1-II 的绿圈里。'
+    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。平视从 08:00:00 计时。印章在 1-4。点门切换外内，点箭头切换锁开。'
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
 document.getElementById('walkEnter').addEventListener('click', enterWalker);
 document.getElementById('walkExit').addEventListener('click', () => exitWalker());
 document.getElementById('sealBtn').addEventListener('click', () => {
-  if (seal.phase) {
-    advanceSealPhase();
-    return;
-  }
-  const menu = document.getElementById('sealMenu');
-  if (menu) menu.hidden = !menu.hidden;
+  if (seal.phase) advanceSealPhase();
 });
 document.getElementById('stampAnchor').addEventListener('click', stampAnchorMark);
 document.getElementById('stampReturn').addEventListener('click', stampReturnMark);

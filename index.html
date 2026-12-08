@@ -120,8 +120,8 @@
           <p>西为 x=0，东为 x=20；南为 z=0，北为 z=15。左=西，右=东。俯视时上为北、下为南。</p>
           <p>南侧自西向东：1 号 5×5、2 号 10×5、3 号 5×5。北侧自西向东：4、5、6、7 号各 5×5。中间走廊宽 5 米，贯通东西，自西向东分为 I、II、III、IV 四段，标签如 1-I。每层高 5 米，共三层。</p>
           <p>普通门宽 1 米、高 2.1 米、厚 10 厘米。高度原文未写，按常见室内门取值。把手直径 10 厘米，在门外侧、门锁边的中点。</p>
-          <p>1 层 1 号与 2 号之间只留两侧各 50 厘米窄边，开口直到天花板。1-2 门宽 5 米、高 5 米，顶到该层天花板，靠西侧对齐，没有把手。门内中央箭头初始为灰色，默认向上，朝东记为开。真实模式平视时，要站在走廊 1-II 的绿色圆圈里才能改这扇门。</p>
-          <p>真实模式平视从 08:00:00 按真实时间走，右上角显示时分秒。手持印章长 5 厘米、底边 2 厘米、重 100 克。正面烙绿色锚定印记，记下当前建筑和人偶，先不生成锚定建筑。反面烙红色回归印记。对着门内侧箭头触发后，锚定建筑从烙印时的状态重演过去，不能改动。时期只能向前：锚入准备期、锚入期、锚出准备期、现实。锚定时间比现实早一段固定差值，等于触发时刻减去烙印时刻。</p>
+          <p>1 层 1 号与 2 号之间只留两侧各 50 厘米窄边，开口直到天花板。1-2 门宽 5 米、高 5 米，顶到该层天花板，靠西侧对齐，没有把手。门内中央箭头初始为灰色，默认向上，朝东记为开。点门切换外、内，点箭头切换锁、开，右下角按钮仍然可用。</p>
+          <p>真实模式平视从 08:00:00 按真实时间走，右上角显示时分秒。印章放在 1-4，走近或点击拾取。拾取后点 1-2 门箭头周围的圆盘，再用印章按钮选择烙锚定印记、回归印记，或是否触发。正面绿色记下当前建筑和人偶，先不生成锚定建筑。反面红色是回归印记。触发后锚定建筑从烙印时的状态重演过去，不能改动。时期只能向前：锚入准备期、锚入期、锚出准备期、现实。锚定时间比现实早一段固定差值，等于触发时刻减去烙印时刻。</p>
           <p>一层走廊东西两端各有一扇居中大门，宽 2.5 米、高 3.2 米，不开启。</p>
         </div>
       </details>
@@ -174,12 +174,26 @@
         <span id="sealAnchorTime"></span>
       </div>
       <div id="sealBox" hidden>
-        <button type="button" id="sealBtn" title="印章，长 5 厘米，底边 2 厘米，重 100 克">印章</button>
         <div id="sealMenu" hidden>
-          <button type="button" id="stampAnchor">锚定印记</button>
-          <button type="button" id="stampReturn">回归印记</button>
-          <button type="button" id="triggerReturn">触发回归印记</button>
-          <button type="button" id="sealCancel">取消</button>
+          <button type="button" id="stampAnchor" class="seal-token" title="正面，绿色锚定印记">
+            <span class="seal-body green"><span class="seal-arrow"></span></span>
+            <span class="seal-caption">锚定印记</span>
+          </button>
+          <button type="button" id="stampReturn" class="seal-token" title="反面，红色回归印记">
+            <span class="seal-body red"><span class="seal-arrow"></span></span>
+            <span class="seal-caption">回归印记</span>
+          </button>
+          <button type="button" id="triggerReturn" class="seal-token" title="触发回归印记">
+            <span class="seal-body red"><span class="seal-arrow"></span></span>
+            <span class="seal-caption">触发回归</span>
+          </button>
+          <button type="button" id="sealBtn" class="seal-token" hidden>
+            <span class="seal-body gold"><span class="seal-arrow"></span></span>
+            <span class="seal-caption">下一时期</span>
+          </button>
+          <button type="button" id="sealCancel" class="seal-token plain">
+            <span class="seal-caption">收起</span>
+          </button>
         </div>
         <p id="sealHint"></p>
       </div>
