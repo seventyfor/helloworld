@@ -1,8 +1,9 @@
+import * as THREE from 'three';
 import { areaLabel } from './layout.js';
 
 export const METEOR_MESH = { x: 12.5, z: 2.5, floorY: 10 };
-export const DECIPHER_RADIUS = 1.25;
 export const DECIPHER_SECONDS = 4 * 3600;
+export const DOLL_HEIGHT = 1.05;
 const MORNING = 8 * 3600;
 const DAY = 86400;
 
@@ -16,19 +17,61 @@ export function meteorScale(seconds) {
   return 0.9 ** meteorShrinkCount(seconds);
 }
 
-export function inDecipherCircle(meshX, meshZ, feetY, meteor = METEOR_MESH) {
-  if (feetY < meteor.floorY - 0.4 || feetY > meteor.floorY + 4.6) return false;
-  const dx = meshX - meteor.x;
-  const dz = meshZ - meteor.z;
-  return dx * dx + dz * dz <= DECIPHER_RADIUS * DECIPHER_RADIUS + 1e-8;
+// Wider at the base, narrower at the top, a little taller than the doll.
+export function meteorStoneGeometry() {
+  const geom = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geom.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ny = Math.max(-1, Math.min(1, y));
+    const bottom = (1 - ny) * 0.5;
+    const flare = 0.16 + bottom * 0.24;
+    const jag = 1 + 0.18 * Math.sin(x * 6.2 + 1.1) * Math.cos(z * 4.4 + y * 2.6);
+    const height = (ny + 1) * 0.5 * 1.22;
+    pos.setXYZ(
+      i,
+      x * flare * jag,
+      height,
+      z * flare * jag * (0.9 + 0.1 * Math.sin(z * 3.1 + x * 2)),
+    );
+  }
+  geom.computeVertexNormals();
+  geom.computeBoundingBox();
+  geom.translate(0, -geom.boundingBox.min.y, 0);
+  geom.computeBoundingBox();
+  return geom;
 }
 
-// Progress advances only while standing in the circle, and time skips count.
-export function decipherProgress(progress, inside, now, last, duration = DECIPHER_SECONDS) {
-  if (!inside) return { progress, last: null, done: progress >= duration };
+export function lookingAtPoint(eye, look, point, minDot = 0.42, maxDist = 16) {
+  const dx = point[0] - eye[0];
+  const dy = point[1] - eye[1];
+  const dz = point[2] - eye[2];
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.15 || dist > maxDist) return false;
+  const inv = 1 / dist;
+  return (look[0] * dx + look[1] * dy + look[2] * dz) * inv >= minDot;
+}
+
+// Time accumulates only while the skill is running and the meteor stays in view.
+export function decipherTick(progress, watching, now, last) {
+  if (!watching) return { progress, last: null };
   const add = last == null ? 0 : Math.max(0, now - last);
-  const next = Math.min(duration, progress + add);
-  return { progress: next, last: now, done: next >= duration };
+  return { progress: progress + add, last: now };
+}
+
+export function decipherReady(seconds, need = DECIPHER_SECONDS) {
+  return seconds + 1e-9 >= need;
+}
+
+export function formatDuration(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hh = Math.floor(whole / 3600);
+  const mm = Math.floor((whole % 3600) / 60);
+  const ss = whole % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${hh}小时${pad(mm)}分${pad(ss)}秒`;
 }
 
 export function strongRadiation(layoutX, layoutZ, y) {

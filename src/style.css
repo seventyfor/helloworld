@@ -615,7 +615,8 @@ body.walking #scalebar { bottom: 210px; }
   font-size: 12px;
 }
 
-#sectionHeight {
+#sectionHeight,
+#decipherTime {
   align-self: center;
   color: #9fd0ea;
 }

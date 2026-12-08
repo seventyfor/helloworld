@@ -17,9 +17,10 @@ import {
   sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
 import {
-  BODY_KG, DECIPHER_RADIUS, DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
-  NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherProgress, hoverPoint, inDecipherCircle,
-  HOVER_RADIUS, annihilationAllowed, hoverPadAt, meteorScale, nukeContact, strongRadiation,
+  BODY_KG,   DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
+  NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherReady, decipherTick, formatDuration,
+  hoverPoint, HOVER_RADIUS, annihilationAllowed, hoverPadAt, lookingAtPoint, meteorScale,
+  meteorStoneGeometry, nukeContact, strongRadiation,
 } from './worldprops.js';
 import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
@@ -39,9 +40,13 @@ const BUILD_L = 20;
 const BUILD_W = 15;
 const FLOOR_H = 5;
 const FLOORS = 3;
+const sightMeshes = [];
 const DOOR_H = 2.1;
 const SPECIAL_DOOR_H = 5;
 const DOOR_T = 0.004;
+const HATCH_W = 0.3;
+const HATCH_H = 0.22;
+const HATCH_Y = 0.92;
 const HANDLE_R = 0.05;
 const LEAF_GAP = 0.02;
 const GATE_W = 2.5;
@@ -588,6 +593,8 @@ function solidMesh(pos, nor, uv, material) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   const mesh = new THREE.Mesh(geo, material);
   markSolid(mesh);
+  mesh.userData.blocksSight = true;
+  sightMeshes.push(mesh);
   return mesh;
 }
 
@@ -810,6 +817,35 @@ function placeFacing(mesh, faceZ) {
   mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
 }
 
+function doorLeafGeometry(leafW, leafH, closedDirX) {
+  const x0 = Math.min(0, closedDirX * leafW);
+  const x1 = Math.max(0, closedDirX * leafW);
+  const shape = new THREE.Shape();
+  shape.moveTo(x0, 0);
+  shape.lineTo(x1, 0);
+  shape.lineTo(x1, leafH);
+  shape.lineTo(x0, leafH);
+  shape.closePath();
+  const hx = closedDirX * leafW / 2;
+  const hole = new THREE.Path();
+  hole.moveTo(hx - HATCH_W / 2, HATCH_Y - HATCH_H / 2);
+  hole.lineTo(hx - HATCH_W / 2, HATCH_Y + HATCH_H / 2);
+  hole.lineTo(hx + HATCH_W / 2, HATCH_Y + HATCH_H / 2);
+  hole.lineTo(hx + HATCH_W / 2, HATCH_Y - HATCH_H / 2);
+  hole.closePath();
+  shape.holes.push(hole);
+  const geom = new THREE.ExtrudeGeometry(shape, { depth: DOOR_T, bevelEnabled: false });
+  geom.translate(0, 0, -DOOR_T / 2);
+  geom.computeBoundingSphere();
+  return geom;
+}
+
+function setHatchOpen(door, open) {
+  door.hatchOpen = open;
+  if (!door.hatch) return;
+  door.hatch.position.x = door.hatchBaseX + (open ? door.hatchSlide : 0);
+}
+
 function createDoor(floor, room, spec) {
   const y0 = floor * FLOOR_H;
   const leafW = spec.width - (spec.special ? 0 : LEAF_GAP);
@@ -821,9 +857,7 @@ function createDoor(floor, room, spec) {
   pivot.position.set(hingeX, y0, spec.hingeZ);
   active.floorGroups[floor].add(pivot);
 
-  const box = new THREE.BoxGeometry(leafW, leafH, DOOR_T);
-  box.translate(closedDirX * leafW / 2, leafH / 2, 0);
-  box.computeBoundingSphere();
+  const box = doorLeafGeometry(leafW, leafH, closedDirX);
   const edgesGeo = new THREE.EdgesGeometry(box);
   const solidMat = spec.special ? specialSolidMat : doorSolidMat;
   const dashMat = spec.special ? specialDashMat : doorDashMat;
@@ -834,20 +868,20 @@ function createDoor(floor, room, spec) {
   pivot.add(leaf);
   leaf.add(solid, dash);
   const pack = active.packs[floor];
-  const doorMat = [
-    pack.doorOut, pack.doorOut, pack.doorOut, pack.doorOut,
-    spec.outsideZ > 0 ? pack.doorOut : pack.doorIn,
-    spec.outsideZ > 0 ? pack.doorIn : pack.doorOut,
-  ];
-  const doorSolid = new THREE.Mesh(box, doorMat);
+  const doorSolid = new THREE.Mesh(box, new THREE.MeshLambertMaterial({
+    map: pack.doorOut,
+    side: THREE.DoubleSide,
+  }));
   markSolid(doorSolid);
+  doorSolid.userData.blocksSight = true;
+  sightMeshes.push(doorSolid);
   leaf.add(doorSolid);
 
   const occ = new THREE.Mesh(box, occMat);
   markOcc(occ);
   leaf.add(occ);
 
-  const pick = new THREE.Mesh(box.clone(), pickMat);
+  const pick = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, DOOR_T).translate(closedDirX * leafW / 2, leafH / 2, 0), pickMat);
   const id = `${floor + 1}-${room.room}`;
   const record = {
     id,
@@ -875,6 +909,24 @@ function createDoor(floor, room, spec) {
   doorSolid.userData.type = 'door';
   doorSolid.userData.door = record;
   pickList.push(doorSolid);
+  const hatch = new THREE.Group();
+  const pane = new THREE.Mesh(
+    new THREE.BoxGeometry(HATCH_W, HATCH_H, DOOR_T + 0.006),
+    new THREE.MeshLambertMaterial({ color: 0xd5e4ee, transparent: true, opacity: 0.45 }),
+  );
+  pane.userData.blocksSight = true;
+  sightMeshes.push(pane);
+  const hatchPick = new THREE.Mesh(new THREE.BoxGeometry(HATCH_W, HATCH_H, 0.05), pickMat);
+  hatchPick.userData = { type: 'hatch', door: record };
+  markVisual(hatchPick);
+  hatch.add(pane, hatchPick);
+  hatch.position.set(closedDirX * leafW / 2, HATCH_Y, 0);
+  leaf.add(hatch);
+  pickList.push(hatchPick);
+  record.hatch = hatch;
+  record.hatchOpen = false;
+  record.hatchBaseX = closedDirX * leafW / 2;
+  record.hatchSlide = closedDirX >= 0 ? HATCH_W + 0.03 : -(HATCH_W + 0.03);
   const mark = `${floor + 1}-${room.room}`;
   const markX = closedDirX * leafW / 2;
   const markY = Math.min(1.4, leafH - 0.35);
@@ -1132,10 +1184,22 @@ function removeAnchor() {
   if (closeAll) closeAll.disabled = true;
   const anchorDoors = document.getElementById('anchorDoorList');
   if (anchorDoors) anchorDoors.replaceChildren();
+  meteor.stones = meteor.stones.filter((entry) => entry.building !== anchor);
+  for (let i = sightMeshes.length - 1; i >= 0; i -= 1) {
+    let node = sightMeshes[i];
+    while (node) {
+      if (node === anchor.root) {
+        sightMeshes.splice(i, 1);
+        break;
+      }
+      node = node.parent;
+    }
+  }
   seal.echo = null;
   echoItems.seal = null;
   echoItems.key = null;
   echoItems.pot = null;
+  echoItems.nuke = null;
   refreshStateButtons();
   applyShownBuildings();
   setStatus('已移除锚定建筑，现实建筑回到原位');
@@ -1167,6 +1231,7 @@ function makeAnchor() {
     }
   }
   aligning = false;
+  placeMeteor(anchor);
   anchor.root.position.copy(reality.root.position);
   anchor.root.quaternion.copy(reality.root.quaternion);
   anchor.root.updateMatrixWorld(true);
@@ -1765,6 +1830,10 @@ function pickPointer(event) {
     const anchorHit = hits.find((h) => (h.object.userData.door?.building ?? h.object.userData.building)?.kind === 'anchor');
     if (anchorHit && (!chosen || anchorHit.distance <= chosen.distance + 0.3)) chosen = anchorHit;
   }
+  if (chosen && chosen.object.userData.type === 'door') {
+    const hatchHit = hits.find((h) => h.object.userData.type === 'hatch' && h.object.userData.door === chosen.object.userData.door);
+    if (hatchHit && hatchHit.distance <= chosen.distance + 0.12) chosen = hatchHit;
+  }
   if (chosen && chosen.object.userData.type === 'door' && chosen.object.userData.door.special) {
     const door = chosen.object.userData.door;
     const arrowHit = hits.find((h) => h.object.userData.type === 'arrow' && h.object.userData.door === door);
@@ -1826,7 +1895,16 @@ function activatePick(result) {
         if (docItem.page && docItem.page !== data.page) docItem.page.visible = false;
         data.page.visible = true;
         docItem.page = data.page;
-        setStatus(`破译文档已存入 ${data.floor} 楼这间终端机`);
+        paintDecipherSheet(data.page, meteor.progress);
+        const done = decipherReady(meteor.progress);
+        setStatus(done
+          ? `破译文档已存入 ${data.floor} 楼终端，累计 ${formatDuration(meteor.progress)}，陨石破译成功`
+          : `破译文档已存入 ${data.floor} 楼终端，累计 ${formatDuration(meteor.progress)}，未满四小时`);
+        return;
+      }
+      if (data.page?.visible && data.page.userData.seconds != null) {
+        const seconds = data.page.userData.seconds;
+        setStatus(`终端记录 ${formatDuration(seconds)}${decipherReady(seconds) ? '，陨石破译成功' : '，未满四小时'}`);
         return;
       }
       const pad = document.getElementById('codePad');
@@ -1837,6 +1915,16 @@ function activatePick(result) {
         entry.focus();
       }
       setStatus(nuke.armed ? '核弹已激活' : '输入终端密钥');
+      return;
+    }
+    if (type === 'hatch') {
+      const door = chosen.object.userData.door;
+      setHatchOpen(door, !door.hatchOpen);
+      setStatus(door.hatchOpen ? `${door.id} 小窗已拉开` : `${door.id} 小窗已关上`);
+      return;
+    }
+    if (type === 'shell') {
+      setNukeSplit(!nuke.split);
       return;
     }
     if (type === 'nuke') {
@@ -2111,14 +2199,14 @@ function carriedIds() {
 function itemMesh(id) {
   if (id === 'seal') return seal.token;
   if (id === 'key') return keyItem.mesh;
-  if (id === 'nuke') return nuke.group;
+  if (id === 'nuke') return nuke.core;
   return potItem.mesh;
 }
 
 function handMesh(id) {
   if (id === 'seal') return seal.hand;
   if (id === 'key') return keyItem.hand;
-  if (id === 'nuke') return nuke.group;
+  if (id === 'nuke') return nuke.core;
   return potItem.hand;
 }
 
@@ -2131,13 +2219,11 @@ function itemCarried(id) {
 
 function itemRecordPose(id) {
   const carried = itemCarried(id);
-  if (id === 'nuke' && nuke.group && (carried ? walker?.building === reality : meshInBuilding(nuke.group, reality))) {
-    return {
-      x: nuke.group.position.x,
-      y: nuke.group.position.y,
-      z: nuke.group.position.z,
-      carried,
-    };
+  if (id === 'nuke' && nuke.core) {
+    const host = nuke.seated ? nuke.group : nuke.core;
+    if (host && (carried ? walker?.building === reality : meshInBuilding(host, reality))) {
+      return { x: host.position.x, y: host.position.y, z: host.position.z, carried };
+    }
   }
   if (carried && walker?.building === reality) {
     const side = id === 'key' ? -0.16 : id === 'pot' ? 0.28 : 0.16;
@@ -2580,12 +2666,11 @@ function placeRoomSeal() {
 placeRoomSeal();
 
 const meteor = {
-  root: null,
+  stones: [],
   stone: null,
-  green: null,
   progress: 0,
   last: null,
-  done: false,
+  active: false,
 };
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
 const potItem = { carried: false, mesh: null, parked: null, hand: null };
@@ -2657,44 +2742,24 @@ function paperTexture() {
   });
 }
 
-function placeWorldProps() {
+function placeMeteor(building) {
   const stone = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1, 1),
+    meteorStoneGeometry(),
     new THREE.MeshLambertMaterial({ map: glyphTexture(), color: 0x8d7b66 }),
   );
-  stone.scale.set(0.15, 0.25, 0.15);
-  stone.position.y = 0.28;
+  stone.userData.meteor = true;
   stone.raycast = () => {};
   markSolid(stone);
   const root = new THREE.Group();
   root.add(stone);
   root.position.set(METEOR_MESH.x, METEOR_MESH.floorY, METEOR_MESH.z);
-  const red = new THREE.Mesh(
-    new THREE.CircleGeometry(DECIPHER_RADIUS, 40),
-    new THREE.MeshBasicMaterial({
-      color: 0xc43737, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false,
-    }),
-  );
-  red.rotation.x = -Math.PI / 2;
-  red.position.y = 0.03;
-  red.raycast = () => {};
-  markSolid(red);
-  const green = new THREE.Mesh(
-    new THREE.CircleGeometry(DECIPHER_RADIUS, 40),
-    new THREE.MeshBasicMaterial({
-      color: 0x2f9e4f, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false,
-    }),
-  );
-  green.rotation.x = -Math.PI / 2;
-  green.position.y = 0.045;
-  green.scale.setScalar(0.001);
-  green.raycast = () => {};
-  markSolid(green);
-  root.add(red, green);
-  reality.floorGroups[2].add(root);
-  meteor.root = root;
-  meteor.stone = stone;
-  meteor.green = green;
+  building.floorGroups[2].add(root);
+  meteor.stones.push({ stone, building });
+  if (building === reality) meteor.stone = stone;
+}
+
+function placeWorldProps() {
+  placeMeteor(reality);
 
   for (const label of ['1-1', '1-4', '1-5']) {
     const spot = hoverPoint(label);
@@ -2817,32 +2882,48 @@ initItemSolids();
 function makeNukeModel(forWorld) {
   const group = new THREE.Group();
   const metal = new THREE.MeshLambertMaterial({ color: 0xc5ced6 });
-  const shell = new THREE.Mesh(
-    new THREE.SphereGeometry(NUKE_SHELL_R, 28, 18),
-    new THREE.MeshLambertMaterial({ color: 0xb7c3ce, transparent: true, opacity: 0.28, depthWrite: false }),
-  );
-  shell.userData.hollowShell = true;
-  const cage = new THREE.Mesh(
-    new THREE.SphereGeometry(NUKE_SHELL_R, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0xe7eef4, wireframe: true }),
-  );
-  cage.userData.hollowShell = true;
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(NUKE_CORE_R, 20, 14),
-    new THREE.MeshLambertMaterial({ color: 0x2a3036 }),
-  );
-  core.userData.solidCore = true;
-  core.userData.volume = true;
-  group.userData.volumeMesh = core;
-  group.add(shell, cage, core);
+  const shellMat = new THREE.MeshLambertMaterial({
+    color: 0xb7c3ce, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const halfA = new THREE.Group();
+  const halfB = new THREE.Group();
+  const addHemisphere = (parent, phiStart) => {
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(NUKE_SHELL_R, 18, 12, phiStart, Math.PI),
+      shellMat,
+    );
+    shell.userData.hollowShell = true;
+    const cage = new THREE.Mesh(
+      new THREE.SphereGeometry(NUKE_SHELL_R, 8, 6, phiStart, Math.PI),
+      new THREE.MeshBasicMaterial({ color: 0xe7eef4, wireframe: true }),
+    );
+    cage.userData.hollowShell = true;
+    parent.add(shell, cage);
+    if (forWorld) {
+      const pick = new THREE.Mesh(
+        new THREE.SphereGeometry(NUKE_SHELL_R + 0.02, 10, 8, phiStart, Math.PI),
+        pickMat,
+      );
+      pick.userData = { type: 'shell' };
+      markVisual(pick);
+      parent.add(pick);
+      pickList.push(pick);
+    }
+  };
+  addHemisphere(halfA, 0);
+  addHemisphere(halfB, Math.PI);
+  group.add(halfA, halfB);
+  group.userData.halfA = halfA;
+  group.userData.halfB = halfB;
   for (let i = 0; i < 3; i += 1) {
     const angle = (i / 3) * Math.PI * 2;
-    const dir = new THREE.Vector3(Math.cos(angle), 0.12, Math.sin(angle)).normalize();
-    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8), metal);
+    const dir = new THREE.Vector3(Math.cos(angle), 0.15, Math.sin(angle)).normalize();
+    const parent = dir.z >= 0 ? halfA : halfB;
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.48, 8), metal);
     strut.userData.hollowShell = true;
     strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    strut.position.copy(dir).multiplyScalar(0.35);
-    group.add(strut);
+    strut.position.copy(dir).multiplyScalar(0.34);
+    parent.add(strut);
     const lamp = new THREE.Mesh(
       new THREE.SphereGeometry(0.035, 10, 8),
       new THREE.MeshLambertMaterial({ color: 0xff3344, emissive: 0xff2233, emissiveIntensity: 0.8 }),
@@ -2850,22 +2931,49 @@ function makeNukeModel(forWorld) {
     lamp.position.copy(dir).multiplyScalar(NUKE_SHELL_R + 0.02);
     lamp.userData.lamp = true;
     lamp.userData.hollowShell = true;
-    group.add(lamp);
+    parent.add(lamp);
     if (forWorld) nuke.lights.push(lamp);
   }
+  const coreGroup = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(NUKE_CORE_R, 20, 14),
+    new THREE.MeshLambertMaterial({ color: 0x2a3036 }),
+  );
+  core.userData.solidCore = true;
+  core.userData.volume = true;
+  core.raycast = () => {};
+  coreGroup.add(core);
+  coreGroup.userData.volumeMesh = core;
+  group.userData.volumeMesh = core;
+  group.userData.coreGroup = coreGroup;
+  group.add(coreGroup);
+  if (forWorld) {
+    const corePick = new THREE.Mesh(new THREE.SphereGeometry(NUKE_CORE_R + 0.04, 12, 8), pickMat);
+    corePick.userData = { type: 'nuke' };
+    corePick.visible = false;
+    markVisual(corePick);
+    coreGroup.add(corePick);
+    pickList.push(corePick);
+    group.userData.corePick = corePick;
+  }
   group.traverse((obj) => {
-    if (!obj.isMesh) return;
+    if (!obj.isMesh || obj.userData.type) return;
     obj.raycast = () => {};
     if (forWorld) markSolid(obj);
   });
-  if (forWorld) {
-    const pick = new THREE.Mesh(new THREE.SphereGeometry(NUKE_SHELL_R + 0.02, 12, 8), pickMat);
-    pick.userData = { type: 'nuke' };
-    markVisual(pick);
-    group.add(pick);
-    pickList.push(pick);
-  }
   return group;
+}
+
+function setNukeSplit(open) {
+  if (!nuke.group) return;
+  nuke.split = open;
+  const halfA = nuke.group.userData.halfA;
+  const halfB = nuke.group.userData.halfB;
+  if (halfA) halfA.position.x = open ? 0.46 : 0;
+  if (halfB) halfB.position.x = open ? -0.46 : 0;
+  const corePick = nuke.group.userData.corePick;
+  if (corePick) corePick.visible = open && nuke.seated;
+  setStatus(open ? '金属外壳已拆成两半，支架跟着外壳分开，可以取出里面的核弹' : '金属外壳已合上');
 }
 
 function placeNuke() {
@@ -2873,6 +2981,9 @@ function placeNuke() {
   group.position.set(7.5, NUKE_SHELL_R, 12.5);
   reality.floorGroups[0].add(group);
   nuke.group = group;
+  nuke.core = group.userData.coreGroup;
+  nuke.seated = true;
+  nuke.split = false;
 }
 
 function submitNukeCode() {
@@ -3127,7 +3238,7 @@ function setSection(on, y) {
 }
 
 function activeSolidGroup(id) {
-  if (id === 'nuke') return nuke.group;
+  if (id === 'nuke') return nuke.core;
   if (!itemCarried(id)) return itemMesh(id);
   if (id === 'seal') return seal.hand || seal.token;
   if (id === 'key') return keyItem.hand || keyItem.mesh;
@@ -3191,13 +3302,8 @@ function adoptSolid(id, geometry, cutterId) {
     seal.nextSnapshot.solids = { ...(seal.nextSnapshot.solids || packSolids()), [id]: packGeometry(geometry) };
     seal.nextSnapshot.solids[id].carved = true;
   }
-  const shown = volumeLists[id][0];
-  if (shown?.parent) {
-    shown.parent.updateWorldMatrix(true, false);
-    setSection(true, new THREE.Vector3().setFromMatrixPosition(shown.parent.matrixWorld).y);
-  }
   const hole = cutterId === 'key' ? '钥匙形状的镂空已经留下。' : '重叠的实心部分已经去掉。';
-  setStatus(`${SOLID_NAME[id]}被锚定世界的${SOLID_NAME[cutterId]}湮灭。${hole}下一次进入锚定世界时，那边的${SOLID_NAME[id]}也是这个形状。剖视可以看内部。`);
+  setStatus(`${SOLID_NAME[id]}被锚定世界的${SOLID_NAME[cutterId]}湮灭。${hole}下一次进入锚定世界时，那边的${SOLID_NAME[id]}也是这个形状。需要看内部时再打开剖视。`);
 }
 
 function applyAnnihilation() {
@@ -3265,16 +3371,20 @@ function attachHoldPick(group, id, size = 0.14) {
 }
 
 function takeNuke() {
-  if (nuke.carried || !nuke.group) return;
+  if (nuke.carried || !nuke.core) return;
+  if (!nuke.split || !nuke.seated) {
+    setStatus('外壳和支架是一体的，核弹只是被撑在里面。先点击外壳拆成两半，再取出核弹');
+    return;
+  }
   if (!canCarry(carriedIds(), 'nuke')) {
     setStatus(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
     return;
   }
   nuke.carried = true;
+  nuke.seated = false;
   nuke.hovering = null;
   nuke.parked = walker ? walkerCellLabel() : '1-6';
-  const armed = nuke.armed ? '指示灯是绿色，已经激活。' : '指示灯是红色，还没激活。';
-  setStatus(`已拿起核弹外壳。${armed}弹芯是实心的，外壳不是实心的，过不了窄于 1.2 米的门`);
+  setStatus('已取出核弹。金属外壳和支架留在原地');
 }
 
 function dropHeldItem(id) {
@@ -3283,26 +3393,22 @@ function dropHeldItem(id) {
   const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
   const mesh = itemMesh(id);
   if (id === 'nuke') {
-    const hold = BODY_R + NUKE_SHELL_R + 0.08;
-    const destX = walker.pos.x + forward.x * hold;
-    const destZ = walker.pos.z + forward.z * hold;
-    const placed = slideRadius(
-      mesh.position.x,
-      mesh.position.z,
-      destX - mesh.position.x,
-      destZ - mesh.position.z,
+    const hold = 0.55;
+    const placed = slide(
+      walker.pos.x,
+      walker.pos.z,
+      forward.x * hold,
+      forward.z * hold,
       floor,
       walker.building.doors,
-      NUKE_SHELL_R,
-      NUKE_MIN_OPENING,
     );
     walker.building.floorGroups[floor].add(mesh);
-    mesh.position.set(placed.x, floor * FLOOR_H + NUKE_SHELL_R, placed.z);
+    mesh.position.set(placed.x, floor * FLOOR_H + NUKE_CORE_R, placed.z);
     mesh.visible = true;
     nuke.carried = false;
+    nuke.seated = false;
     nuke.parked = walkerCellLabel();
-    parkNukeIfHover();
-    setStatus(nuke.hovering ? '核弹是金属的，停在悬浮台上方' : '核弹已放在面前');
+    setStatus('核弹已放在面前');
     return;
   }
   const reach = 0.75;
@@ -3397,6 +3503,7 @@ function heldSheet() {
     new THREE.MeshLambertMaterial({ map: paperTexture(), color: 0xf4efe2 }),
   );
   page.raycast = () => {};
+  docItem.heldMesh = page;
   group.add(page);
   group.position.set(0.12, -0.06, -0.24);
   group.rotation.set(-0.4, -0.3, 0.1);
@@ -3458,11 +3565,12 @@ function syncHoverItems() {
     potItem.parked = pad.label;
     release(potItem.mesh, '透析壶');
   }
-  if (nuke.carried && pad && nuke.parked !== pad.label && nuke.group) {
+  if (nuke.carried && pad && nuke.parked !== pad.label && nuke.core) {
     nuke.carried = false;
+    nuke.seated = false;
     nuke.hovering = pad.label;
     nuke.parked = pad.label;
-    release(nuke.group, '核弹');
+    release(nuke.core, '核弹');
   }
   if (!pad) {
     if (seal.carried) seal.parked = null;
@@ -3472,23 +3580,78 @@ function syncHoverItems() {
   }
 }
 
-function updateMeteorAndDecipher() {
-  if (!meteor.stone) return;
-  const now = sealNowSeconds();
-  meteor.stone.scale.set(0.15, 0.25, 0.15).multiplyScalar(meteorScale(now));
-  const inside = !!(walker && walker.building === reality && !meteor.done
-    && inDecipherCircle(walker.pos.x, walker.pos.z, walker.pos.y));
-  if (!meteor.done) {
-    const step = decipherProgress(meteor.progress, inside, now, meteor.last);
-    meteor.progress = step.progress;
-    meteor.last = step.last;
-    if (meteor.green) meteor.green.scale.setScalar(Math.max(0.001, meteor.progress / DECIPHER_SECONDS));
-    if (step.done) {
-      meteor.done = true;
-      docItem.carried = true;
-      setStatus('破译完成。文档可以拿在手上，点二楼或三楼任一房间的终端机存入');
+function meteorSurfacePoints(stone, count = 10) {
+  const pos = stone.geometry.attributes.position;
+  const step = Math.max(1, Math.floor(pos.count / count));
+  const points = [];
+  stone.updateWorldMatrix(true, false);
+  for (let i = 0; i < pos.count && points.length < count; i += step) {
+    points.push(stone.localToWorld(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i))));
+  }
+  return points;
+}
+
+function meteorInSight() {
+  if (!walker) return false;
+  const root = walker.building?.root;
+  if (!root) return false;
+  root.updateWorldMatrix(true, false);
+  const eye = new THREE.Vector3(walker.pos.x, walker.pos.y + (walker.eye ?? EYE_HEIGHT), walker.pos.z);
+  eye.applyMatrix4(root.matrixWorld);
+  const look = lookLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
+  const blockers = sightMeshes.filter((mesh) => isShown(mesh));
+  for (const entry of meteor.stones) {
+    if (!entry.stone || !isShown(entry.stone)) continue;
+    for (const point of meteorSurfacePoints(entry.stone)) {
+      if (!lookingAtPoint(eye.toArray(), look.toArray(), point.toArray())) continue;
+      const dir = point.clone().sub(eye);
+      const dist = dir.length();
+      if (dist < 0.2) return true;
+      raycaster.set(eye, dir.multiplyScalar(1 / dist));
+      raycaster.far = dist - 0.05;
+      const hit = raycaster.intersectObjects(blockers, false)[0];
+      raycaster.far = Infinity;
+      if (!hit) return true;
     }
   }
+  return false;
+}
+
+function paintDecipherSheet(mesh, seconds) {
+  const done = decipherReady(seconds);
+  const tex = canvasTex((ctx) => {
+    ctx.fillStyle = '#f4efe2';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = '#2a241c';
+    ctx.font = '700 8px sans-serif';
+    ctx.fillText('破译记录', 4, 12);
+    ctx.font = '8px sans-serif';
+    ctx.fillText(formatDuration(seconds), 4, 28);
+    ctx.fillStyle = done ? '#1f7a3a' : '#8a3b2a';
+    ctx.fillText(done ? '已超过四小时' : '未满四小时', 4, 44);
+  });
+  mesh.material.map = tex;
+  mesh.material.needsUpdate = true;
+  mesh.userData.seconds = seconds;
+}
+
+function updateMeteorAndDecipher() {
+  const now = sealNowSeconds();
+  const scale = meteorScale(now);
+  for (const entry of meteor.stones) {
+    if (entry.stone) entry.stone.scale.setScalar(scale);
+  }
+  const watching = meteor.active && meteorInSight();
+  const step = decipherTick(meteor.progress, watching, now, meteor.last);
+  meteor.progress = step.progress;
+  meteor.last = step.last;
+  const label = document.getElementById('decipherTime');
+  if (label) {
+    label.textContent = meteor.active
+      ? `破译中 ${formatDuration(meteor.progress)}${watching ? '' : '（视线离开）'}`
+      : '';
+  }
+  if (docItem.heldMesh && docItem.carried) paintDecipherSheet(docItem.heldMesh, meteor.progress);
 }
 
 function updateRadiationMark() {
@@ -3981,48 +4144,18 @@ function nukeFloor() {
   return Math.max(0, Math.min(2, Math.floor((nuke.group.position.y + 0.05) / FLOOR_H)));
 }
 
-function carriedNukeFits(toX, toZ) {
-  if (!nuke.carried || !nuke.group || !walker?.building) return true;
-  const forward = lookLocal(walker.yaw, 0);
-  const hold = BODY_R + NUKE_SHELL_R + 0.08;
-  const destX = toX + forward.x * hold;
-  const destZ = toZ + forward.z * hold;
-  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
-  const moved = slideRadius(
-    nuke.group.position.x,
-    nuke.group.position.z,
-    destX - nuke.group.position.x,
-    destZ - nuke.group.position.z,
-    floor,
-    walker.building.doors,
-    NUKE_SHELL_R,
-    NUKE_MIN_OPENING,
-  );
-  return Math.hypot(moved.x - destX, moved.z - destZ) <= 0.2;
-}
-
 function placeCarriedNuke() {
-  if (!nuke.carried || !nuke.group || !walker?.building) return;
+  if (!nuke.carried || !nuke.core || !walker?.building) return;
   const forward = lookLocal(walker.yaw, 0);
-  const hold = BODY_R + NUKE_SHELL_R + 0.08;
   const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
-  const destX = walker.pos.x + forward.x * hold;
-  const destZ = walker.pos.z + forward.z * hold;
-  const moved = slideRadius(
-    nuke.group.position.x,
-    nuke.group.position.z,
-    destX - nuke.group.position.x,
-    destZ - nuke.group.position.z,
-    floor,
-    walker.building.doors,
-    NUKE_SHELL_R,
-    NUKE_MIN_OPENING,
-  );
   const parent = walker.building.floorGroups[floor];
-  if (nuke.group.parent !== parent) parent.add(nuke.group);
-  nuke.group.visible = true;
-  nuke.group.position.set(moved.x, floor * FLOOR_H + NUKE_SHELL_R, moved.z);
-  nuke.hovering = null;
+  if (nuke.core.parent !== parent) parent.add(nuke.core);
+  nuke.core.visible = true;
+  nuke.core.position.set(
+    walker.pos.x + forward.x * 0.45,
+    floor * FLOOR_H + NUKE_CORE_R,
+    walker.pos.z + forward.z * 0.45,
+  );
 }
 
 function parkLooseMetal(id, mesh) {
@@ -4040,13 +4173,14 @@ function parkLooseMetal(id, mesh) {
     if (nuke.hovering !== pad.label) setStatus('核弹进入白圈，停在悬浮台上方');
     nuke.hovering = pad.label;
   } else if (entered) {
-    const names = { seal: '印章', key: '钥匙', pot: '透析壶' };
+    const names = { seal: '印章', key: '钥匙', pot: '透析壶', 'nuke-core': '核弹' };
     setStatus(`${names[id]}进入白圈，停在悬浮台上方`);
   }
 }
 
 function parkNukeIfHover() {
   parkLooseMetal('nuke', nuke.group);
+  if (!nuke.seated && !nuke.carried) parkLooseMetal('nuke-core', nuke.core);
   parkLooseMetal('seal', seal.token);
   parkLooseMetal('key', keyItem.mesh);
   parkLooseMetal('pot', potItem.mesh);
@@ -4110,13 +4244,7 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
-  const decoding = walker.building === reality && !meteor.done
-    && inDecipherCircle(walker.pos.x, walker.pos.z, walker.pos.y);
-  if (decoding) {
-    axisX = 0;
-    axisY = 0;
-  }
-  if (!decoding && mag > 0.12) {
+  if (mag > 0.12) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
@@ -4126,11 +4254,9 @@ function stepWalker(dt) {
     if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       const moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
-      if (!nuke.carried || carriedNukeFits(moved.x, moved.z)) {
-        p.x = moved.x;
-        p.z = moved.z;
-      }
-    } else if (!nuke.carried || carriedNukeFits(p.x + dx, p.z + dz)) {
+      p.x = moved.x;
+      p.z = moved.z;
+    } else {
       p.x += dx;
       p.z += dz;
     }
@@ -4140,8 +4266,8 @@ function stepWalker(dt) {
   feet.y = dropTowardFloor(feet.y, inside, dt);
   const pivots = walker.group.userData.pivots;
   if (pivots) {
-    if (!decoding && mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
-    const swing = !decoding && mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
+    if (mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
+    const swing = mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
     pivots.legL.rotation.x = swing;
     pivots.legR.rotation.x = -swing;
     pivots.armL.rotation.x = -swing * 0.85;
@@ -4153,10 +4279,11 @@ function stepWalker(dt) {
     parkNukeIfHover();
     if (nuke.hovering) resolveNukeBody(feet);
   }
-  if (walker.building === reality && meteor.stone) {
+  const meteorHere = meteor.stones.find((entry) => entry.building === walker.building);
+  if (meteorHere?.stone) {
     const dx = feet.x - METEOR_MESH.x;
     const dz = feet.z - METEOR_MESH.z;
-    const reach = 0.28 * meteor.stone.scale.x / 0.15 + 0.2;
+    const reach = 0.42 * (meteorHere.stone.scale.x || 1) + 0.15;
     if (feet.y > 9.4 && feet.y < 14.6 && dx * dx + dz * dz < reach * reach) {
       const dist = Math.hypot(dx, dz) || 1;
       feet.x = METEOR_MESH.x + (dx / dist) * reach;
@@ -4239,7 +4366,9 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：拾取 1-4 的印章后，点这里选择印记');
     else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
-    else if (type === 'nuke') setStatus(nuke.carried ? '点击放到面前' : '核弹外壳，点击拿起。弹芯是实心的，外壳不是');
+    else if (type === 'hatch') setStatus(chosen.object.userData.door.hatchOpen ? '小窗已拉开，点击关上' : '小窗，点击拉开。和脑袋一样高，可以看外面');
+    else if (type === 'shell') setStatus(nuke.split ? '点击把金属外壳合上' : '点击把金属外壳拆成两半');
+    else if (type === 'nuke') setStatus(nuke.carried ? '点击放到面前' : '取出里面的核弹');
     else if (type === 'key') setStatus('钥匙，点击拾取');
     else if (type === 'pot') setStatus('透析壶，点击拾取');
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
@@ -4493,6 +4622,31 @@ document.getElementById('clockSkip').addEventListener('click', (event) => {
   skipSealMinutes(mins);
   setStatus(`时间已快进 ${mins} 分钟，现在 ${formatClock(sealNowSeconds())}`);
 });
+function toggleDecipher() {
+  if (!walker) return;
+  ensureSealClock();
+  const button = document.getElementById('decipherSkill');
+  if (meteor.active) {
+    meteor.active = false;
+    meteor.last = null;
+    if (button) button.textContent = '破译陨石';
+    if (meteor.progress > 0) {
+      docItem.carried = true;
+      setStatus(`破译已终止，累计 ${formatDuration(meteor.progress)}。把文档存入二楼或三楼终端可以查看`);
+    } else setStatus('破译已终止');
+    return;
+  }
+  if (!meteorInSight()) {
+    setStatus('要先看到陨石表面，才能使用破译技能');
+    return;
+  }
+  meteor.active = true;
+  meteor.last = null;
+  if (button) button.textContent = '终止破译';
+  setStatus('开始破译。持续看到陨石才累计时间，视线离开会暂停');
+}
+
+document.getElementById('decipherSkill').addEventListener('click', toggleDecipher);
 document.getElementById('sectionToggle').addEventListener('click', () => {
   if (section.on) {
     setSection(false);

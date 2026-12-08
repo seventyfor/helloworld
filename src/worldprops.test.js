@@ -2,15 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DECIPHER_SECONDS,
-  decipherProgress,
+  DOLL_HEIGHT,
   annihilationAllowed,
   bodyStoppedByNuke,
   canCarry,
+  decipherReady,
+  decipherTick,
   hoverPadAt,
   hoverPoint,
-  inDecipherCircle,
+  lookingAtPoint,
   meteorScale,
   meteorShrinkCount,
+  meteorStoneGeometry,
   nukeContact,
   strongRadiation,
 } from './worldprops.js';
@@ -24,20 +27,37 @@ test('the meteor stays full size at the first morning and shrinks after each lat
   assert.ok(Math.abs(meteorScale(8 * 3600 + 2 * 86400) - 0.81) < 1e-9);
 });
 
-test('deciphering only advances inside the circle and can be skipped forward', () => {
-  assert.equal(inDecipherCircle(12.5, 2.5, 10), true);
-  assert.equal(inDecipherCircle(12.5, 4.2, 10), false);
-  assert.equal(inDecipherCircle(12.5, 2.5, 5), false);
-  const start = decipherProgress(0, true, 100, null);
+test('the meteor is a little taller than the doll and wider at the base', () => {
+  const geom = meteorStoneGeometry();
+  const box = geom.boundingBox;
+  const height = box.max.y - box.min.y;
+  assert.ok(height > DOLL_HEIGHT, `height ${height}`);
+  assert.ok(height < 1.45, `height ${height}`);
+  let bottom = 0;
+  let top = 0;
+  const pos = geom.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const y = pos.getY(i);
+    const span = Math.hypot(pos.getX(i), pos.getZ(i));
+    if (y < height * 0.35) bottom = Math.max(bottom, span);
+    if (y > height * 0.7) top = Math.max(top, span);
+  }
+  assert.ok(bottom > top);
+  assert.ok(bottom * 2 > 0.6);
+});
+
+test('decipher time accumulates only while watching and succeeds after four hours', () => {
+  assert.equal(lookingAtPoint([0, 1, 0], [0, 0, 1], [0, 1, 2]), true);
+  assert.equal(lookingAtPoint([0, 1, 0], [0, 0, 1], [0, 1, -2]), false);
+  const start = decipherTick(0, true, 100, null);
   assert.equal(start.progress, 0);
-  const hour = decipherProgress(start.progress, true, 100 + 3600, start.last);
+  const hour = decipherTick(start.progress, true, 100 + 3600, start.last);
   assert.equal(hour.progress, 3600);
-  const paused = decipherProgress(hour.progress, false, 100 + 7200, hour.last);
+  const paused = decipherTick(hour.progress, false, 100 + 7200, hour.last);
   assert.equal(paused.progress, 3600);
   assert.equal(paused.last, null);
-  const done = decipherProgress(DECIPHER_SECONDS - 10, true, 5000, 5000 - 100);
-  assert.equal(done.done, true);
-  assert.equal(done.progress, DECIPHER_SECONDS);
+  assert.equal(decipherReady(DECIPHER_SECONDS - 1), false);
+  assert.equal(decipherReady(DECIPHER_SECONDS), true);
 });
 
 test('strong radiation is the whole third floor and every corridor', () => {
