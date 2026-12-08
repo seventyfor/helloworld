@@ -316,7 +316,8 @@ function buildShell() {
     addWall(floor, 'x', 0, 0, BUILD_W, y0, y1, gateHole, positions);
     addWall(floor, 'x', BUILD_L, 0, BUILD_W, y0, y1, gateHole, positions);
 
-    addWall(floor, 'x', 5, 0, 5, y0, y1, [], positions);
+    if (floor === 0) addRoom12Arch(floor, positions, null, null);
+    else addWall(floor, 'x', 5, 0, 5, y0, y1, [], positions);
     addWall(floor, 'x', 15, 0, 5, y0, y1, [], positions);
     addWall(floor, 'x', 5, 10, 15, y0, y1, [], positions);
     addWall(floor, 'x', 10, 10, 15, y0, y1, [], positions);
@@ -347,7 +348,8 @@ function addSolidStorey(floor, southHoles, northHoles) {
   addVertical(group, zQuads([]), 'z', BUILD_W, pack.wall, pack.wall);
   addVertical(group, xQuads(gate), 'x', 0, pack.wall, pack.wall);
   addVertical(group, xQuads(gate), 'x', BUILD_L, pack.wall, pack.wall);
-  addVertical(group, [[0, y0, 5, y1]], 'x', mx(5), pack.wall, pack.wall);
+  if (floor === 0) addRoom12Arch(floor, null, group, pack.wall);
+  else addVertical(group, [[0, y0, 5, y1]], 'x', mx(5), pack.wall, pack.wall);
   addVertical(group, [[0, y0, 5, y1]], 'x', mx(15), pack.wall, pack.wall);
   for (const x of [5, 10, 15]) addVertical(group, [[10, y0, 15, y1]], 'x', mx(x), pack.wall, pack.wall);
   addHorizontal(group, 0, BUILD_L, 0, 5, y0, true, pack.floor);
@@ -549,6 +551,77 @@ function solidMesh(pos, nor, uv, material) {
   const mesh = new THREE.Mesh(geo, material);
   markSolid(mesh);
   return mesh;
+}
+
+// Ground-floor opening between rooms 1 and 2: a round arch, narrow jambs, no sill.
+function addRoom12Arch(floor, occPositions, group, material) {
+  const x = mx(5);
+  const y0 = 0;
+  const y1 = FLOOR_H;
+  const z0 = 0;
+  const z1 = 5;
+  const pier = 0.28;
+  const radius = (z1 - z0 - pier * 2) / 2;
+  const zc = (z0 + z1) / 2;
+  const steps = 20;
+  const samples = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const z = z0 + pier + ((z1 - z0 - pier * 2) * i) / steps;
+    const dz = z - zc;
+    const y = y0 + Math.sqrt(Math.max(0, radius * radius - dz * dz));
+    samples.push({ z, y });
+  }
+  const quads = [
+    [[z0, y0], [z0 + pier, y0], [z0 + pier, y1], [z0, y1]],
+    [[z1 - pier, y0], [z1, y0], [z1, y1], [z1 - pier, y1]],
+  ];
+  for (let i = 0; i < samples.length - 1; i += 1) {
+    const a = samples[i];
+    const b = samples[i + 1];
+    quads.push([[a.z, a.y], [b.z, b.y], [b.z, y1], [a.z, y1]]);
+  }
+  const emit = (xPlane, positions) => {
+    for (const [p, q, r, s] of quads) {
+      pushQuad(
+        positions,
+        [xPlane, p[1], p[0]],
+        [xPlane, q[1], q[0]],
+        [xPlane, r[1], r[0]],
+        [xPlane, s[1], s[0]],
+      );
+    }
+  };
+  if (occPositions) {
+    emit(x, occPositions);
+    const edge = (ax, ay, az, bx, by, bz) => addEdge(floor, [ax, ay, az], [bx, by, bz]);
+    edge(x, y0, z0, x, y1, z0);
+    edge(x, y1, z0, x, y1, z1);
+    edge(x, y1, z1, x, y0, z1);
+    for (let i = 0; i < samples.length - 1; i += 1) {
+      edge(x, samples[i].y, samples[i].z, x, samples[i + 1].y, samples[i + 1].z);
+    }
+  }
+  if (group && material) {
+    for (const side of [1, -1]) {
+      const pos = [];
+      const nor = [];
+      const uv = [];
+      const xPlane = x + side * 0.015;
+      for (const [p, q, r, s] of quads) {
+        const span = Math.abs(q[0] - p[0]) / 1.7;
+        const rise = (y1 - Math.min(p[1], q[1])) / 1.7;
+        pushFace(pos, nor, uv,
+          [xPlane, p[1], p[0]],
+          [xPlane, q[1], q[0]],
+          [xPlane, r[1], r[0]],
+          [xPlane, s[1], s[0]],
+          [side, 0, 0],
+          [0, 0], [span, 0], [span, rise], [0, rise]);
+      }
+      const mesh = solidMesh(pos, nor, uv, material);
+      if (mesh) group.add(mesh);
+    }
+  }
 }
 
 function addVertical(group, quads, axis, constant, plusMat, minusMat) {
