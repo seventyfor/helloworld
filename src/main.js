@@ -2123,15 +2123,18 @@ function paintArmName(mesh, name) {
 
 function makeWalkerFigure(look = dollById(currentDoll)) {
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xe0b48a });
-  const hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
+  const hairMat = new THREE.MeshLambertMaterial({
+    color: look.hair,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
   const shirtMat = new THREE.MeshLambertMaterial({ color: look.shirt });
   const shirtBackMat = new THREE.MeshLambertMaterial({ color: look.coat });
   const pantsMat = new THREE.MeshLambertMaterial({ color: look.pants });
   const faceMap = canvasTex((ctx) => {
     ctx.fillStyle = '#e0b48a';
     ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = '#4a3428';
-    ctx.fillRect(0, 0, 64, 12);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(8, 22, 16, 14);
     ctx.fillRect(40, 22, 16, 14);
@@ -2173,12 +2176,12 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   addBox(0.20, 0.38, 0.10, 0, 0.57, 0, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, 0.056, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, -0.056, shirtBackMat);
-  addBox(0.20, 0.20, 0.20, 0, 0.90, 0, skinMat);
-  addBox(0.21, 0.07, 0.21, 0, 0.97, 0, hairMat);
-  const nape = addBox(0.16, 0.07, 0.05, 0, 0.86, -0.1, hairMat);
-  const longHair = addBox(0.18, 0.7, 0.05, 0, 0.48, -0.12, hairMat);
-  const lockL = addBox(0.045, 0.55, 0.04, -0.09, 0.52, -0.04, hairMat);
-  const lockR = addBox(0.045, 0.55, 0.04, 0.09, 0.52, -0.04, hairMat);
+  addBox(0.18, 0.16, 0.18, 0, 0.88, 0, skinMat);
+  addBox(0.22, 0.1, 0.22, 0, 1.02, -0.01, hairMat);
+  const nape = addBox(0.16, 0.08, 0.04, 0, 0.9, -0.13, hairMat);
+  const longHair = addBox(0.18, 0.72, 0.04, 0, 0.52, -0.16, hairMat);
+  const lockL = addBox(0.04, 0.58, 0.04, -0.12, 0.55, -0.08, hairMat);
+  const lockR = addBox(0.04, 0.58, 0.04, 0.12, 0.55, -0.08, hairMat);
   const longLocks = [longHair, lockL, lockR];
   for (const lock of longLocks) lock.visible = !!look.hairLong;
   nape.visible = !look.hairLong;
