@@ -17,8 +17,8 @@ import {
   sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
 import {
-  DECIPHER_RADIUS, DECIPHER_SECONDS, METEOR_MESH, decipherProgress, hoverPoint, inDecipherCircle,
-  meteorScale, strongRadiation,
+  BODY_KG, DECIPHER_RADIUS, DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, canCarry, decipherProgress,
+  hoverPoint, inDecipherCircle, meteorScale, strongRadiation,
 } from './worldprops.js';
 
 const THEME_COLORS = {
@@ -1127,6 +1127,8 @@ function removeAnchor() {
   const anchorDoors = document.getElementById('anchorDoorList');
   if (anchorDoors) anchorDoors.replaceChildren();
   seal.echo = null;
+  echoItems.seal = null;
+  echoItems.key = null;
   refreshStateButtons();
   applyShownBuildings();
   setStatus('已移除锚定建筑，现实建筑回到原位');
@@ -1776,6 +1778,10 @@ function activatePick(result) {
     }
     if (type === 'key') {
       if (keyItem.carried) return;
+      if (!canCarry(carriedIds(), 'key')) {
+        setStatus(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+        return;
+      }
       keyItem.carried = true;
       keyItem.parked = walker ? walkerCellLabel() : '1-5';
       if (keyItem.mesh) keyItem.mesh.visible = false;
@@ -1799,7 +1805,18 @@ function activatePick(result) {
         setStatus(`破译文档已存入 ${data.floor} 楼这间终端机`);
         return;
       }
-      setStatus(data.page.visible ? '这台终端机里有破译文档' : `${data.floor} 楼终端机`);
+      const pad = document.getElementById('codePad');
+      const entry = document.getElementById('codeEntry');
+      if (pad && entry) {
+        entry.value = '';
+        pad.hidden = false;
+        entry.focus();
+      }
+      setStatus(nuke.armed ? '核弹已激活' : '输入终端密钥');
+      return;
+    }
+    if (type === 'nuke') {
+      setStatus(nuke.armed ? '核弹已激活，外壳指示灯为绿色' : '核弹未激活，外壳指示灯为红色');
       return;
     }
     if (type === 'arrow' || type === 'wheel') {
@@ -2052,7 +2069,67 @@ function captureSealSnapshot() {
       yaw: walker.yaw,
       pitch: walker.pitch,
     } : null,
+    items: itemPoses(),
   };
+}
+
+function carriedIds() {
+  const ids = [];
+  if (seal.carried) ids.push('seal');
+  if (keyItem.carried) ids.push('key');
+  return ids;
+}
+
+function itemMesh(id) {
+  return id === 'seal' ? seal.token : keyItem.mesh;
+}
+
+function itemRecordPose(id) {
+  const carried = id === 'seal' ? seal.carried : keyItem.carried;
+  if (carried && walker?.building === reality) {
+    return {
+      x: walker.pos.x + (id === 'seal' ? 0.16 : -0.16),
+      y: walker.pos.y + 0.55,
+      z: walker.pos.z,
+      carried: true,
+    };
+  }
+  const mesh = itemMesh(id);
+  if (!mesh || !meshInBuilding(mesh, reality)) return null;
+  return { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, carried: false };
+}
+
+function itemPoses() {
+  const items = {};
+  for (const id of ['seal', 'key']) {
+    const pose = itemRecordPose(id);
+    if (pose) items[id] = pose;
+  }
+  return items;
+}
+
+function meshInBuilding(mesh, building) {
+  let node = mesh;
+  while (node) {
+    if (node === building?.root) return true;
+    node = node.parent;
+  }
+  return false;
+}
+
+function sampleCarriedItems() {
+  if (!seal.branded || walker?.building !== reality) return;
+  if (!seal.itemLast) seal.itemLast = {};
+  for (const id of ['seal', 'key']) {
+    const pose = itemRecordPose(id);
+    if (!pose) continue;
+    const last = seal.itemLast[id];
+    const moved = !last || last.carried !== pose.carried
+      || Math.hypot(pose.x - last.x, pose.y - last.y, pose.z - last.z) > 0.03;
+    if (!moved) continue;
+    seal.itemLast[id] = { ...pose };
+    recordSeal({ type: 'item', id, ...pose });
+  }
 }
 
 function setSealNotice(text, warn) {
@@ -2144,6 +2221,10 @@ function openSealChoices() {
 
 function takeSeal() {
   if (seal.carried) return;
+  if (!canCarry(carriedIds(), 'seal')) {
+    setSealNotice(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`, true);
+    return;
+  }
   seal.carried = true;
   seal.parked = walker ? walkerCellLabel() : '1-4';
   if (seal.token) seal.token.visible = false;
@@ -2202,6 +2283,46 @@ function stampReturnMark() {
     ? '已烙回归印记。它只绑定上一次触发时记下的新世界，和眼前这个锚定世界无关'
     : '已烙下红色回归印记。它只绑定当前这个锚定印记记下的世界';
   setSealNotice(note, false);
+}
+
+function offerItemBinding() {
+  if (!seal.carried) {
+    setSealNotice('先到 1-4 拾取印章', true);
+    return;
+  }
+  if (!seal.returnMarked || !seal.returnBind) {
+    setSealNotice('还没有回归印记', true);
+    return;
+  }
+  if (seal.phase || seal.live) {
+    setSealNotice('当前锚定世界还在。印记可以换，但这个世界要锚出回到现实后才消失', true);
+    return;
+  }
+  const box = document.getElementById('bindBox');
+  const sealRow = document.getElementById('bindSealRow');
+  const keyRow = document.getElementById('bindKeyRow');
+  if (sealRow) sealRow.hidden = !seal.carried;
+  if (keyRow) keyRow.hidden = !keyItem.carried;
+  const sealBox = document.getElementById('bindSeal');
+  const keyBox = document.getElementById('bindKey');
+  if (sealBox) sealBox.checked = !!seal.carried;
+  if (keyBox) keyBox.checked = !!keyItem.carried;
+  if (box) box.hidden = false;
+  setSealNotice('选择要绑定的物品。绑定后会和人偶处于同一阶段，锚入位置按各自当前所在位置', false);
+}
+
+function confirmItemBinding(skip) {
+  const box = document.getElementById('bindBox');
+  if (box) box.hidden = true;
+  if (skip) {
+    seal.boundIds = [];
+  } else {
+    const ids = [];
+    if (document.getElementById('bindSeal')?.checked && seal.carried) ids.push('seal');
+    if (document.getElementById('bindKey')?.checked && keyItem.carried) ids.push('key');
+    seal.boundIds = ids;
+  }
+  triggerReturnMark();
 }
 
 function triggerReturnMark() {
@@ -2270,7 +2391,8 @@ function advanceSealPhase() {
       updateSealHud();
       return;
     }
-    setStatus('已进入锚入期。人偶在锚定建筑里，现实建筑已隐藏。锚定时间比现实早一段固定差值');
+    shiftBoundItems('anchor');
+    setStatus('已进入锚入期。绑定的物品按各自当前位置进入锚定世界');
   } else if (next === 'prep-out') {
     showReal = true;
     showAnchor = true;
@@ -2285,6 +2407,8 @@ function advanceSealPhase() {
         return;
       }
     }
+    shiftBoundItems('real');
+    seal.boundIds = [];
     seal.phase = null;
     seal.live = null;
     seal.triggerAt = 0;
@@ -2393,6 +2517,14 @@ const meteor = {
   done: false,
 };
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
+const echoItems = { seal: null, key: null };
+const nuke = {
+  code: String(Math.floor(Math.random() * 1000000)).padStart(6, '0'),
+  armed: false,
+  lights: [],
+  timer: 0,
+  ctx: null,
+};
 const docItem = { carried: false, held: null, page: null };
 
 function glyphTexture() {
@@ -2591,6 +2723,340 @@ function placeWorldProps() {
   }
 }
 placeWorldProps();
+placeNuke();
+
+function placeNuke() {
+  const group = new THREE.Group();
+  const metal = new THREE.MeshLambertMaterial({ color: 0xc5ced6 });
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.6, 28, 18),
+    new THREE.MeshLambertMaterial({ color: 0xb7c3ce, transparent: true, opacity: 0.28, depthWrite: false }),
+  );
+  const cage = new THREE.Mesh(
+    new THREE.SphereGeometry(0.6, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xe7eef4, wireframe: true }),
+  );
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1, 20, 14),
+    new THREE.MeshLambertMaterial({ color: 0x2a3036 }),
+  );
+  group.add(shell, cage, core);
+  for (let i = 0; i < 3; i += 1) {
+    const angle = (i / 3) * Math.PI * 2;
+    const dir = new THREE.Vector3(Math.cos(angle), 0.12, Math.sin(angle)).normalize();
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8), metal);
+    strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    strut.position.copy(dir).multiplyScalar(0.35);
+    group.add(strut);
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.035, 10, 8),
+      new THREE.MeshLambertMaterial({ color: 0xff3344, emissive: 0xff2233, emissiveIntensity: 0.8 }),
+    );
+    lamp.position.copy(dir).multiplyScalar(0.62);
+    lamp.userData.lamp = true;
+    group.add(lamp);
+    nuke.lights.push(lamp);
+  }
+  group.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.raycast = () => {};
+      markSolid(obj);
+    }
+  });
+  const pick = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 8), pickMat);
+  pick.userData = { type: 'nuke' };
+  markVisual(pick);
+  group.add(pick);
+  pickList.push(pick);
+  group.position.set(7.5, 0.6, 12.5);
+  reality.floorGroups[0].add(group);
+  nuke.group = group;
+}
+
+function submitNukeCode() {
+  const entry = document.getElementById('codeEntry');
+  const value = (entry?.value || '').trim();
+  if (value === nuke.code) {
+    nuke.armed = true;
+    for (const lamp of nuke.lights) {
+      lamp.material.color.set(0x39e27a);
+      lamp.material.emissive.set(0x1fa85a);
+    }
+    document.getElementById('codePad').hidden = true;
+    setStatus('密钥正确，核弹已激活');
+    return;
+  }
+  setStatus('密钥不对');
+}
+
+function audioCtx() {
+  if (!nuke.ctx) nuke.ctx = new AudioContext();
+  if (nuke.ctx.state === 'suspended') nuke.ctx.resume();
+  return nuke.ctx;
+}
+
+function stopNukeBroadcast() {
+  if (nuke.timer) clearTimeout(nuke.timer);
+  nuke.timer = 0;
+  if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+}
+
+function playNukeBroadcast() {
+  stopNukeBroadcast();
+  const ctx = audioCtx();
+  const digits = nuke.code.split('').map((n) => Number(n));
+  let when = ctx.currentTime + 0.05;
+  for (const digit of digits) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = 380 + digit * 48;
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(0.07, when + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.26);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(when);
+    osc.stop(when + 0.28);
+    when += 0.36;
+  }
+  if (typeof speechSynthesis !== 'undefined') {
+    const voice = new SpeechSynthesisUtterance(`密钥 ${nuke.code.split('').join(' ')}`);
+    voice.lang = 'zh-CN';
+    voice.rate = 0.85;
+    speechSynthesis.speak(voice);
+  }
+  nuke.timer = setTimeout(playNukeBroadcast, Math.max(400, (when - ctx.currentTime) * 1000 + 500));
+}
+
+function updateNukeBroadcast() {
+  const door = reality?.doors?.find((item) => item.id === '1-6');
+  const inside = walker?.building === reality && walkerCellLabel() === '1-6';
+  const hear = !!(door && !door.open && inside);
+  if (hear && !nuke.timer) playNukeBroadcast();
+  if (!hear && nuke.timer) stopNukeBroadcast();
+}
+
+function shiftBoundItems(toKind) {
+  const ids = seal.boundIds || [];
+  if (!ids.length || !reality || !anchor) return;
+  updatePairs();
+  for (const id of ids) {
+    const carried = id === 'seal' ? seal.carried : keyItem.carried;
+    if (carried) continue;
+    moveFreeItem(id, toKind);
+  }
+}
+
+function moveFreeItem(id, toKind) {
+  const mesh = itemMesh(id);
+  const from = meshInBuilding(mesh, anchor) ? anchor : reality;
+  const to = toKind === 'anchor' ? anchor : reality;
+  if (!mesh || from === to) return;
+  const layoutX = mx(mesh.position.x);
+  const label = areaLabel(layoutX, mesh.position.z, mesh.position.y + 0.05);
+  const parsed = parseAreaLabel(label);
+  const cell = regionAt(layoutX, mesh.position.z);
+  if (!parsed || !cell) return;
+  const target = transferTarget(pairRows, parsed.floor, parsed.room, from === anchor);
+  const spot = target ? spotInSpace(target.floor, target.room) : null;
+  if (!spot) {
+    setStatus(`${id === 'seal' ? '印章' : '钥匙'}对应到建筑外，留在原地`);
+    return;
+  }
+  const cx = (cell.x0 + cell.x1) / 2;
+  const cz = (cell.z0 + cell.z1) / 2;
+  const floorY = (parsed.floor - 1) * FLOOR_H;
+  const destX = mx(spot.x + (layoutX - cx));
+  const destZ = spot.z + (mesh.position.z - cz);
+  const destY = (target.floor - 1) * FLOOR_H + (mesh.position.y - floorY);
+  to.floorGroups[target.floor - 1].add(mesh);
+  mesh.position.set(destX, destY, destZ);
+  mesh.visible = true;
+}
+
+function parseAreaLabel(label) {
+  const dash = label.indexOf('-');
+  if (dash < 0) return null;
+  const floor = Number(label.slice(0, dash));
+  const roomRaw = label.slice(dash + 1);
+  if (!floor) return null;
+  return { floor, room: /^[0-9]+$/.test(roomRaw) ? Number(roomRaw) : roomRaw };
+}
+
+function ensureItemEcho(id) {
+  if (!anchor) return null;
+  if (echoItems[id]) return echoItems[id];
+  const group = id === 'seal' ? buildInkSeal() : makeKeyModel();
+  group.traverse((obj) => {
+    if (obj.isMesh) obj.raycast = () => {};
+  });
+  anchor.root.add(group);
+  echoItems[id] = group;
+  return group;
+}
+
+function makeKeyModel() {
+  const key = new THREE.Group();
+  const gold = new THREE.MeshLambertMaterial({ color: 0xd4b15a });
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 8, 16), gold);
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.018), gold);
+  shaft.position.x = 0.07;
+  const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.028, 0.012), gold);
+  tooth.position.set(0.11, -0.016, 0);
+  bow.rotation.y = Math.PI / 2;
+  key.add(bow, shaft, tooth);
+  return key;
+}
+
+function placeReplayItems() {
+  if (!seal.live || !anchor || !seal.phase) return;
+  const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.triggerAt));
+  for (const id of ['seal', 'key']) {
+    const pose = state.items?.[id];
+    const echo = ensureItemEcho(id);
+    if (!echo) continue;
+    if (!pose) {
+      echo.visible = false;
+      continue;
+    }
+    echo.visible = true;
+    if (pose.carried && seal.echo?.userData?.pivots) {
+      const arm = id === 'seal' ? seal.echo.userData.pivots.armR : seal.echo.userData.pivots.armL;
+      if (echo.parent !== arm) arm.add(echo);
+      echo.position.set(0, -0.4, 0.06);
+      echo.rotation.set(0, 0, 0);
+    } else {
+      if (echo.parent !== anchor.root) anchor.root.add(echo);
+      echo.position.set(pose.x, pose.y, pose.z);
+    }
+  }
+}
+
+function cutMaterial(color, kind) {
+  return new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL1,
+    uniforms: {
+      color: { value: new THREE.Color(color) },
+      pastInv: { value: new THREE.Matrix4() },
+      active: { value: 0 },
+    },
+    vertexShader: `
+      varying vec3 vCutWorld;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vCutWorld = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform mat4 pastInv;
+      uniform float active;
+      varying vec3 vCutWorld;
+      float sdBox(vec3 p, vec3 b) {
+        vec3 q = abs(p) - b;
+        return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+      }
+      float sdRoundBox(vec3 p, vec3 b, float r) {
+        return sdBox(p, b - r) - r;
+      }
+      float sdTorus(vec3 p, float R, float r) {
+        vec2 q = vec2(length(p.xy) - R, p.z);
+        return length(q) - r;
+      }
+      float sealSdf(vec3 p) {
+        return sdRoundBox(p, vec3(0.017, 0.039, 0.017), 0.006);
+      }
+      float keySdf(vec3 p) {
+        vec3 bow = vec3(p.z, p.y, -p.x);
+        float a = sdTorus(bow, 0.035, 0.008);
+        float b = sdBox(p - vec3(0.07, 0.0, 0.0), vec3(0.055, 0.006, 0.009));
+        float c = sdBox(p - vec3(0.11, -0.016, 0.0), vec3(0.01, 0.014, 0.006));
+        return min(a, min(b, c));
+      }
+      void main() {
+        if (active > 0.5) {
+          vec3 local = (pastInv * vec4(vCutWorld, 1.0)).xyz;
+          float dist = ${kind === 'key' ? 'keySdf(local)' : 'sealSdf(local)'};
+          if (dist < 0.0) discard;
+        }
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+}
+
+function rememberMaterial(mesh, kind) {
+  mesh.traverse((obj) => {
+    if (!obj.isMesh || obj.userData.type || obj.userData.cutReady) return;
+    obj.userData.cutReady = true;
+    obj.userData.plainMat = obj.material;
+    const color = obj.material?.color ? obj.material.color.getHex() : 0xffffff;
+    obj.userData.cutMat = cutMaterial(color, kind);
+  });
+}
+
+function applyAnnihilation() {
+  const live = seal.phase === 'in' || seal.phase === 'prep-out';
+  if (anchor) anchor.root.updateMatrixWorld(true);
+  for (const id of ['seal', 'key']) {
+    const echo = echoItems[id];
+    const carried = id === 'seal' ? seal.carried : keyItem.carried;
+    const real = carried ? (id === 'seal' ? seal.hand : keyItem.hand) : itemMesh(id);
+    const inAnchor = carried ? walker?.building === anchor : meshInBuilding(real, anchor);
+    const bound = (seal.boundIds || []).includes(id) && inAnchor;
+    if (!real) continue;
+    rememberMaterial(real, id);
+    const on = !!(live && bound && echo && echo.visible);
+    const inv = on ? echo.matrixWorld.clone().invert() : null;
+    real.traverse((obj) => {
+      if (!obj.isMesh || obj.userData.type || !obj.userData.cutMat) return;
+      if (!on) {
+        obj.material = obj.userData.plainMat;
+        return;
+      }
+      obj.userData.cutMat.uniforms.pastInv.value.copy(inv);
+      obj.userData.cutMat.uniforms.active.value = 1;
+      obj.material = obj.userData.cutMat;
+    });
+  }
+}
+
+function syncHandItems() {
+  if (!walker?.group?.userData?.pivots) return;
+  const arms = walker.group.userData.pivots;
+  if (!seal.hand) {
+    seal.hand = buildInkSeal();
+    seal.hand.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.raycast = () => {};
+      obj.userData.handItem = true;
+    });
+    seal.hand.position.set(0, -0.4, 0.05);
+  }
+  if (!keyItem.hand) {
+    keyItem.hand = makeKeyModel();
+    keyItem.hand.scale.setScalar(0.85);
+    keyItem.hand.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.raycast = () => {};
+      obj.userData.handItem = true;
+    });
+    keyItem.hand.position.set(0, -0.4, 0.05);
+  }
+  if (seal.carried) {
+    if (seal.hand.parent !== arms.armR) arms.armR.add(seal.hand);
+    seal.hand.visible = true;
+  } else {
+    seal.hand.visible = false;
+  }
+  if (keyItem.carried) {
+    if (keyItem.hand.parent !== arms.armL) arms.armL.add(keyItem.hand);
+    keyItem.hand.visible = true;
+  } else {
+    keyItem.hand.visible = false;
+  }
+}
 
 function heldSheet() {
   if (docItem.held) return docItem.held;
@@ -2703,6 +3169,10 @@ function updateSealHud() {
   syncHeldKey(on);
   updateMeteorAndDecipher();
   updateRadiationMark();
+  placeReplayItems();
+  applyAnnihilation();
+  updateNukeBroadcast();
+  syncHandItems();
   if (!on) return;
   ensureSealClock();
   const now = sealNowSeconds();
@@ -2783,7 +3253,7 @@ function placeWalkerGroup() {
   const showBody = walker.view === 'god';
   walker.group.visible = true;
   walker.group.traverse((obj) => {
-    if (obj.isMesh) obj.visible = showBody;
+    if (obj.isMesh && !obj.userData.handItem) obj.visible = showBody;
   });
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
@@ -3230,6 +3700,7 @@ function stepWalker(dt) {
     }
   }
   syncHoverItems();
+  sampleCarriedItems();
   updateMeteorAndDecipher();
   syncWalkerCamera();
   syncTeleportSelect();
@@ -3239,6 +3710,7 @@ function stepWalker(dt) {
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
+  if (nuke.ctx && nuke.ctx.state === 'suspended') nuke.ctx.resume();
   pointerDown = { x: event.clientX, y: event.clientY, moved: false };
 });
 renderer.domElement.addEventListener('pointerup', (event) => {
@@ -3529,7 +4001,13 @@ document.getElementById('sealBtn').addEventListener('click', () => {
 });
 document.getElementById('stampAnchor').addEventListener('click', stampAnchorMark);
 document.getElementById('stampReturn').addEventListener('click', stampReturnMark);
-document.getElementById('triggerReturn').addEventListener('click', triggerReturnMark);
+document.getElementById('triggerReturn').addEventListener('click', offerItemBinding);
+document.getElementById('bindConfirm').addEventListener('click', () => confirmItemBinding(false));
+document.getElementById('bindSkip').addEventListener('click', () => confirmItemBinding(true));
+document.getElementById('codeOk').addEventListener('click', submitNukeCode);
+document.getElementById('codeClose').addEventListener('click', () => {
+  document.getElementById('codePad').hidden = true;
+});
 document.getElementById('sealCancel').addEventListener('click', closeSealMenu);
 document.getElementById('clockSet').addEventListener('submit', (event) => {
   event.preventDefault();

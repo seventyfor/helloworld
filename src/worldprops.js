@@ -50,3 +50,13 @@ export const HOVER_POINTS = {
 export function hoverPoint(label) {
   return HOVER_POINTS[label] || null;
 }
+
+export const BODY_KG = 90;
+export const ITEM_KG = { seal: 0.1, key: 0.2 };
+
+export function canCarry(carried, id) {
+  const weight = ITEM_KG[id];
+  if (weight == null) return false;
+  const total = carried.reduce((sum, key) => sum + (ITEM_KG[key] || 0), 0);
+  return total + weight <= BODY_KG + 1e-9;
+}

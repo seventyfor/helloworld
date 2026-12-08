@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DECIPHER_SECONDS,
   decipherProgress,
+  canCarry,
   hoverPoint,
   inDecipherCircle,
   meteorScale,
@@ -42,6 +43,12 @@ test('strong radiation is the whole third floor and every corridor', () => {
   assert.equal(strongRadiation(17.5, 7.5, 6), true);
   assert.equal(strongRadiation(2.5, 2.5, 0.5), false);
   assert.equal(strongRadiation(2.5, 12.5, 6), false);
+});
+
+test('carried metal stays within the 90 kilogram body', () => {
+  assert.equal(canCarry([], 'seal'), true);
+  assert.equal(canCarry(['seal'], 'key'), true);
+  assert.equal(canCarry([], 'nuke'), false);
 });
 
 test('hover pads sit in the middle of rooms 1-1, 1-4 and 1-5', () => {

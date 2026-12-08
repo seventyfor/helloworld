@@ -456,6 +456,45 @@ summary {
 
 body.walking #scalebar { bottom: 210px; }
 
+#bindBox,
+#codePad {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  width: min(320px, calc(100% - 32px));
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(12, 18, 24, 0.94);
+  border: 1px solid rgba(190, 170, 120, 0.55);
+}
+
+#bindBox[hidden],
+#codePad[hidden] { display: none !important; }
+
+#bindBox p,
+#codePad p { margin: 0 0 8px; }
+
+#bindBox label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+#codeEntry {
+  width: 100%;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #33485c;
+  background: var(--button);
+  color: var(--text);
+  font-size: 20px;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+
 #radBadge {
   position: absolute;
   z-index: 8;

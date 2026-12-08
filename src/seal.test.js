@@ -92,6 +92,22 @@ test('the replay doll vanishes in the anchor and returns at the exit spot', () =
   assert.equal(back.walker.z, 3);
 });
 
+test('carried items are replayed on the anchor timeline', () => {
+  const snapshot = {
+    doors: [],
+    walker: null,
+    items: { seal: { x: 1, y: 1.5, z: 2, carried: false } },
+  };
+  const events = [
+    { t: 4, type: 'item', id: 'seal', x: 3, y: 1.5, z: 2, carried: true },
+  ];
+  assert.equal(reduceSealState(snapshot, events, 1).items.seal.carried, false);
+  const later = reduceSealState(snapshot, events, 4);
+  assert.equal(later.items.seal.carried, true);
+  assert.equal(later.items.seal.x, 3);
+  assert.equal(snapshot.items.seal.x, 1);
+});
+
 test('seal phases only move forward', () => {
   assert.equal(nextSealPhase('prep-in'), 'in');
   assert.equal(nextSealPhase('in'), 'prep-out');

@@ -69,6 +69,10 @@ export function facingArrow(eye, look, arrow, insideNormal, maxDist = 3.6, minDo
 export function reduceSealState(snapshot, events, localT) {
   const doors = new Map(snapshot.doors.map((door) => [door.id, { ...door }]));
   let walker = snapshot.walker ? { visible: true, ...snapshot.walker } : null;
+  const items = {};
+  if (snapshot.items) {
+    for (const [id, pose] of Object.entries(snapshot.items)) items[id] = { ...pose };
+  }
   for (const event of events) {
     if (event.t > localT + 1e-4) break;
     if (event.type === 'door') {
@@ -92,9 +96,13 @@ export function reduceSealState(snapshot, events, localT) {
       } else {
         walker = walker ? { ...walker, visible: false } : { visible: false };
       }
+    } else if (event.type === 'item' && event.id) {
+      items[event.id] = {
+        x: event.x, y: event.y, z: event.z, carried: !!event.carried,
+      };
     }
   }
-  return { doors: [...doors.values()], walker };
+  return { doors: [...doors.values()], walker, items };
 }
 
 export function nextSealPhase(id) {
