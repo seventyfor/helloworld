@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CLOCK_START,
+  SEAL_CIRCLE,
+  anchorMoment,
+  facingArrow,
+  formatClock,
+  inGreenCircle,
+  nextSealPhase,
+  reduceSealState,
+  replayLocalT,
+} from './seal.js';
+
+test('the seal clock shows hours, minutes and seconds from 08:00:00', () => {
+  assert.equal(formatClock(CLOCK_START), '08:00:00');
+  assert.equal(formatClock(CLOCK_START + 91), '08:01:31');
+  assert.equal(formatClock(CLOCK_START + 16 * 3600), '00:00:00');
+});
+
+test('the anchor clock lags by the gap between the brand and the trigger', () => {
+  const brand = CLOCK_START;
+  const trigger = 12 * 3600;
+  assert.equal(anchorMoment(trigger, brand, trigger), brand);
+  assert.equal(anchorMoment(trigger + 30, brand, trigger), brand + 30);
+  assert.equal(replayLocalT(trigger, trigger), 0);
+  assert.equal(replayLocalT(trigger + 3600, trigger), 3600);
+});
+
+test('only the circle on corridor 1-II enables the door controls', () => {
+  assert.equal(inGreenCircle(SEAL_CIRCLE.x, SEAL_CIRCLE.z, 0), true);
+  assert.equal(inGreenCircle(SEAL_CIRCLE.x + 0.4, SEAL_CIRCLE.z, 0.2), true);
+  assert.equal(inGreenCircle(SEAL_CIRCLE.x + 0.7, SEAL_CIRCLE.z, 0), false);
+  assert.equal(inGreenCircle(SEAL_CIRCLE.x, SEAL_CIRCLE.z, 5), false);
+});
+
+test('branding needs the inside of the door and a look at the arrow', () => {
+  const arrow = [0, 2.4, 4.7];
+  const inside = [0, 0, -1];
+  assert.equal(facingArrow([0, 1.5, 2.4], [0, 0.2, 1], arrow, inside), true);
+  assert.equal(facingArrow([0, 1.5, 6.2], [0, 0, -1], arrow, inside), false);
+  assert.equal(facingArrow([0, 1.5, 2.4], [1, 0, 0], arrow, inside), false);
+});
+
+test('the anchor replays the branded state and then the later events', () => {
+  const snapshot = {
+    doors: [{ id: '1-2', open: false, arrowEast: false, seal: 'green' }],
+    walker: { x: 1, y: 0, z: 2, yaw: 0, pitch: 0 },
+  };
+  const events = [
+    { t: 10, type: 'door', id: '1-2', open: true },
+    { t: 20, type: 'seal', id: '1-2', seal: 'red' },
+    { t: 20, type: 'arrow', id: '1-2', east: true },
+    { t: 30, type: 'walker', x: 4, y: 0, z: 2, yaw: 1, pitch: 0 },
+  ];
+  const start = reduceSealState(snapshot, events, 0);
+  assert.equal(start.doors[0].open, false);
+  assert.equal(start.doors[0].seal, 'green');
+  assert.equal(start.walker.x, 1);
+  const mid = reduceSealState(snapshot, events, 15);
+  assert.equal(mid.doors[0].open, true);
+  assert.equal(mid.doors[0].seal, 'green');
+  const later = reduceSealState(snapshot, events, 30);
+  assert.equal(later.doors[0].seal, 'red');
+  assert.equal(later.doors[0].arrowEast, true);
+  assert.equal(later.walker.x, 4);
+  assert.equal(snapshot.doors[0].seal, 'green');
+});
+
+test('seal phases only move forward', () => {
+  assert.equal(nextSealPhase('prep-in'), 'in');
+  assert.equal(nextSealPhase('in'), 'prep-out');
+  assert.equal(nextSealPhase('prep-out'), 'reality');
+  assert.equal(nextSealPhase('reality'), null);
+});

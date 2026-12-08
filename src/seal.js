@@ -1,0 +1,98 @@
+import { CORRIDORS } from './layout.js';
+
+const LENGTH = 20;
+const corridorII = CORRIDORS.find((part) => part.id === 'II');
+
+// Walker space mirrors layout x. Corridor II's floor center is the green circle.
+export const SEAL_CIRCLE = {
+  x: LENGTH - (corridorII.x0 + corridorII.x1) / 2,
+  z: (corridorII.z0 + corridorII.z1) / 2,
+  radius: 0.5,
+};
+
+export const CLOCK_START = 8 * 3600;
+
+export function formatClock(totalSeconds) {
+  const whole = Math.max(0, Math.floor(totalSeconds));
+  const hh = Math.floor(whole / 3600) % 24;
+  const mm = Math.floor((whole % 3600) / 60);
+  const ss = whole % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+}
+
+// Anchor clock lags the real clock by the gap between the brand and the trigger.
+export function anchorMoment(realSeconds, brandAt, triggerAt) {
+  return realSeconds - (triggerAt - brandAt);
+}
+
+// Events are stored as seconds after the brand. At the trigger, local time is 0.
+export function replayLocalT(realSeconds, triggerAt) {
+  return realSeconds - triggerAt;
+}
+
+export function inGreenCircle(x, z, y, circle = SEAL_CIRCLE) {
+  if (y < -0.05 || y > 4.2) return false;
+  const dx = x - circle.x;
+  const dz = z - circle.z;
+  return dx * dx + dz * dz <= circle.radius * circle.radius + 1e-8;
+}
+
+// insideNormal points from the arrow toward the person standing inside the door.
+export function facingArrow(eye, look, arrow, insideNormal, maxDist = 3.6, minDot = 0.72) {
+  const to = [arrow[0] - eye[0], arrow[1] - eye[1], arrow[2] - eye[2]];
+  const dist = Math.hypot(to[0], to[1], to[2]);
+  if (dist < 0.2 || dist > maxDist) return false;
+  const inv = 1 / dist;
+  const dotLook = (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) * inv;
+  if (dotLook < minDot) return false;
+  const side = (eye[0] - arrow[0]) * insideNormal[0]
+    + (eye[1] - arrow[1]) * insideNormal[1]
+    + (eye[2] - arrow[2]) * insideNormal[2];
+  return side > 0.05;
+}
+
+// events must be in time order. localT is seconds after the brand.
+export function reduceSealState(snapshot, events, localT) {
+  const doors = new Map(snapshot.doors.map((door) => [door.id, { ...door }]));
+  let walker = snapshot.walker ? { ...snapshot.walker } : null;
+  for (const event of events) {
+    if (event.t > localT + 1e-4) break;
+    if (event.type === 'door') {
+      const door = doors.get(event.id);
+      if (door) door.open = event.open;
+    } else if (event.type === 'arrow') {
+      const door = doors.get(event.id);
+      if (door) door.arrowEast = event.east;
+    } else if (event.type === 'seal') {
+      const door = doors.get(event.id);
+      if (door) door.seal = event.seal;
+    } else if (event.type === 'walker') {
+      walker = {
+        x: event.x, y: event.y, z: event.z, yaw: event.yaw, pitch: event.pitch,
+      };
+    }
+  }
+  return { doors: [...doors.values()], walker };
+}
+
+export function nextSealPhase(id) {
+  if (id === 'prep-in') return 'in';
+  if (id === 'in') return 'prep-out';
+  if (id === 'prep-out') return 'reality';
+  return null;
+}
+
+export function sealPhaseLabel(id) {
+  if (id === 'prep-in') return '锚入准备期';
+  if (id === 'in') return '锚入期';
+  if (id === 'prep-out') return '锚出准备期';
+  return '';
+}
+
+export function sealPhaseAction(id) {
+  if (id === 'prep-in') return '进入锚入期';
+  if (id === 'in') return '进入锚出准备期';
+  if (id === 'prep-out') return '回到现实';
+  return '';
+}

@@ -11,6 +11,10 @@ import { figureParts } from './figure.js';
 import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
+import {
+  CLOCK_START, SEAL_CIRCLE, anchorMoment, facingArrow, formatClock, inGreenCircle,
+  nextSealPhase, reduceSealState, replayLocalT, sealPhaseAction, sealPhaseLabel,
+} from './seal.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -409,6 +413,7 @@ function addStoreyMarks(group, floor, y0) {
     if (i > 0) floors.add(i - 1);
     active.slabRecords.push({ mesh, floors });
   }
+  addControlCircle();
 }
 
 const visibleFloors = new Set([0, 1, 2]);
@@ -440,6 +445,21 @@ const textureCache = new Map();
 let realPacks = null;
 let anchorPacks = null;
 let realMode = false;
+const seal = {
+  clockOn: false,
+  clockStartMs: 0,
+  branded: false,
+  brandAt: 0,
+  returnMarked: false,
+  triggerAt: 0,
+  phase: null,
+  snapshot: null,
+  events: [],
+  lastSample: null,
+  echo: null,
+};
+let applyingReplay = false;
+const SEAL_COLOR = { gray: 0x9aa3ab, green: 0x2f9e4f, red: 0xd64545 };
 
 function getTexture(style, part) {
   const key = `${style}:${part}`;
@@ -716,6 +736,38 @@ function makeEdgeLines(geometry, solidMat, dashMat) {
   return [solid, dash];
 }
 
+function addControlCircle() {
+  const { x, z, radius } = SEAL_CIRCLE;
+  const y = 0.03;
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(radius, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0x2f9e4f,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  );
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.set(x, y, z);
+  disc.raycast = () => {};
+  markSolid(disc);
+  active.floorGroups[0].add(disc);
+
+  const ringGeo = new THREE.BufferGeometry();
+  ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(makeCirclePositions(radius, 40), 3));
+  const ringMat = makeLineMat(0x2f9e4f, false, 2.2);
+  const ring = makeEdgeLines(ringGeo, ringMat, ringMat)[0];
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(x, y + 0.01, z);
+  markWire(ring);
+  active.floorGroups[0].add(ring);
+}
+
 function makeCirclePositions(radius, segments) {
   const out = [];
   for (let i = 0; i < segments; i += 1) {
@@ -897,10 +949,53 @@ function createDoor(floor, room, spec) {
     ];
     const arrowGeo = new THREE.BufferGeometry();
     arrowGeo.setAttribute('position', new THREE.Float32BufferAttribute(arrowPos, 3));
-    const [arrowSolid, arrowDash] = makeEdgeLines(arrowGeo, arrowSolidMat, arrowDashMat);
-    markVisual(arrowSolid);
-    markVisual(arrowDash);
-    arrow.add(arrowSolid, arrowDash);
+    const arrowLine = arrowSolidMat.clone();
+    const arrowDash = arrowDashMat.clone();
+    arrowLine.color.set(0x9aa3ab);
+    arrowDash.color.set(0x9aa3ab);
+    lineMaterials.push(arrowLine, arrowDash);
+    if (renderer.domElement.width) {
+      arrowLine.resolution.set(renderer.domElement.width, renderer.domElement.height);
+      arrowDash.resolution.set(renderer.domElement.width, renderer.domElement.height);
+    }
+    const [arrowWire, arrowWireDash] = makeEdgeLines(arrowGeo, arrowLine, arrowDash);
+    markWire(arrowWire);
+    markWire(arrowWireDash);
+    arrow.add(arrowWire, arrowWireDash);
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, 0.4);
+    arrowShape.lineTo(0.16, 0.16);
+    arrowShape.lineTo(0.06, 0.16);
+    arrowShape.lineTo(0.06, -0.06);
+    arrowShape.lineTo(-0.06, -0.06);
+    arrowShape.lineTo(-0.06, 0.16);
+    arrowShape.lineTo(-0.16, 0.16);
+    arrowShape.closePath();
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: 0x9aa3ab,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const arrowMesh = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), arrowMat);
+    arrowMesh.position.z = -0.012;
+    arrowMesh.renderOrder = 3;
+    arrowMesh.raycast = () => {};
+    markSolid(arrowMesh);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xb7c0c8,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 40), ringMat);
+    ringMesh.position.z = -0.008;
+    ringMesh.renderOrder = 2;
+    ringMesh.raycast = () => {};
+    markSolid(ringMesh);
+    arrow.add(ringMesh, arrowMesh);
     wheel.add(arrow);
 
     const wheelPick = new THREE.Mesh(
@@ -915,6 +1010,10 @@ function createDoor(floor, room, spec) {
     record.arrow = arrow;
     record.wheelPick = wheelPick;
     record.arrowEast = false;
+    record.seal = 'gray';
+    record.arrowMat = arrowMat;
+    record.arrowLine = arrowLine;
+    record.arrowDash = arrowDash;
   }
 
   pivot.userData.openAngle = openAngle;
@@ -1017,6 +1116,10 @@ function dropBuildingPicks(b) {
 
 function removeAnchor() {
   if (!anchor) return;
+  if (seal.phase) {
+    setStatus('要结束锚定，请用印章回到现实');
+    return;
+  }
   dropBuildingPicks(anchor);
   for (const item of anchor.labels) item.obj.element.remove();
   scene.remove(anchor.root);
@@ -1036,12 +1139,17 @@ function removeAnchor() {
   if (closeAll) closeAll.disabled = true;
   const anchorDoors = document.getElementById('anchorDoorList');
   if (anchorDoors) anchorDoors.replaceChildren();
+  seal.echo = null;
   refreshStateButtons();
   applyShownBuildings();
   setStatus('已移除锚定建筑，现实建筑回到原位');
 }
 
 function makeAnchor() {
+  if (seal.phase) {
+    setStatus('回归印记的时期还没结束，不能另行复制');
+    return;
+  }
   if (anchor) removeAnchor();
   const saved = active;
   beginBuilding('anchor', document.getElementById('anchorColor').value);
@@ -1059,6 +1167,7 @@ function makeAnchor() {
     if (src.special && dst.special) {
       dst.arrowEast = !!src.arrowEast;
       if (dst.arrow) dst.arrow.rotation.z = dst.arrowEast ? Math.PI / 2 : 0;
+      paintArrow(dst, src.seal || 'gray');
     }
   }
   aligning = false;
@@ -1075,7 +1184,23 @@ function makeAnchor() {
   setStatus('已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
 }
 
+function rejectSealEdit(door) {
+  if (applyingReplay || !door.special) return '';
+  if (door.building?.kind === 'anchor' && seal.phase) return '锚定建筑正在重演过去，不能改变';
+  if (realMode && walker && !standingInCircle(walker.building)) {
+    return '走到走廊 1-II 的绿色圆圈上，才能改 1-2 密封门';
+  }
+  return '';
+}
+
 function setDoorOpen(door, open) {
+  const blocked = rejectSealEdit(door);
+  if (blocked) {
+    setStatus(blocked);
+    refreshStateButtons();
+    return;
+  }
+  const changed = door.open !== open;
   door.open = open;
   door.pivot.rotation.y = open ? door.openAngle : 0;
   refreshDoorFaces(door);
@@ -1084,6 +1209,7 @@ function setDoorOpen(door, open) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
     btn.classList.toggle('open', open);
   }
+  if (changed && door.building?.kind === 'real') recordSeal({ type: 'door', id: door.id, open });
   if (door.special) {
     alignReality();
     refreshStateButtons();
@@ -1091,32 +1217,52 @@ function setDoorOpen(door, open) {
 }
 
 function setArrowEast(door, east) {
+  const blocked = rejectSealEdit(door);
+  if (blocked) {
+    setStatus(blocked);
+    refreshStateButtons();
+    return;
+  }
+  const changed = door.arrowEast !== east;
   door.arrowEast = east;
   door.arrow.rotation.z = east ? Math.PI / 2 : 0;
+  if (changed && door.building?.kind === 'real') recordSeal({ type: 'arrow', id: door.id, east });
   alignReality();
   refreshStateButtons();
+}
+
+function paintArrow(door, name) {
+  if (!door) return;
+  door.seal = name;
+  const color = SEAL_COLOR[name] || SEAL_COLOR.gray;
+  if (door.arrowMat) door.arrowMat.color.set(color);
+  if (door.arrowLine) door.arrowLine.color.set(color);
+  if (door.arrowDash) door.arrowDash.color.set(color);
 }
 
 function paintChip(id, on, disabled) {
   const btn = document.getElementById(id);
   if (!btn) return;
   btn.disabled = !!disabled;
-  btn.classList.toggle('is-on', !!on && !disabled);
-  btn.setAttribute('aria-pressed', on && !disabled ? 'true' : 'false');
+  btn.classList.toggle('is-on', !!on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
 function refreshStateButtons() {
   const realDoor = specialDoor(reality);
   const anchorDoor = specialDoor(anchor);
-  const noAnchor = !anchorDoor;
-  paintChip('realOut', !!realDoor && !realDoor.open, false);
-  paintChip('realIn', !!realDoor && realDoor.open, false);
-  paintChip('realUp', !!realDoor && !realDoor.arrowEast, false);
-  paintChip('realLock', !!realDoor && realDoor.arrowEast, false);
-  paintChip('anchorOut', !!anchorDoor && !anchorDoor.open, noAnchor);
-  paintChip('anchorIn', !!anchorDoor && anchorDoor.open, noAnchor);
-  paintChip('anchorUp', !!anchorDoor && !anchorDoor.arrowEast, noAnchor);
-  paintChip('anchorLock', !!anchorDoor && anchorDoor.arrowEast, noAnchor);
+  const gated = !!(realMode && walker);
+  const inCircle = !gated || standingInCircle(walker.building);
+  const realBlocked = gated && !inCircle;
+  const anchorBlocked = !anchorDoor || (gated && !inCircle) || !!seal.phase;
+  paintChip('realOut', !!realDoor && !realDoor.open, realBlocked);
+  paintChip('realIn', !!realDoor && realDoor.open, realBlocked);
+  paintChip('realUp', !!realDoor && !realDoor.arrowEast, realBlocked);
+  paintChip('realLock', !!realDoor && realDoor.arrowEast, realBlocked);
+  paintChip('anchorOut', !!anchorDoor && !anchorDoor.open, anchorBlocked);
+  paintChip('anchorIn', !!anchorDoor && anchorDoor.open, anchorBlocked);
+  paintChip('anchorUp', !!anchorDoor && !anchorDoor.arrowEast, anchorBlocked);
+  paintChip('anchorLock', !!anchorDoor && anchorDoor.arrowEast, anchorBlocked);
 }
 
 function buildingName(b) {
@@ -1781,6 +1927,7 @@ function makeWalkerFigure() {
   );
   tagMesh.position.set(0, 0.9, -0.135);
   tagMesh.rotation.y = Math.PI;
+  tagMesh.userData.role = 'tag';
   tagMesh.raycast = () => {};
   group.add(tagMesh);
   group.userData.tag = {
@@ -1796,6 +1943,7 @@ function makeWalkerFigure() {
   warn.position.set(0, 1.12, 0);
   warn.center.set(0.5, 1);
   warn.visible = false;
+  warn.userData.role = 'warn';
   warn.raycast = () => {};
   group.add(warn);
   group.userData.warn = warn;
@@ -1822,12 +1970,364 @@ function applyWalkerOutfit() {
   clothes.pants.color.set(inAnchor ? 0x6b3a4a : 0x3a3a6e);
 }
 
+function sealNowSeconds() {
+  if (!seal.clockOn) return CLOCK_START;
+  return CLOCK_START + (performance.now() - seal.clockStartMs) / 1000;
+}
+
+function ensureSealClock() {
+  if (seal.clockOn) return;
+  seal.clockOn = true;
+  seal.clockStartMs = performance.now();
+}
+
+function standingInCircle(building) {
+  if (!walker || !building || walker.building !== building) return false;
+  return inGreenCircle(walker.pos.x, walker.pos.z, walker.pos.y);
+}
+
+function recordSeal(event) {
+  if (applyingReplay || !seal.branded) return;
+  seal.events.push({ t: sealNowSeconds() - seal.brandAt, ...event });
+}
+
+function sampleSealWalker(force) {
+  if (!seal.branded || !walker || walker.building?.kind !== 'real') return;
+  const now = sealNowSeconds();
+  const p = walker.pos;
+  const last = seal.lastSample;
+  const moved = !last
+    || Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) > 0.04
+    || Math.abs(walker.yaw - last.yaw) > 0.08;
+  if (!moved) return;
+  if (!force && last && now - last.when < 0.1 && Math.hypot(p.x - last.x, p.z - last.z) < 0.4) return;
+  seal.lastSample = { when: now, x: p.x, y: p.y, z: p.z, yaw: walker.yaw };
+  recordSeal({
+    type: 'walker', x: p.x, y: p.y, z: p.z, yaw: walker.yaw, pitch: walker.pitch,
+  });
+}
+
+function captureSealSnapshot() {
+  return {
+    doors: reality.doors.map((door) => ({
+      id: door.id,
+      open: door.open,
+      arrowEast: !!door.arrowEast,
+      seal: door.seal || 'gray',
+    })),
+    walker: walker && walker.building === reality ? {
+      x: walker.pos.x,
+      y: walker.pos.y,
+      z: walker.pos.z,
+      yaw: walker.yaw,
+      pitch: walker.pitch,
+    } : null,
+  };
+}
+
+function arrowLocalFrame(door) {
+  door.building.root.updateWorldMatrix(true, true);
+  door.arrow.updateWorldMatrix(true, true);
+  const point = door.building.root.worldToLocal(door.arrow.getWorldPosition(new THREE.Vector3()));
+  const worldNormal = new THREE.Vector3(0, 0, -1)
+    .applyQuaternion(door.arrow.getWorldQuaternion(new THREE.Quaternion()));
+  const normal = worldNormal.transformDirection(door.building.root.matrixWorld.clone().invert());
+  return { point, normal };
+}
+
+function canStampNow() {
+  if (!realMode || !walker || walker.view !== 'first' || walker.building !== reality) return false;
+  const door = specialDoor(reality);
+  if (!door?.arrow) return false;
+  const { point, normal } = arrowLocalFrame(door);
+  const inv = reality.root.matrixWorld.clone().invert();
+  const eye = camera.position.clone().applyMatrix4(inv);
+  const look = new THREE.Vector3();
+  camera.getWorldDirection(look).transformDirection(inv);
+  return facingArrow(
+    [eye.x, eye.y, eye.z],
+    [look.x, look.y, look.z],
+    [point.x, point.y, point.z],
+    [normal.x, normal.y, normal.z],
+  );
+}
+
+function writeReplayDoor(door, item) {
+  let changed = false;
+  if (door.open !== item.open) {
+    door.open = item.open;
+    door.pivot.rotation.y = item.open ? door.openAngle : 0;
+    refreshDoorFaces(door);
+    const btn = door.button;
+    if (btn) {
+      btn.textContent = `${door.id} ${item.open ? '开' : '关'}`;
+      btn.classList.toggle('open', item.open);
+    }
+    changed = true;
+  }
+  if (door.special && door.arrowEast !== !!item.arrowEast) {
+    door.arrowEast = !!item.arrowEast;
+    if (door.arrow) door.arrow.rotation.z = door.arrowEast ? Math.PI / 2 : 0;
+    changed = true;
+  }
+  if (door.special && item.seal && door.seal !== item.seal) paintArrow(door, item.seal);
+  return changed;
+}
+
+function ensureEcho() {
+  if (seal.echo || !anchor) return;
+  const group = makeWalkerFigure();
+  group.visible = true;
+  group.traverse((obj) => {
+    if (obj.userData?.role === 'tag' || obj.userData?.role === 'warn') {
+      obj.visible = false;
+      return;
+    }
+    if (obj.isMesh) obj.visible = true;
+  });
+  anchor.root.add(group);
+  seal.echo = group;
+}
+
+function tickSealReplay() {
+  if (!seal.phase || !anchor || !seal.snapshot) return;
+  const state = reduceSealState(seal.snapshot, seal.events, replayLocalT(sealNowSeconds(), seal.triggerAt));
+  applyingReplay = true;
+  let changed = false;
+  for (const item of state.doors) {
+    const door = anchor.doors.find((entry) => entry.id === item.id);
+    if (door && writeReplayDoor(door, item)) changed = true;
+  }
+  applyingReplay = false;
+  if (changed) {
+    alignReality();
+    refreshStateButtons();
+  }
+  ensureEcho();
+  if (seal.echo && state.walker) {
+    seal.echo.visible = true;
+    seal.echo.position.set(state.walker.x, state.walker.y + 0.03, state.walker.z);
+    seal.echo.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(state.walker.yaw || 0));
+  }
+}
+
+function closeSealMenu() {
+  const menu = document.getElementById('sealMenu');
+  if (menu) menu.hidden = true;
+}
+
+function stampAnchorMark() {
+  if (seal.branded || seal.phase) return;
+  if (!canStampNow()) {
+    setStatus('要站在 1-2 密封门内侧，并且看得到箭头，才能烙印锚定印记');
+    return;
+  }
+  paintArrow(specialDoor(reality), 'green');
+  seal.branded = true;
+  seal.brandAt = sealNowSeconds();
+  seal.snapshot = captureSealSnapshot();
+  seal.events = [];
+  seal.lastSample = {
+    when: seal.brandAt,
+    x: walker.pos.x,
+    y: walker.pos.y,
+    z: walker.pos.z,
+    yaw: walker.yaw,
+  };
+  closeSealMenu();
+  updateSealHud();
+  setStatus('已烙下绿色锚定印记。当前建筑和人偶已记为锚定起点，还没有生成锚定建筑');
+}
+
+function stampReturnMark() {
+  if (!seal.branded || seal.returnMarked || seal.phase) return;
+  if (!canStampNow()) {
+    setStatus('要站在 1-2 密封门内侧，并且看得到箭头，才能烙印回归印记');
+    return;
+  }
+  const door = specialDoor(reality);
+  paintArrow(door, 'red');
+  recordSeal({ type: 'seal', id: door.id, seal: 'red' });
+  seal.returnMarked = true;
+  closeSealMenu();
+  updateSealHud();
+  setStatus('已烙下红色回归印记。再站在门内侧看着箭头，点印章可以选择触发');
+}
+
+function triggerReturnMark() {
+  if (!seal.returnMarked || seal.phase) return;
+  if (!canStampNow()) {
+    setStatus('要站在 1-2 密封门内侧，并且看得到箭头，才能触发回归印记');
+    return;
+  }
+  seal.triggerAt = sealNowSeconds();
+  makeAnchor();
+  seal.phase = 'prep-in';
+  showReal = true;
+  showAnchor = true;
+  applyShownBuildings();
+  ensureEcho();
+  tickSealReplay();
+  closeSealMenu();
+  refreshEnterButton();
+  refreshStateButtons();
+  updateSealHud();
+  setStatus('回归印记已触发，进入锚入准备期。看得到锚定建筑，人偶仍在现实里');
+}
+
+function advanceSealPhase() {
+  const next = nextSealPhase(seal.phase);
+  if (next === 'in') {
+    showReal = false;
+    showAnchor = true;
+    applyShownBuildings();
+    seal.phase = 'in';
+    switchWalkerBuilding('anchor');
+    if (walker?.building?.kind !== 'anchor') {
+      showReal = true;
+      seal.phase = 'prep-in';
+      applyShownBuildings();
+      setStatus('对应位置在建筑外，还不能进入锚入期');
+      updateSealHud();
+      return;
+    }
+    setStatus('已进入锚入期。人偶在锚定建筑里，现实建筑已隐藏。锚定时间比现实早一段固定差值');
+  } else if (next === 'prep-out') {
+    showReal = true;
+    showAnchor = true;
+    applyShownBuildings();
+    seal.phase = 'prep-out';
+    setStatus('已进入锚出准备期。看得到现实建筑，人偶仍在锚定建筑里');
+  } else if (next === 'reality') {
+    if (walker?.building?.kind === 'anchor') {
+      switchWalkerBuilding('real');
+      if (walker?.building?.kind !== 'real') {
+        setStatus('对应位置在建筑外，还不能回到现实');
+        return;
+      }
+    }
+    seal.phase = null;
+    seal.branded = false;
+    seal.returnMarked = false;
+    seal.snapshot = null;
+    seal.events = [];
+    seal.triggerAt = 0;
+    seal.echo = null;
+    seal.lastSample = null;
+    removeAnchor();
+    refreshEnterButton();
+    setStatus('已回到现实，锚定建筑已删除');
+  }
+  refreshStateButtons();
+  updateSealHud();
+}
+
+let heldStamp = null;
+function stampArrowTexture() {
+  return canvasTex((ctx) => {
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(32, 6);
+    ctx.lineTo(52, 28);
+    ctx.lineTo(38, 28);
+    ctx.lineTo(38, 58);
+    ctx.lineTo(26, 58);
+    ctx.lineTo(26, 28);
+    ctx.lineTo(12, 28);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+function makeHeldStamp() {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.02, 0.05, 0.02),
+    new THREE.MeshLambertMaterial({ color: 0xc4b49a }),
+  );
+  body.raycast = () => {};
+  group.add(body);
+  const map = stampArrowTexture();
+  const face = new THREE.PlaneGeometry(0.018, 0.018);
+  const front = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
+    map, color: 0x2f9e4f, transparent: true, side: THREE.DoubleSide,
+  }));
+  front.position.y = 0.026;
+  front.rotation.x = -Math.PI / 2;
+  front.raycast = () => {};
+  const back = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
+    map, color: 0xd64545, transparent: true, side: THREE.DoubleSide,
+  }));
+  back.position.y = -0.026;
+  back.rotation.x = Math.PI / 2;
+  back.raycast = () => {};
+  group.add(front, back);
+  group.position.set(0.18, -0.12, -0.32);
+  group.rotation.set(0.7, -0.4, 0.15);
+  group.userData.weight = 0.1;
+  return group;
+}
+
+function syncHeldStamp(show) {
+  if (!heldStamp) heldStamp = makeHeldStamp();
+  const want = !!(show && walker && walker.view === 'first');
+  if (want && heldStamp.parent !== camera) camera.add(heldStamp);
+  else if (!want && heldStamp.parent) heldStamp.parent.remove(heldStamp);
+}
+
+function updateSealHud() {
+  const on = !!(realMode && walker);
+  document.body.classList.toggle('seal-time', on);
+  const clock = document.getElementById('sealClock');
+  const box = document.getElementById('sealBox');
+  if (clock) clock.hidden = !on;
+  if (box) box.hidden = !on;
+  syncHeldStamp(on);
+  if (!on) return;
+  ensureSealClock();
+  const now = sealNowSeconds();
+  const time = formatClock(now);
+  const timeEl = document.getElementById('sealTime');
+  const phaseEl = document.getElementById('sealPhase');
+  const anchorEl = document.getElementById('sealAnchorTime');
+  if (timeEl && timeEl.textContent !== time) timeEl.textContent = time;
+  if (phaseEl) phaseEl.textContent = sealPhaseLabel(seal.phase);
+  if (anchorEl) {
+    const label = seal.phase && seal.triggerAt
+      ? `锚定 ${formatClock(anchorMoment(now, seal.brandAt, seal.triggerAt))}`
+      : '';
+    if (anchorEl.textContent !== label) anchorEl.textContent = label;
+  }
+  const btn = document.getElementById('sealBtn');
+  if (btn) btn.textContent = sealPhaseAction(seal.phase) || '印章';
+  const menu = document.getElementById('sealMenu');
+  if (menu && seal.phase) menu.hidden = true;
+  const stampAnchorBtn = document.getElementById('stampAnchor');
+  const stampReturnBtn = document.getElementById('stampReturn');
+  const triggerBtn = document.getElementById('triggerReturn');
+  if (stampAnchorBtn) stampAnchorBtn.disabled = !!seal.branded;
+  if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded || !!seal.returnMarked;
+  if (triggerBtn) triggerBtn.disabled = !seal.returnMarked || !!seal.phase;
+  const hint = document.getElementById('sealHint');
+  if (hint) {
+    let text = '站在 1-2 门内侧、看得到箭头时，可烙绿色锚定印记。印章长 5 厘米，底边 2 厘米，重 100 克。';
+    if (seal.phase === 'prep-in') text = '锚入准备期：看得到锚定建筑，人仍在现实。按印章进入下一时期。';
+    else if (seal.phase === 'in') text = '锚入期：人在锚定建筑，现实已隐藏。锚定时间早于现实，差值不再变。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实建筑，人仍在锚定。再按一次删除锚定并回到现实。';
+    else if (seal.returnMarked) text = '红色回归印记已在门上。看着箭头，可以触发。';
+    else if (seal.branded) text = '绿色锚定印记已记下起点。再烙红色回归印记。';
+    if (hint.textContent !== text) hint.textContent = text;
+  }
+}
+
 function refreshEnterButton() {
   const btn = document.getElementById('enterBuilding');
   if (!btn) return;
   const inAnchor = walker?.building?.kind === 'anchor';
   btn.textContent = inAnchor ? '进入现实' : '进入锚定';
   btn.classList.toggle('active', !!inAnchor);
+  btn.disabled = !!seal.phase;
 }
 
 function lookUpLocal(yaw, pitch) {
@@ -2003,7 +2503,11 @@ function enterWalker() {
   setPose('stand');
   applyWalkerOutfit();
   refreshEnterButton();
-  setStatus(`人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
+  refreshStateButtons();
+  updateSealHud();
+  setStatus(realMode
+    ? `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value}。右上角从 08:00:00 计时。改 1-2 门要站在走廊 1-II 的绿圈里。`
+    : `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
 }
 
 // God view derives the walk direction from orbitYaw and orbitPitch. Store the orbit
@@ -2048,6 +2552,7 @@ function teleportWalker(value) {
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
   setPose('stand');
+  sampleSealWalker(true);
   setStatus(`已闪现到${walker.building.kind === 'anchor' ? '锚定' : '现实'} ${spot.value}`);
 }
 
@@ -2145,6 +2650,10 @@ function setWalkerView(view) {
 }
 
 function exitWalker(silent) {
+  if (seal.phase && !silent) {
+    setStatus('印记时期还没结束，先用印章走完再退出平视');
+    return;
+  }
   if (walker?.group.parent) walker.group.parent.remove(walker.group);
   walker = null;
   joy.x = 0;
@@ -2175,6 +2684,9 @@ function exitWalker(silent) {
     button.textContent = '平视';
   }
   observer = false;
+  if (!seal.branded) seal.clockOn = false;
+  updateSealHud();
+  refreshStateButtons();
   if (!silent) setStatus('已退出平视，回到原来的视角');
 }
 
@@ -2234,6 +2746,8 @@ function stepWalker(dt) {
   }
   syncWalkerCamera();
   syncTeleportSelect();
+  sampleSealWalker(false);
+  if (realMode) refreshStateButtons();
 }
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
@@ -2465,11 +2979,19 @@ teleportPlace.addEventListener('change', () => {
   renderer.domElement.focus();
 });
 document.getElementById('showReal').addEventListener('click', () => {
+  if (seal.phase) {
+    setStatus('这个时期的建筑显示由印章控制');
+    return;
+  }
   showReal = !showReal;
   applyShownBuildings();
   setStatus(showReal ? '现实建筑已显示' : '现实建筑已隐藏，重叠处保持当前建筑风格');
 });
 document.getElementById('showAnchor').addEventListener('click', () => {
+  if (seal.phase) {
+    setStatus('这个时期的建筑显示由印章控制');
+    return;
+  }
   if (!anchor) {
     setStatus('请先复制锚定建筑，才能显示或隐藏它');
     return;
@@ -2481,6 +3003,10 @@ document.getElementById('showAnchor').addEventListener('click', () => {
 document.getElementById('enterBuilding').addEventListener('click', () => {
   if (!walker) {
     setStatus('请先进入平视');
+    return;
+  }
+  if (seal.phase) {
+    setStatus('时期由印章按顺序切换，不能从这里跳转');
     return;
   }
   switchWalkerBuilding(walker.building?.kind === 'anchor' ? 'real' : 'anchor');
@@ -2500,13 +3026,27 @@ function setRealMode(on) {
   hemi.intensity = on ? 1.55 : 1.15;
   sun.intensity = on ? 1.85 : 1.35;
   applyFloorVisibility();
+  refreshStateButtons();
+  updateSealHud();
   setStatus(on
-    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。平视时重叠处按人偶所在楼层绘制，不再换科幻。平视时墙会挡住人偶，开门才能通过。'
+    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。平视从 08:00:00 计时。1-2 门内侧箭头为灰色，改门要站在 1-II 的绿圈里。'
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
 document.getElementById('walkEnter').addEventListener('click', enterWalker);
 document.getElementById('walkExit').addEventListener('click', () => exitWalker());
+document.getElementById('sealBtn').addEventListener('click', () => {
+  if (seal.phase) {
+    advanceSealPhase();
+    return;
+  }
+  const menu = document.getElementById('sealMenu');
+  if (menu) menu.hidden = !menu.hidden;
+});
+document.getElementById('stampAnchor').addEventListener('click', stampAnchorMark);
+document.getElementById('stampReturn').addEventListener('click', stampReturnMark);
+document.getElementById('triggerReturn').addEventListener('click', triggerReturnMark);
+document.getElementById('sealCancel').addEventListener('click', closeSealMenu);
 const joyBase = document.getElementById('joyBase');
 const joyKnob = document.getElementById('joyKnob');
 const JOY_LIMIT = 46;
@@ -2889,6 +3429,8 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (walker) stepWalker(dt);
   else controls.update();
+  tickSealReplay();
+  updateSealHud();
   if (realMode) {
     reality.root.updateWorldMatrix(true, false);
     overlapUniforms.realInv.value.copy(reality.root.matrixWorld).invert();
