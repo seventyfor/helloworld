@@ -530,6 +530,8 @@ body.walking #scalebar { bottom: 210px; }
   color: var(--muted);
 }
 
+#sealHint.is-warn { color: #ffb4a8; }
+
 body.seal-time #sideStack { top: 86px; }
 
 body.day #sealClock {

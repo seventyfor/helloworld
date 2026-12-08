@@ -2035,21 +2035,40 @@ function arrowLocalFrame(door) {
   return { point, normal };
 }
 
-function canStampNow() {
-  if (!realMode || !walker || walker.view !== 'first' || walker.building !== reality) return false;
+function stampBlockReason() {
+  if (!realMode || !walker) return '先进入真实模式的平视';
+  if (walker.view !== 'first') return '先切回第一人称，再对着门内箭头烙印';
+  if (walker.building !== reality) return '要站在现实建筑里才能烙印';
   const door = specialDoor(reality);
-  if (!door?.arrow) return false;
+  if (!door?.arrow) return '找不到 1-2 密封门的箭头';
   const { point, normal } = arrowLocalFrame(door);
-  const inv = reality.root.matrixWorld.clone().invert();
-  const eye = camera.position.clone().applyMatrix4(inv);
-  const look = new THREE.Vector3();
-  camera.getWorldDirection(look).transformDirection(inv);
-  return facingArrow(
+  const eye = walker.pos.clone();
+  eye.y += walker.eye ?? EYE_HEIGHT;
+  const look = lookLocal(walker.yaw, walker.pitch);
+  const seen = facingArrow(
     [eye.x, eye.y, eye.z],
     [look.x, look.y, look.z],
     [point.x, point.y, point.z],
     [normal.x, normal.y, normal.z],
+    6,
+    0.2,
   );
+  if (seen) return '';
+  const side = (eye.x - point.x) * normal.x + (eye.y - point.y) * normal.y + (eye.z - point.z) * normal.z;
+  if (side <= 0.05) return '要站到 1-2 密封门内侧，走廊那一侧不能烙印';
+  return '离箭头太远，或没有看向箭头。往门内走近，视线对准灰色箭头';
+}
+
+function canStampNow() {
+  return stampBlockReason() === '';
+}
+
+function setSealNotice(text, warn) {
+  seal.notice = text;
+  seal.noticeWarn = !!warn;
+  seal.noticeUntil = performance.now() + 3500;
+  setStatus(text);
+  updateSealHud();
 }
 
 function writeReplayDoor(door, item) {
@@ -2118,8 +2137,9 @@ function closeSealMenu() {
 
 function stampAnchorMark() {
   if (seal.branded || seal.phase) return;
-  if (!canStampNow()) {
-    setStatus('要站在 1-2 密封门内侧，并且看得到箭头，才能烙印锚定印记');
+  const blocked = stampBlockReason();
+  if (blocked) {
+    setSealNotice(blocked, true);
     return;
   }
   paintArrow(specialDoor(reality), 'green');
@@ -2135,14 +2155,14 @@ function stampAnchorMark() {
     yaw: walker.yaw,
   };
   closeSealMenu();
-  updateSealHud();
-  setStatus('已烙下绿色锚定印记。当前建筑和人偶已记为锚定起点，还没有生成锚定建筑');
+  setSealNotice('已烙下绿色锚定印记。当前建筑和人偶已记为锚定起点，还没有生成锚定建筑', false);
 }
 
 function stampReturnMark() {
   if (!seal.branded || seal.returnMarked || seal.phase) return;
-  if (!canStampNow()) {
-    setStatus('要站在 1-2 密封门内侧，并且看得到箭头，才能烙印回归印记');
+  const blocked = stampBlockReason();
+  if (blocked) {
+    setSealNotice(blocked, true);
     return;
   }
   const door = specialDoor(reality);
@@ -2150,14 +2170,14 @@ function stampReturnMark() {
   recordSeal({ type: 'seal', id: door.id, seal: 'red' });
   seal.returnMarked = true;
   closeSealMenu();
-  updateSealHud();
-  setStatus('已烙下红色回归印记。再站在门内侧看着箭头，点印章可以选择触发');
+  setSealNotice('已烙下红色回归印记。再站在门内侧看着箭头，点印章可以选择触发', false);
 }
 
 function triggerReturnMark() {
   if (!seal.returnMarked || seal.phase) return;
-  if (!canStampNow()) {
-    setStatus('要站在 1-2 密封门内侧，并且看得到箭头，才能触发回归印记');
+  const blocked = stampBlockReason();
+  if (blocked) {
+    setSealNotice(blocked, true);
     return;
   }
   seal.triggerAt = sealNowSeconds();
@@ -2311,13 +2331,17 @@ function updateSealHud() {
   if (triggerBtn) triggerBtn.disabled = !seal.returnMarked || !!seal.phase;
   const hint = document.getElementById('sealHint');
   if (hint) {
+    const noticed = seal.notice && performance.now() < seal.noticeUntil;
     let text = '站在 1-2 门内侧、看得到箭头时，可烙绿色锚定印记。印章长 5 厘米，底边 2 厘米，重 100 克。';
-    if (seal.phase === 'prep-in') text = '锚入准备期：看得到锚定建筑，人仍在现实。按印章进入下一时期。';
+    if (noticed) text = seal.notice;
+    else if (seal.phase === 'prep-in') text = '锚入准备期：看得到锚定建筑，人仍在现实。按印章进入下一时期。';
     else if (seal.phase === 'in') text = '锚入期：人在锚定建筑，现实已隐藏。锚定时间早于现实，差值不再变。';
     else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实建筑，人仍在锚定。再按一次删除锚定并回到现实。';
     else if (seal.returnMarked) text = '红色回归印记已在门上。看着箭头，可以触发。';
     else if (seal.branded) text = '绿色锚定印记已记下起点。再烙红色回归印记。';
+    else if (canStampNow()) text = '已经对着门内箭头，可以烙绿色锚定印记。';
     if (hint.textContent !== text) hint.textContent = text;
+    hint.classList.toggle('is-warn', !!(noticed && seal.noticeWarn));
   }
 }
 
