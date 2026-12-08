@@ -77,6 +77,7 @@ viewport.appendChild(renderer.domElement);
 const labelRenderer = new CSS2DRenderer();
 labelRenderer.domElement.style.position = 'absolute';
 labelRenderer.domElement.style.inset = '0';
+labelRenderer.domElement.style.overflow = 'hidden';
 labelRenderer.domElement.style.pointerEvents = 'none';
 labelRenderer.domElement.style.zIndex = '1';
 viewport.appendChild(labelRenderer.domElement);
