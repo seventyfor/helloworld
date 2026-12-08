@@ -19,7 +19,7 @@ import {
 import {
   BODY_KG, DECIPHER_RADIUS, DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
   NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherProgress, hoverPoint, inDecipherCircle,
-  meteorScale, nukeContact, strongRadiation,
+  HOVER_RADIUS, hoverPadAt, meteorScale, nukeContact, strongRadiation,
 } from './worldprops.js';
 import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
@@ -2266,7 +2266,7 @@ function closeSealMenu() {
 
 function openSealChoices() {
   if (!seal.carried) {
-    setSealNotice('印章在 1-4 房间里，走近或点击它即可拾取', true);
+    setSealNotice('印章在 1-4 房间里，点击它才能拾取', true);
     return;
   }
   seal.menuOpen = true;
@@ -2697,8 +2697,8 @@ function placeWorldProps() {
   for (const label of ['1-1', '1-4', '1-5']) {
     const spot = hoverPoint(label);
     const pad = new THREE.Mesh(
-      new THREE.RingGeometry(0.72, 1.05, 36),
-      new THREE.MeshLambertMaterial({ color: 0xb9c6d2, side: THREE.DoubleSide }),
+      new THREE.CircleGeometry(HOVER_RADIUS, 40),
+      new THREE.MeshLambertMaterial({ color: 0xf4f7fb, side: THREE.DoubleSide }),
     );
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(spot.x, 0.04, spot.z);
@@ -3423,46 +3423,34 @@ function syncHeldKey(show) {
 
 function syncHoverItems() {
   if (!walker || walker.building !== reality) return;
-  const label = walkerCellLabel();
-  const pad = hoverPoint(label);
-  if (seal.carried && pad && seal.parked !== label) {
-    const spot = hoverPoint(label);
+  const pad = hoverPadAt(walker.pos.x, walker.pos.z, walker.pos.y);
+  const release = (mesh, name) => {
+    if (!mesh) return;
+    reality.floorGroups[0].add(mesh);
+    mesh.visible = true;
+    mesh.position.set(pad.x, pad.y, pad.z);
+    setStatus(`${name}进入白圈，停在悬浮台上方`);
+  };
+  if (seal.carried && pad && seal.parked !== pad.label) {
     seal.carried = false;
-    seal.parked = label;
-    if (seal.token) {
-      reality.floorGroups[0].add(seal.token);
-      seal.token.visible = true;
-      seal.token.position.set(spot.x, spot.y, spot.z);
-    }
-    setStatus('印章是金属的，放上悬浮台后停在房间中央');
+    seal.parked = pad.label;
+    release(seal.token, '印章');
   }
-  if (keyItem.carried && pad && keyItem.parked !== label) {
-    const spot = hoverPoint(label);
+  if (keyItem.carried && pad && keyItem.parked !== pad.label) {
     keyItem.carried = false;
-    keyItem.parked = label;
-    reality.floorGroups[0].add(keyItem.mesh);
-    keyItem.mesh.visible = true;
-    keyItem.mesh.position.set(spot.x, spot.y, spot.z);
-    setStatus('钥匙停在悬浮台上方');
+    keyItem.parked = pad.label;
+    release(keyItem.mesh, '钥匙');
   }
-  if (potItem.carried && pad && potItem.parked !== label) {
-    const spot = hoverPoint(label);
+  if (potItem.carried && pad && potItem.parked !== pad.label) {
     potItem.carried = false;
-    potItem.parked = label;
-    reality.floorGroups[0].add(potItem.mesh);
-    potItem.mesh.visible = true;
-    potItem.mesh.position.set(spot.x, spot.y, spot.z);
-    setStatus('透析壶是金属的，放上悬浮台后停在房间中央');
+    potItem.parked = pad.label;
+    release(potItem.mesh, '透析壶');
   }
-  if (nuke.carried && pad && nuke.parked !== label && nuke.group) {
-    const spot = hoverPoint(label);
+  if (nuke.carried && pad && nuke.parked !== pad.label && nuke.group) {
     nuke.carried = false;
-    nuke.hovering = label;
-    nuke.parked = label;
-    reality.floorGroups[0].add(nuke.group);
-    nuke.group.visible = true;
-    nuke.group.position.set(spot.x, spot.y, spot.z);
-    setStatus('核弹是金属的，放上悬浮台后停在房间中央');
+    nuke.hovering = pad.label;
+    nuke.parked = pad.label;
+    release(nuke.group, '核弹');
   }
   if (!pad) {
     if (seal.carried) seal.parked = null;
@@ -4025,18 +4013,31 @@ function placeCarriedNuke() {
   nuke.hovering = null;
 }
 
-function parkNukeIfHover() {
-  if (!nuke.group || nuke.carried || walker?.building !== reality) return;
-  const label = areaLabel(mx(nuke.group.position.x), nuke.group.position.z, Math.max(0.2, nuke.group.position.y));
-  const spot = hoverPoint(label);
-  if (!spot) {
-    nuke.hovering = null;
+function parkLooseMetal(id, mesh) {
+  if (!mesh?.visible || itemCarried(id) || walker?.building !== reality) return;
+  const pad = hoverPadAt(mesh.position.x, mesh.position.z, mesh.position.y);
+  if (!pad) {
+    if (id === 'nuke') nuke.hovering = null;
     return;
   }
-  if (nuke.group.parent !== reality.floorGroups[0]) reality.floorGroups[0].add(nuke.group);
-  nuke.group.position.set(spot.x, spot.y, spot.z);
-  if (nuke.hovering !== label) setStatus('核弹是金属的，停在悬浮台上方');
-  nuke.hovering = label;
+  const entered = Math.hypot(mesh.position.x - pad.x, mesh.position.z - pad.z) > 0.03
+    || Math.abs(mesh.position.y - pad.y) > 0.03;
+  if (mesh.parent !== reality.floorGroups[0]) reality.floorGroups[0].add(mesh);
+  mesh.position.set(pad.x, pad.y, pad.z);
+  if (id === 'nuke') {
+    if (nuke.hovering !== pad.label) setStatus('核弹进入白圈，停在悬浮台上方');
+    nuke.hovering = pad.label;
+  } else if (entered) {
+    const names = { seal: '印章', key: '钥匙', pot: '透析壶' };
+    setStatus(`${names[id]}进入白圈，停在悬浮台上方`);
+  }
+}
+
+function parkNukeIfHover() {
+  parkLooseMetal('nuke', nuke.group);
+  parkLooseMetal('seal', seal.token);
+  parkLooseMetal('key', keyItem.mesh);
+  parkLooseMetal('pot', potItem.mesh);
 }
 
 function verticalHit(centerY, radius, feetY, bodyTop = 1.05) {
@@ -4133,11 +4134,6 @@ function stepWalker(dt) {
     pivots.legR.rotation.x = -swing;
     pivots.armL.rotation.x = -swing * 0.85;
     pivots.armR.rotation.x = swing * 0.85;
-  }
-  if (!seal.carried && walker.building === reality && feet.y < 4.5 && seal.token) {
-    const dx = feet.x - seal.token.position.x;
-    const dz = feet.z - seal.token.position.z;
-    if (dx * dx + dz * dz < 0.75 * 0.75) takeSeal();
   }
   if (nuke.carried) placeCarriedNuke();
   else {

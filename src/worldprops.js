@@ -47,8 +47,21 @@ export const HOVER_POINTS = {
   '1-5': { x: 12.5, z: 12.5, y: 1.55 },
 };
 
+// Outer edge of the white circle drawn on each hover pad.
+export const HOVER_RADIUS = 1.05;
+
 export function hoverPoint(label) {
   return HOVER_POINTS[label] || null;
+}
+
+export function hoverPadAt(x, z, y, radius = HOVER_RADIUS) {
+  if (y < -0.2 || y >= 5) return null;
+  for (const [label, spot] of Object.entries(HOVER_POINTS)) {
+    const dx = x - spot.x;
+    const dz = z - spot.z;
+    if (dx * dx + dz * dz <= radius * radius + 1e-8) return { label, ...spot };
+  }
+  return null;
 }
 
 // The 20 cm core is the only solid metal. The 1.2 m shell is a hollow cage.
