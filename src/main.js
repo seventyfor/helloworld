@@ -2797,12 +2797,12 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     pointerDown.x = event.clientX;
     pointerDown.y = event.clientY;
     if (walker.view === 'god') {
-      walker.orbitYaw = (walker.orbitYaw || 0) - dx * 0.0045;
-      walker.orbitPitch = (walker.orbitPitch ?? -0.28) + dy * 0.0035;
+      walker.orbitYaw = (walker.orbitYaw || 0) + dx * 0.0045;
+      walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
       walker.yaw = godViewYaw();
     } else {
-      walker.yaw -= dx * 0.0045;
-      walker.pitch += dy * 0.0035;
+      walker.yaw += dx * 0.0045;
+      walker.pitch -= dy * 0.0035;
     }
     return;
   }
