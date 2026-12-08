@@ -21,6 +21,9 @@ import {
   NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherProgress, hoverPoint, inDecipherCircle,
   meteorScale, nukeContact, strongRadiation,
 } from './worldprops.js';
+import {
+  geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
+} from './solid.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -2095,6 +2098,7 @@ function captureSealSnapshot() {
       pitch: walker.pitch,
     } : null,
     items: itemPoses(),
+    solids: packSolids(),
   };
 }
 
@@ -2513,6 +2517,8 @@ function buildInkSeal() {
     new THREE.MeshLambertMaterial({ color: 0x141414 }),
   );
   body.raycast = () => {};
+  body.userData.volume = true;
+  group.userData.volumeMesh = body;
   group.add(body);
   const endGeo = new THREE.PlaneGeometry(0.022, 0.022);
   const endMat = new THREE.MeshLambertMaterial({ map: sealEndTexture(), color: 0xc8c2b8 });
@@ -2524,6 +2530,8 @@ function buildInkSeal() {
   bottom.position.y = -0.0395;
   top.raycast = () => {};
   bottom.raycast = () => {};
+  top.userData.decorate = true;
+  bottom.userData.decorate = true;
   group.add(top, bottom);
   group.userData.weight = 0.1;
   return group;
@@ -2591,6 +2599,15 @@ const nuke = {
   hovering: null,
   parked: null,
 };
+const solidState = {};
+const volumeLists = { seal: [], key: [], pot: [], nuke: [] };
+const carveDone = new Set();
+const section = {
+  on: false,
+  y: 1.05,
+  plane: new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.05),
+};
+const SOLID_NAME = { seal: '印章', key: '钥匙', pot: '透析壶', nuke: '核弹' };
 const docItem = { carried: false, held: null, page: null };
 
 function glyphTexture() {
@@ -2690,15 +2707,7 @@ function placeWorldProps() {
     reality.floorGroups[0].add(pad);
   }
 
-  const key = new THREE.Group();
-  const gold = new THREE.MeshLambertMaterial({ color: 0xd4b15a });
-  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 8, 16), gold);
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.018), gold);
-  shaft.position.x = 0.07;
-  const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.028, 0.012), gold);
-  tooth.position.set(0.11, -0.016, 0);
-  bow.rotation.y = Math.PI / 2;
-  key.add(bow, shaft, tooth);
+  const key = makeKeyModel();
   const keySpot = hoverPoint('1-5');
   key.position.set(keySpot.x, keySpot.y, keySpot.z);
   key.traverse((obj) => {
@@ -2801,6 +2810,7 @@ function placeWorldProps() {
 }
 placeWorldProps();
 placeNuke();
+initItemSolids();
 
 function makeNukeModel(forWorld) {
   const group = new THREE.Group();
@@ -2820,6 +2830,8 @@ function makeNukeModel(forWorld) {
     new THREE.MeshLambertMaterial({ color: 0x2a3036 }),
   );
   core.userData.solidCore = true;
+  core.userData.volume = true;
+  group.userData.volumeMesh = core;
   group.add(shell, cage, core);
   for (let i = 0; i < 3; i += 1) {
     const angle = (i / 3) * Math.PI * 2;
@@ -2990,6 +3002,8 @@ function makePotModel(forWorld) {
     new THREE.MeshLambertMaterial({ color: 0xd5dde6 }),
   );
   ball.raycast = () => {};
+  ball.userData.volume = true;
+  group.userData.volumeMesh = ball;
   const wire = new THREE.Mesh(
     new THREE.SphereGeometry(0.15, 14, 10),
     new THREE.MeshBasicMaterial({ color: 0xf2f6fa, wireframe: true }),
@@ -3006,13 +3020,11 @@ function makePotModel(forWorld) {
 function makeKeyModel() {
   const key = new THREE.Group();
   const gold = new THREE.MeshLambertMaterial({ color: 0xd4b15a });
-  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 8, 16), gold);
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, 0.018), gold);
-  shaft.position.x = 0.07;
-  const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.028, 0.012), gold);
-  tooth.position.set(0.11, -0.016, 0);
-  bow.rotation.y = Math.PI / 2;
-  key.add(bow, shaft, tooth);
+  const solid = new THREE.Mesh(keySolidGeometry().clone(), gold);
+  solid.raycast = () => {};
+  solid.userData.volume = true;
+  key.userData.volumeMesh = solid;
+  key.add(solid);
   return key;
 }
 
@@ -3046,125 +3058,188 @@ function placeReplayItems() {
   }
 }
 
-const CUT_IDS = CARRIED_IDS;
-const CUT_KIND = { seal: 1, key: 2, pot: 3, nuke: 4 };
-const CUT_SLOTS = 4;
-
-function enableSolidCut(material) {
-  if (material.userData.solidCut) return;
-  const uniforms = {};
-  for (let i = 0; i < CUT_SLOTS; i += 1) {
-    uniforms[`cutInv${i}`] = { value: new THREE.Matrix4() };
-    uniforms[`cutKind${i}`] = { value: 0 };
+function packSolids() {
+  const solids = {};
+  for (const id of CARRIED_IDS) {
+    if (!solidState[id]) continue;
+    solids[id] = packGeometry(solidState[id].geometry);
+    if (solidState[id].generation > 0) solids[id].carved = true;
   }
-  material.userData.solidCut = uniforms;
-  material.customProgramCacheKey = () => 'solid-overlap-cut-4';
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = `varying vec3 vCutWorld;\n${shader.vertexShader}`.replace(
-      '#include <project_vertex>',
-      `#include <project_vertex>
-       vCutWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
-    );
-    shader.fragmentShader = `
-      varying vec3 vCutWorld;
-      uniform mat4 cutInv0;
-      uniform mat4 cutInv1;
-      uniform mat4 cutInv2;
-      uniform mat4 cutInv3;
-      uniform float cutKind0;
-      uniform float cutKind1;
-      uniform float cutKind2;
-      uniform float cutKind3;
-      float sdBox(vec3 p, vec3 b) {
-        vec3 q = abs(p) - b;
-        return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
-      }
-      float sdRoundBox(vec3 p, vec3 b, float r) {
-        return sdBox(p, max(b - r, 0.0)) - r;
-      }
-      float sdTorus(vec3 p, float R, float r) {
-        vec2 q = vec2(length(p.xy) - R, p.z);
-        return length(q) - r;
-      }
-      float sealCut(vec3 p) {
-        return sdRoundBox(p, vec3(0.017, 0.039, 0.017), 0.006);
-      }
-      float keyCut(vec3 p) {
-        vec3 bow = vec3(p.z, p.y, -p.x);
-        float a = sdTorus(bow, 0.035, 0.008);
-        float b = sdBox(p - vec3(0.07, 0.0, 0.0), vec3(0.055, 0.006, 0.009));
-        float c = sdBox(p - vec3(0.11, -0.016, 0.0), vec3(0.01, 0.014, 0.006));
-        return min(a, min(b, c));
-      }
-      float potCut(vec3 p) {
-        return length(p) - 0.15;
-      }
-      float nukeCut(vec3 p) {
-        return length(p) - ${NUKE_CORE_R.toFixed(2)};
-      }
-      float shapeCut(float kind, vec3 p) {
-        if (kind < 1.5) return sealCut(p);
-        if (kind < 2.5) return keyCut(p);
-        if (kind < 3.5) return potCut(p);
-        return nukeCut(p);
-      }
-      void discardOverlap(mat4 inv, float kind) {
-        if (kind < 0.5) return;
-        vec3 local = (inv * vec4(vCutWorld, 1.0)).xyz;
-        if (shapeCut(kind, local) < 0.0) discard;
-      }
-      ${shader.fragmentShader}
-    `.replace(
-      '#include <clipping_planes_fragment>',
-      `#include <clipping_planes_fragment>
-       discardOverlap(cutInv0, cutKind0);
-       discardOverlap(cutInv1, cutKind1);
-       discardOverlap(cutInv2, cutKind2);
-       discardOverlap(cutInv3, cutKind3);`,
-    );
-  };
-  material.needsUpdate = true;
+  return solids;
 }
 
-function prepareCutMeshes(group) {
-  if (!group) return;
+function initItemSolids() {
+  for (const id of CARRIED_IDS) {
+    const group = itemMesh(id);
+    const mesh = group?.userData?.volumeMesh;
+    if (!mesh) continue;
+    const geometry = mesh.geometry.clone();
+    geometry.computeBoundingBox();
+    mesh.geometry = geometry;
+    solidState[id] = { geometry, generation: 0 };
+    registerVolume(id, group);
+  }
+}
+
+function registerVolume(id, group) {
+  const mesh = group?.userData?.volumeMesh;
+  if (!mesh) return;
+  if (!volumeLists[id].includes(mesh)) {
+    mesh.material = mesh.material.clone();
+    mesh.material.side = THREE.DoubleSide;
+    volumeLists[id].push(mesh);
+  }
+  if (solidState[id]) mesh.geometry = solidState[id].geometry;
+  syncSectionMaterial(mesh);
+  syncSection();
+}
+
+function syncSectionMaterial(mesh) {
+  if (!mesh?.material) return;
+  mesh.material.clippingPlanes = section.on ? [section.plane] : [];
+  mesh.material.clipShadows = true;
+  mesh.material.side = THREE.DoubleSide;
+  mesh.material.needsUpdate = true;
+}
+
+function syncSection() {
+  section.plane.normal.set(0, -1, 0);
+  section.plane.constant = section.y;
+  for (const id of CARRIED_IDS) {
+    for (const mesh of volumeLists[id]) syncSectionMaterial(mesh);
+    const echo = echoItems[id]?.userData?.volumeMesh;
+    if (echo) syncSectionMaterial(echo);
+  }
+  renderer.localClippingEnabled = true;
+  const label = document.getElementById('sectionHeight');
+  if (label) label.textContent = section.on ? `剖面 ${section.y.toFixed(2)} 米` : '';
+}
+
+function setSection(on, y) {
+  section.on = on;
+  if (y != null) section.y = y;
+  syncSection();
+  const button = document.getElementById('sectionToggle');
+  if (button) button.classList.toggle('active', section.on);
+}
+
+function activeSolidGroup(id) {
+  if (id === 'nuke') return nuke.group;
+  if (!itemCarried(id)) return itemMesh(id);
+  if (id === 'seal') return seal.hand || seal.token;
+  if (id === 'key') return keyItem.hand || keyItem.mesh;
+  return potItem.hand || potItem.mesh;
+}
+
+function poseStamp(matrix) {
+  const p = new THREE.Vector3().setFromMatrixPosition(matrix);
+  const q = new THREE.Quaternion().setFromRotationMatrix(matrix);
+  const n = (value) => Math.round(value * 50);
+  return [n(p.x), n(p.y), n(p.z), n(q.x), n(q.y), n(q.z), n(q.w)].join(',');
+}
+
+function worldBox(geometry, matrix) {
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  return geometry.boundingBox.clone().applyMatrix4(matrix);
+}
+
+function applySnapshotSolid(group, id) {
+  const packed = seal.live?.snapshot?.solids?.[id];
+  const mesh = group?.userData?.volumeMesh;
+  if (!packed || !mesh || group.userData.solidPack === packed) return;
+  group.userData.solidPack = packed;
+  mesh.geometry = unpackGeometry(packed);
+  if (!mesh.userData.clipMat) {
+    mesh.material = mesh.material.clone();
+    mesh.userData.clipMat = true;
+  }
+  mesh.material.side = THREE.DoubleSide;
+  if (packed.carved && mesh.material.emissive) {
+    mesh.material.emissive.set(0x8fd0ff);
+    mesh.material.emissiveIntensity = 0.55;
+  }
+  syncSectionMaterial(mesh);
+  if (!packed.carved) return;
   group.traverse((obj) => {
-    if (!obj.isMesh || obj.userData.type || obj.userData.hollowShell || obj.material?.wireframe || obj.userData.cutReady) return;
-    obj.material = obj.material.clone();
-    enableSolidCut(obj.material);
-    obj.userData.cutReady = true;
+    if (!obj.isMesh || obj === mesh) return;
+    if (obj.material?.wireframe || obj.userData.decorate) obj.visible = false;
   });
 }
 
-function applyAnnihilation() {
-  const live = seal.phase === 'in' || seal.phase === 'prep-out';
-  if (anchor) anchor.root.updateMatrixWorld(true);
-  const past = [];
-  if (live) {
-    for (const id of CUT_IDS) {
-      const echo = echoItems[id];
-      if (!echo?.visible) continue;
-      echo.updateWorldMatrix(true, false);
-      past.push({ inv: echo.matrixWorld.clone().invert(), kind: CUT_KIND[id] });
+function adoptSolid(id, geometry, cutterId) {
+  const prev = solidState[id]?.geometry;
+  geometry.computeBoundingBox();
+  solidState[id] = { geometry, generation: (solidState[id]?.generation || 0) + 1 };
+  for (const mesh of volumeLists[id]) {
+    mesh.geometry = geometry;
+    const group = mesh.parent;
+    if (!group) continue;
+    group.traverse((obj) => {
+      if (!obj.isMesh || obj === mesh) return;
+      if (obj.material?.wireframe || obj.userData.decorate) obj.visible = false;
+    });
+    if (id === 'nuke') {
+      mesh.material.emissive?.set(0x8fd0ff);
+      mesh.material.emissiveIntensity = 0.55;
     }
   }
-  for (const id of CUT_IDS) {
-    const carried = itemCarried(id);
-    const real = carried ? handMesh(id) : itemMesh(id);
-    const inAnchor = carried ? walker?.building === anchor : meshInBuilding(real, anchor);
-    const bound = live && (seal.boundIds || []).includes(id) && inAnchor;
-    if (!real) continue;
-    prepareCutMeshes(real);
-    real.traverse((obj) => {
-      const uniforms = obj.material?.userData?.solidCut;
-      if (!obj.isMesh || !uniforms) return;
-      for (let i = 0; i < CUT_SLOTS; i += 1) {
-        const hit = bound ? past[i] : null;
-        uniforms[`cutKind${i}`].value = hit ? hit.kind : 0;
-        if (hit) uniforms[`cutInv${i}`].value.copy(hit.inv);
+  if (prev && prev !== geometry) prev.dispose();
+  if (seal.nextSnapshot) {
+    seal.nextSnapshot.solids = { ...(seal.nextSnapshot.solids || packSolids()), [id]: packGeometry(geometry) };
+    seal.nextSnapshot.solids[id].carved = true;
+  }
+  const shown = volumeLists[id][0];
+  if (shown?.parent) {
+    shown.parent.updateWorldMatrix(true, false);
+    setSection(true, new THREE.Vector3().setFromMatrixPosition(shown.parent.matrixWorld).y);
+  }
+  const hole = cutterId === 'key' ? '钥匙形状的镂空已经留下。' : '重叠的实心部分已经去掉。';
+  setStatus(`${SOLID_NAME[id]}被锚定世界的${SOLID_NAME[cutterId]}湮灭。${hole}下一次进入锚定世界时，那边的${SOLID_NAME[id]}也是这个形状。剖视可以看内部。`);
+}
+
+function applyAnnihilation() {
+  if (!seal.phase || !anchor) return;
+  reality.root.updateMatrixWorld(true);
+  anchor.root.updateMatrixWorld(true);
+  for (const id of CARRIED_IDS) applySnapshotSolid(echoItems[id], id);
+  const echoGeom = {};
+  const echoMatrix = {};
+  for (const id of CARRIED_IDS) {
+    const echo = echoItems[id];
+    const mesh = echo?.userData?.volumeMesh;
+    if (!echo?.visible || !mesh) continue;
+    echo.updateWorldMatrix(true, true);
+    echoGeom[id] = mesh.geometry;
+    echoMatrix[id] = echo.matrixWorld.clone();
+  }
+  for (const id of CARRIED_IDS) {
+    const group = activeSolidGroup(id);
+    const geometry = solidState[id]?.geometry;
+    if (!group?.visible || !geometry) continue;
+    group.updateWorldMatrix(true, true);
+    const matrix = group.matrixWorld.clone();
+    const origin = new THREE.Vector3().setFromMatrixPosition(matrix);
+    const box = worldBox(geometry, matrix);
+    for (const cutterId of CARRIED_IDS) {
+      if (!echoGeom[cutterId]) continue;
+      const cutterOrigin = new THREE.Vector3().setFromMatrixPosition(echoMatrix[cutterId]);
+      if (id === cutterId && samePlace(origin.distanceTo(cutterOrigin))) continue;
+      if (!box.intersectsBox(worldBox(echoGeom[cutterId], echoMatrix[cutterId]))) continue;
+      const token = `${id}:${cutterId}:${poseStamp(matrix)}:${poseStamp(echoMatrix[cutterId])}:${echoGeom[cutterId].attributes.position.count}`;
+      if (carveDone.has(token)) continue;
+      let next = null;
+      try {
+        next = subtractGeometry(geometry, matrix, echoGeom[cutterId], echoMatrix[cutterId]);
+      } catch (err) {
+        carveDone.add(token);
+        continue;
       }
-    });
+      const before = geometryVolume(geometry);
+      const after = geometryVolume(next);
+      carveDone.add(token);
+      if (before - after > 1e-6) adoptSolid(id, next, cutterId);
+      else next.dispose?.();
+    }
   }
 }
 
@@ -3257,6 +3332,7 @@ function syncHandItems() {
     });
     seal.hand.position.set(0, -0.4, 0.05);
     attachHoldPick(seal.hand, 'seal');
+    registerVolume('seal', seal.hand);
   }
   if (!keyItem.hand) {
     keyItem.hand = makeKeyModel();
@@ -3268,6 +3344,7 @@ function syncHandItems() {
     });
     keyItem.hand.position.set(0, -0.4, 0.05);
     attachHoldPick(keyItem.hand, 'key');
+    registerVolume('key', keyItem.hand);
   }
   if (seal.carried) {
     if (seal.hand.parent !== arms.armR) arms.armR.add(seal.hand);
@@ -3290,6 +3367,7 @@ function syncHandItems() {
     });
     potItem.hand.position.set(0.12, -0.42, 0.08);
     attachHoldPick(potItem.hand, 'pot', 0.22);
+    registerVolume('pot', potItem.hand);
   }
   if (potItem.carried) {
     if (potItem.hand.parent !== arms.armR) arms.armR.add(potItem.hand);
@@ -3433,10 +3511,10 @@ function updateSealHud() {
   syncHeldKey(on);
   updateMeteorAndDecipher();
   updateRadiationMark();
+  syncHandItems();
   placeReplayItems();
   applyAnnihilation();
   updateNukeBroadcast();
-  syncHandItems();
   if (!on) return;
   ensureSealClock();
   const now = sealNowSeconds();
@@ -4406,6 +4484,35 @@ document.getElementById('clockSkip').addEventListener('click', (event) => {
   const mins = Number(btn.dataset.skip);
   skipSealMinutes(mins);
   setStatus(`时间已快进 ${mins} 分钟，现在 ${formatClock(sealNowSeconds())}`);
+});
+document.getElementById('sectionToggle').addEventListener('click', () => {
+  if (section.on) {
+    setSection(false);
+    setStatus('剖视已关闭');
+    return;
+  }
+  let y = walker ? walker.pos.y + 0.8 : 1.05;
+  if (walker) {
+    let best = Infinity;
+    for (const id of CARRIED_IDS) {
+      const group = activeSolidGroup(id);
+      if (!group) continue;
+      const place = new THREE.Vector3().setFromMatrixPosition(group.matrixWorld);
+      const dist = Math.hypot(place.x - walker.pos.x, place.z - walker.pos.z);
+      if (dist < best) {
+        best = dist;
+        y = place.y;
+      }
+    }
+  }
+  setSection(true, y);
+  setStatus('剖视已打开。剖面以上被切开，用上移和下移去看物体内部的镂空');
+});
+document.getElementById('sectionUp').addEventListener('click', () => {
+  setSection(true, Math.min(15, section.y + 0.05));
+});
+document.getElementById('sectionDown').addEventListener('click', () => {
+  setSection(true, Math.max(0, section.y - 0.05));
 });
 const joyBase = document.getElementById('joyBase');
 const joyKnob = document.getElementById('joyKnob');
