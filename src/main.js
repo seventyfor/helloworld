@@ -2186,8 +2186,8 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   for (const lock of longLocks) lock.visible = !!look.hairLong;
   nape.visible = !look.hairLong;
   const armName = armNamePlate(look.name);
-  armName.position.set(-0.072, -0.2, 0);
-  armName.rotation.y = -Math.PI / 2;
+  armName.position.set(0, -0.2, -0.075);
+  armName.rotation.y = Math.PI;
   armL.add(armName);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), faceMat);
   face.position.set(0, 0.88, 0.11);
@@ -2202,7 +2202,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
     new THREE.PlaneGeometry(0.22, 0.12),
     new THREE.MeshBasicMaterial({ map: tagTexture, transparent: true }),
   );
-  tagMesh.position.set(0, 0.9, -0.135);
+  tagMesh.position.set(0, 0.58, look.hairLong ? -0.21 : -0.09);
   tagMesh.rotation.y = Math.PI;
   tagMesh.userData.role = 'tag';
   tagMesh.raycast = () => {};
@@ -2226,7 +2226,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   group.userData.warn = warn;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = {
-    shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName,
+    shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
   };
   group.visible = false;
   return group;
@@ -2252,6 +2252,7 @@ function applyWalkerOutfit() {
   if (clothes.nape) clothes.nape.visible = showHair && !look.hairLong;
   for (const lock of clothes.longLocks || []) lock.visible = showHair && !!look.hairLong;
   paintArmName(clothes.armName, look.name);
+  if (clothes.tagMesh) clothes.tagMesh.position.z = look.hairLong ? -0.21 : -0.09;
 }
 
 function sealNowSeconds() {
