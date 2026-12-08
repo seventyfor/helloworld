@@ -17,8 +17,9 @@ import {
   sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
 import {
-  BODY_KG, DECIPHER_RADIUS, DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, canCarry, decipherProgress,
-  hoverPoint, inDecipherCircle, meteorScale, strongRadiation,
+  BODY_KG, DECIPHER_RADIUS, DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
+  NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherProgress, hoverPoint, inDecipherCircle,
+  meteorScale, nukeContact, strongRadiation,
 } from './worldprops.js';
 
 const THEME_COLORS = {
@@ -1836,7 +1837,11 @@ function activatePick(result) {
       return;
     }
     if (type === 'nuke') {
-      setStatus(nuke.armed ? '核弹已激活，外壳指示灯为绿色' : '核弹未激活，外壳指示灯为红色');
+      if (nuke.carried) {
+        dropHeldItem('nuke');
+        return;
+      }
+      takeNuke();
       return;
     }
     if (type === 'arrow' || type === 'wheel') {
@@ -2093,34 +2098,43 @@ function captureSealSnapshot() {
   };
 }
 
+const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke'];
+
 function carriedIds() {
-  const ids = [];
-  if (seal.carried) ids.push('seal');
-  if (keyItem.carried) ids.push('key');
-  if (potItem.carried) ids.push('pot');
-  return ids;
+  return CARRIED_IDS.filter((id) => itemCarried(id));
 }
 
 function itemMesh(id) {
   if (id === 'seal') return seal.token;
   if (id === 'key') return keyItem.mesh;
+  if (id === 'nuke') return nuke.group;
   return potItem.mesh;
 }
 
 function handMesh(id) {
   if (id === 'seal') return seal.hand;
   if (id === 'key') return keyItem.hand;
+  if (id === 'nuke') return nuke.group;
   return potItem.hand;
 }
 
 function itemCarried(id) {
   if (id === 'seal') return seal.carried;
   if (id === 'key') return keyItem.carried;
+  if (id === 'nuke') return nuke.carried;
   return potItem.carried;
 }
 
 function itemRecordPose(id) {
   const carried = itemCarried(id);
+  if (id === 'nuke' && nuke.group && (carried ? walker?.building === reality : meshInBuilding(nuke.group, reality))) {
+    return {
+      x: nuke.group.position.x,
+      y: nuke.group.position.y,
+      z: nuke.group.position.z,
+      carried,
+    };
+  }
   if (carried && walker?.building === reality) {
     const side = id === 'key' ? -0.16 : id === 'pot' ? 0.28 : 0.16;
     return {
@@ -2137,7 +2151,7 @@ function itemRecordPose(id) {
 
 function itemPoses() {
   const items = {};
-  for (const id of ['seal', 'key', 'pot']) {
+  for (const id of CARRIED_IDS) {
     const pose = itemRecordPose(id);
     if (pose) items[id] = pose;
   }
@@ -2156,7 +2170,7 @@ function meshInBuilding(mesh, building) {
 function sampleCarriedItems() {
   if (!seal.branded || walker?.building !== reality) return;
   if (!seal.itemLast) seal.itemLast = {};
-  for (const id of ['seal', 'key', 'pot']) {
+  for (const id of CARRIED_IDS) {
     const pose = itemRecordPose(id);
     if (!pose) continue;
     const last = seal.itemLast[id];
@@ -2338,15 +2352,19 @@ function offerItemBinding() {
   const sealRow = document.getElementById('bindSealRow');
   const keyRow = document.getElementById('bindKeyRow');
   const potRow = document.getElementById('bindPotRow');
+  const nukeRow = document.getElementById('bindNukeRow');
   if (sealRow) sealRow.hidden = !seal.carried;
   if (keyRow) keyRow.hidden = !keyItem.carried;
   if (potRow) potRow.hidden = !potItem.carried;
+  if (nukeRow) nukeRow.hidden = !nuke.carried;
   const sealBox = document.getElementById('bindSeal');
   const keyBox = document.getElementById('bindKey');
   const potBox = document.getElementById('bindPot');
+  const nukeBox = document.getElementById('bindNuke');
   if (sealBox) sealBox.checked = !!seal.carried;
   if (keyBox) keyBox.checked = !!keyItem.carried;
   if (potBox) potBox.checked = !!potItem.carried;
+  if (nukeBox) nukeBox.checked = !!nuke.carried;
   if (box) box.hidden = false;
   setSealNotice('选择要绑定的物品。绑定后会和人偶处于同一阶段，锚入位置按各自当前所在位置', false);
 }
@@ -2361,6 +2379,7 @@ function confirmItemBinding(skip) {
     if (document.getElementById('bindSeal')?.checked && seal.carried) ids.push('seal');
     if (document.getElementById('bindKey')?.checked && keyItem.carried) ids.push('key');
     if (document.getElementById('bindPot')?.checked && potItem.carried) ids.push('pot');
+    if (document.getElementById('bindNuke')?.checked && nuke.carried) ids.push('nuke');
     seal.boundIds = ids;
   }
   triggerReturnMark();
@@ -2560,13 +2579,17 @@ const meteor = {
 };
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
 const potItem = { carried: false, mesh: null, parked: null, hand: null };
-const echoItems = { seal: null, key: null, pot: null };
+const echoItems = { seal: null, key: null, pot: null, nuke: null };
 const nuke = {
   code: String(Math.floor(Math.random() * 1000000)).padStart(6, '0'),
   armed: false,
   lights: [],
   timer: 0,
   ctx: null,
+  group: null,
+  carried: false,
+  hovering: null,
+  parked: null,
 };
 const docItem = { carried: false, held: null, page: null };
 
@@ -2779,26 +2802,30 @@ function placeWorldProps() {
 placeWorldProps();
 placeNuke();
 
-function placeNuke() {
+function makeNukeModel(forWorld) {
   const group = new THREE.Group();
   const metal = new THREE.MeshLambertMaterial({ color: 0xc5ced6 });
   const shell = new THREE.Mesh(
-    new THREE.SphereGeometry(0.6, 28, 18),
+    new THREE.SphereGeometry(NUKE_SHELL_R, 28, 18),
     new THREE.MeshLambertMaterial({ color: 0xb7c3ce, transparent: true, opacity: 0.28, depthWrite: false }),
   );
+  shell.userData.hollowShell = true;
   const cage = new THREE.Mesh(
-    new THREE.SphereGeometry(0.6, 10, 8),
+    new THREE.SphereGeometry(NUKE_SHELL_R, 10, 8),
     new THREE.MeshBasicMaterial({ color: 0xe7eef4, wireframe: true }),
   );
+  cage.userData.hollowShell = true;
   const core = new THREE.Mesh(
-    new THREE.SphereGeometry(0.1, 20, 14),
+    new THREE.SphereGeometry(NUKE_CORE_R, 20, 14),
     new THREE.MeshLambertMaterial({ color: 0x2a3036 }),
   );
+  core.userData.solidCore = true;
   group.add(shell, cage, core);
   for (let i = 0; i < 3; i += 1) {
     const angle = (i / 3) * Math.PI * 2;
     const dir = new THREE.Vector3(Math.cos(angle), 0.12, Math.sin(angle)).normalize();
     const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8), metal);
+    strut.userData.hollowShell = true;
     strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
     strut.position.copy(dir).multiplyScalar(0.35);
     group.add(strut);
@@ -2806,23 +2833,30 @@ function placeNuke() {
       new THREE.SphereGeometry(0.035, 10, 8),
       new THREE.MeshLambertMaterial({ color: 0xff3344, emissive: 0xff2233, emissiveIntensity: 0.8 }),
     );
-    lamp.position.copy(dir).multiplyScalar(0.62);
+    lamp.position.copy(dir).multiplyScalar(NUKE_SHELL_R + 0.02);
     lamp.userData.lamp = true;
+    lamp.userData.hollowShell = true;
     group.add(lamp);
-    nuke.lights.push(lamp);
+    if (forWorld) nuke.lights.push(lamp);
   }
   group.traverse((obj) => {
-    if (obj.isMesh) {
-      obj.raycast = () => {};
-      markSolid(obj);
-    }
+    if (!obj.isMesh) return;
+    obj.raycast = () => {};
+    if (forWorld) markSolid(obj);
   });
-  const pick = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 8), pickMat);
-  pick.userData = { type: 'nuke' };
-  markVisual(pick);
-  group.add(pick);
-  pickList.push(pick);
-  group.position.set(7.5, 0.6, 12.5);
+  if (forWorld) {
+    const pick = new THREE.Mesh(new THREE.SphereGeometry(NUKE_SHELL_R + 0.02, 12, 8), pickMat);
+    pick.userData = { type: 'nuke' };
+    markVisual(pick);
+    group.add(pick);
+    pickList.push(pick);
+  }
+  return group;
+}
+
+function placeNuke() {
+  const group = makeNukeModel(true);
+  group.position.set(7.5, NUKE_SHELL_R, 12.5);
   reality.floorGroups[0].add(group);
   nuke.group = group;
 }
@@ -2913,7 +2947,8 @@ function moveFreeItem(id, toKind) {
   const target = transferTarget(pairRows, parsed.floor, parsed.room, from === anchor);
   const spot = target ? spotInSpace(target.floor, target.room) : null;
   if (!spot) {
-    setStatus(`${id === 'seal' ? '印章' : '钥匙'}对应到建筑外，留在原地`);
+    const names = { seal: '印章', key: '钥匙', pot: '透析壶', nuke: '核弹' };
+    setStatus(`${names[id] || '物品'}对应到建筑外，留在原地`);
     return;
   }
   const cx = (cell.x0 + cell.x1) / 2;
@@ -2939,7 +2974,7 @@ function parseAreaLabel(label) {
 function ensureItemEcho(id) {
   if (!anchor) return null;
   if (echoItems[id]) return echoItems[id];
-  const group = id === 'seal' ? buildInkSeal() : id === 'key' ? makeKeyModel() : makePotModel();
+  const group = id === 'seal' ? buildInkSeal() : id === 'key' ? makeKeyModel() : id === 'nuke' ? makeNukeModel(false) : makePotModel();
   group.traverse((obj) => {
     if (obj.isMesh) obj.raycast = () => {};
   });
@@ -2984,7 +3019,7 @@ function makeKeyModel() {
 function placeReplayItems() {
   if (!seal.live || !anchor || !seal.phase) return;
   const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.triggerAt));
-  for (const id of ['seal', 'key', 'pot']) {
+  for (const id of CARRIED_IDS) {
     const pose = state.items?.[id];
     const echo = ensureItemEcho(id);
     if (!echo) continue;
@@ -2993,6 +3028,12 @@ function placeReplayItems() {
       continue;
     }
     echo.visible = true;
+    if (id === 'nuke' && pose.carried && seal.echo) {
+      if (echo.parent !== seal.echo) seal.echo.add(echo);
+      echo.position.set(0, NUKE_SHELL_R, BODY_R + NUKE_SHELL_R + 0.08);
+      echo.rotation.set(0, 0, 0);
+      continue;
+    }
     if (pose.carried && seal.echo?.userData?.pivots) {
       const arm = id === 'key' ? seal.echo.userData.pivots.armL : seal.echo.userData.pivots.armR;
       if (echo.parent !== arm) arm.add(echo);
@@ -3005,18 +3046,19 @@ function placeReplayItems() {
   }
 }
 
-const CUT_IDS = ['seal', 'key', 'pot'];
-const CUT_KIND = { seal: 1, key: 2, pot: 3 };
+const CUT_IDS = CARRIED_IDS;
+const CUT_KIND = { seal: 1, key: 2, pot: 3, nuke: 4 };
+const CUT_SLOTS = 4;
 
 function enableSolidCut(material) {
   if (material.userData.solidCut) return;
   const uniforms = {};
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < CUT_SLOTS; i += 1) {
     uniforms[`cutInv${i}`] = { value: new THREE.Matrix4() };
     uniforms[`cutKind${i}`] = { value: 0 };
   }
   material.userData.solidCut = uniforms;
-  material.customProgramCacheKey = () => 'solid-overlap-cut';
+  material.customProgramCacheKey = () => 'solid-overlap-cut-4';
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = `varying vec3 vCutWorld;\n${shader.vertexShader}`.replace(
@@ -3029,9 +3071,11 @@ function enableSolidCut(material) {
       uniform mat4 cutInv0;
       uniform mat4 cutInv1;
       uniform mat4 cutInv2;
+      uniform mat4 cutInv3;
       uniform float cutKind0;
       uniform float cutKind1;
       uniform float cutKind2;
+      uniform float cutKind3;
       float sdBox(vec3 p, vec3 b) {
         vec3 q = abs(p) - b;
         return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
@@ -3056,10 +3100,14 @@ function enableSolidCut(material) {
       float potCut(vec3 p) {
         return length(p) - 0.15;
       }
+      float nukeCut(vec3 p) {
+        return length(p) - ${NUKE_CORE_R.toFixed(2)};
+      }
       float shapeCut(float kind, vec3 p) {
         if (kind < 1.5) return sealCut(p);
         if (kind < 2.5) return keyCut(p);
-        return potCut(p);
+        if (kind < 3.5) return potCut(p);
+        return nukeCut(p);
       }
       void discardOverlap(mat4 inv, float kind) {
         if (kind < 0.5) return;
@@ -3072,7 +3120,8 @@ function enableSolidCut(material) {
       `#include <clipping_planes_fragment>
        discardOverlap(cutInv0, cutKind0);
        discardOverlap(cutInv1, cutKind1);
-       discardOverlap(cutInv2, cutKind2);`,
+       discardOverlap(cutInv2, cutKind2);
+       discardOverlap(cutInv3, cutKind3);`,
     );
   };
   material.needsUpdate = true;
@@ -3081,7 +3130,7 @@ function enableSolidCut(material) {
 function prepareCutMeshes(group) {
   if (!group) return;
   group.traverse((obj) => {
-    if (!obj.isMesh || obj.userData.type || obj.material?.wireframe || obj.userData.cutReady) return;
+    if (!obj.isMesh || obj.userData.type || obj.userData.hollowShell || obj.material?.wireframe || obj.userData.cutReady) return;
     obj.material = obj.material.clone();
     enableSolidCut(obj.material);
     obj.userData.cutReady = true;
@@ -3110,7 +3159,7 @@ function applyAnnihilation() {
     real.traverse((obj) => {
       const uniforms = obj.material?.userData?.solidCut;
       if (!obj.isMesh || !uniforms) return;
-      for (let i = 0; i < 3; i += 1) {
+      for (let i = 0; i < CUT_SLOTS; i += 1) {
         const hit = bound ? past[i] : null;
         uniforms[`cutKind${i}`].value = hit ? hit.kind : 0;
         if (hit) uniforms[`cutInv${i}`].value.copy(hit.inv);
@@ -3128,10 +3177,47 @@ function attachHoldPick(group, id, size = 0.14) {
   group.userData.holdPick = pick;
 }
 
+function takeNuke() {
+  if (nuke.carried || !nuke.group) return;
+  if (!canCarry(carriedIds(), 'nuke')) {
+    setStatus(`拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+    return;
+  }
+  nuke.carried = true;
+  nuke.hovering = null;
+  nuke.parked = walker ? walkerCellLabel() : '1-6';
+  const armed = nuke.armed ? '指示灯是绿色，已经激活。' : '指示灯是红色，还没激活。';
+  setStatus(`已拿起核弹外壳。${armed}弹芯是实心的，外壳不是实心的，过不了窄于 1.2 米的门`);
+}
+
 function dropHeldItem(id) {
   if (!walker || !itemCarried(id)) return;
   const forward = lookLocal(walker.yaw, 0);
   const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const mesh = itemMesh(id);
+  if (id === 'nuke') {
+    const hold = BODY_R + NUKE_SHELL_R + 0.08;
+    const destX = walker.pos.x + forward.x * hold;
+    const destZ = walker.pos.z + forward.z * hold;
+    const placed = slideRadius(
+      mesh.position.x,
+      mesh.position.z,
+      destX - mesh.position.x,
+      destZ - mesh.position.z,
+      floor,
+      walker.building.doors,
+      NUKE_SHELL_R,
+      NUKE_MIN_OPENING,
+    );
+    walker.building.floorGroups[floor].add(mesh);
+    mesh.position.set(placed.x, floor * FLOOR_H + NUKE_SHELL_R, placed.z);
+    mesh.visible = true;
+    nuke.carried = false;
+    nuke.parked = walkerCellLabel();
+    parkNukeIfHover();
+    setStatus(nuke.hovering ? '核弹是金属的，停在悬浮台上方' : '核弹已放在面前');
+    return;
+  }
   const reach = 0.75;
   const placed = slide(
     walker.pos.x,
@@ -3142,7 +3228,6 @@ function dropHeldItem(id) {
     walker.building.doors,
   );
   const lift = id === 'pot' ? 0.15 : id === 'seal' ? 0.04 : 0.02;
-  const mesh = itemMesh(id);
   walker.building.floorGroups[floor].add(mesh);
   mesh.position.set(placed.x, floor * FLOOR_H + lift, placed.z);
   mesh.visible = true;
@@ -3291,10 +3376,21 @@ function syncHoverItems() {
     potItem.mesh.position.set(spot.x, spot.y, spot.z);
     setStatus('透析壶是金属的，放上悬浮台后停在房间中央');
   }
+  if (nuke.carried && pad && nuke.parked !== label && nuke.group) {
+    const spot = hoverPoint(label);
+    nuke.carried = false;
+    nuke.hovering = label;
+    nuke.parked = label;
+    reality.floorGroups[0].add(nuke.group);
+    nuke.group.visible = true;
+    nuke.group.position.set(spot.x, spot.y, spot.z);
+    setStatus('核弹是金属的，放上悬浮台后停在房间中央');
+  }
   if (!pad) {
     if (seal.carried) seal.parked = null;
     if (keyItem.carried) keyItem.parked = null;
     if (potItem.carried) potItem.parked = null;
+    if (nuke.carried) nuke.parked = null;
   }
 }
 
@@ -3802,6 +3898,112 @@ function keyboardAxes() {
   return { x, y };
 }
 
+function nukeFloor() {
+  if (!nuke.group) return 0;
+  return Math.max(0, Math.min(2, Math.floor((nuke.group.position.y + 0.05) / FLOOR_H)));
+}
+
+function carriedNukeFits(toX, toZ) {
+  if (!nuke.carried || !nuke.group || !walker?.building) return true;
+  const forward = lookLocal(walker.yaw, 0);
+  const hold = BODY_R + NUKE_SHELL_R + 0.08;
+  const destX = toX + forward.x * hold;
+  const destZ = toZ + forward.z * hold;
+  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const moved = slideRadius(
+    nuke.group.position.x,
+    nuke.group.position.z,
+    destX - nuke.group.position.x,
+    destZ - nuke.group.position.z,
+    floor,
+    walker.building.doors,
+    NUKE_SHELL_R,
+    NUKE_MIN_OPENING,
+  );
+  return Math.hypot(moved.x - destX, moved.z - destZ) <= 0.2;
+}
+
+function placeCarriedNuke() {
+  if (!nuke.carried || !nuke.group || !walker?.building) return;
+  const forward = lookLocal(walker.yaw, 0);
+  const hold = BODY_R + NUKE_SHELL_R + 0.08;
+  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const destX = walker.pos.x + forward.x * hold;
+  const destZ = walker.pos.z + forward.z * hold;
+  const moved = slideRadius(
+    nuke.group.position.x,
+    nuke.group.position.z,
+    destX - nuke.group.position.x,
+    destZ - nuke.group.position.z,
+    floor,
+    walker.building.doors,
+    NUKE_SHELL_R,
+    NUKE_MIN_OPENING,
+  );
+  const parent = walker.building.floorGroups[floor];
+  if (nuke.group.parent !== parent) parent.add(nuke.group);
+  nuke.group.visible = true;
+  nuke.group.position.set(moved.x, floor * FLOOR_H + NUKE_SHELL_R, moved.z);
+  nuke.hovering = null;
+}
+
+function parkNukeIfHover() {
+  if (!nuke.group || nuke.carried || walker?.building !== reality) return;
+  const label = areaLabel(mx(nuke.group.position.x), nuke.group.position.z, Math.max(0.2, nuke.group.position.y));
+  const spot = hoverPoint(label);
+  if (!spot) {
+    nuke.hovering = null;
+    return;
+  }
+  if (nuke.group.parent !== reality.floorGroups[0]) reality.floorGroups[0].add(nuke.group);
+  nuke.group.position.set(spot.x, spot.y, spot.z);
+  if (nuke.hovering !== label) setStatus('核弹是金属的，停在悬浮台上方');
+  nuke.hovering = label;
+}
+
+function verticalHit(centerY, radius, feetY, bodyTop = 1.05) {
+  return feetY < centerY + radius && feetY + bodyTop > centerY - radius;
+}
+
+function resolveNukeBody(feet) {
+  if (!nuke.group || nuke.carried || walker?.building !== reality || feet.y > 4.6) return;
+  if (!verticalHit(nuke.group.position.y, NUKE_SHELL_R, feet.y)) return;
+  const dx = nuke.group.position.x - feet.x;
+  const dz = nuke.group.position.z - feet.z;
+  const dist = Math.hypot(dx, dz) || 0.0001;
+  const contact = nukeContact(dist, BODY_R);
+  if (!contact) return;
+  if (contact === 'core' && !verticalHit(nuke.group.position.y, NUKE_CORE_R, feet.y)) return;
+  const target = (contact === 'core' ? NUKE_CORE_R : NUKE_SHELL_R) + BODY_R;
+  const need = target - dist;
+  if (need <= 0) return;
+  let shift = 0;
+  if (!nuke.hovering) {
+    const moved = slideRadius(
+      nuke.group.position.x,
+      nuke.group.position.z,
+      (dx / dist) * (need + 0.01),
+      (dz / dist) * (need + 0.01),
+      nukeFloor(),
+      reality.doors,
+      NUKE_SHELL_R,
+      NUKE_MIN_OPENING,
+    );
+    shift = Math.hypot(moved.x - nuke.group.position.x, moved.z - nuke.group.position.z);
+    nuke.group.position.x = moved.x;
+    nuke.group.position.z = moved.z;
+  }
+  if (!bodyStoppedByNuke(contact, shift, need)) return;
+  const leftX = nuke.group.position.x - feet.x;
+  const leftZ = nuke.group.position.z - feet.z;
+  const left = Math.hypot(leftX, leftZ) || 0.0001;
+  const minDist = NUKE_CORE_R + BODY_R;
+  if (left < minDist) {
+    feet.x = nuke.group.position.x - (leftX / left) * minDist;
+    feet.z = nuke.group.position.z - (leftZ / left) * minDist;
+  }
+}
+
 function stepWalker(dt) {
   if (walker.warnUntil && performance.now() >= walker.warnUntil) {
     const warn = walker.group.userData.warn;
@@ -3833,9 +4035,11 @@ function stepWalker(dt) {
     if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       const moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
-      p.x = moved.x;
-      p.z = moved.z;
-    } else {
+      if (!nuke.carried || carriedNukeFits(moved.x, moved.z)) {
+        p.x = moved.x;
+        p.z = moved.z;
+      }
+    } else if (!nuke.carried || carriedNukeFits(p.x + dx, p.z + dz)) {
       p.x += dx;
       p.z += dz;
     }
@@ -3857,34 +4061,11 @@ function stepWalker(dt) {
     const dz = feet.z - seal.token.position.z;
     if (dx * dx + dz * dz < 0.75 * 0.75) takeSeal();
   }
-  if (walker.building === reality && nuke.group && feet.y < 4.6) {
-    const shell = 0.6;
-    const minDist = shell + BODY_R;
-    const dx = nuke.group.position.x - feet.x;
-    const dz = nuke.group.position.z - feet.z;
-    const dist = Math.hypot(dx, dz) || 0.0001;
-    if (dist < minDist) {
-      const push = minDist - dist + 0.01;
-      const moved = slideRadius(
-        nuke.group.position.x,
-        nuke.group.position.z,
-        (dx / dist) * push,
-        (dz / dist) * push,
-        0,
-        reality.doors,
-        shell,
-        1.2,
-      );
-      nuke.group.position.x = moved.x;
-      nuke.group.position.z = moved.z;
-      const leftX = nuke.group.position.x - feet.x;
-      const leftZ = nuke.group.position.z - feet.z;
-      const left = Math.hypot(leftX, leftZ) || 0.0001;
-      if (left < minDist) {
-        feet.x = nuke.group.position.x - (leftX / left) * minDist;
-        feet.z = nuke.group.position.z - (leftZ / left) * minDist;
-      }
-    }
+  if (nuke.carried) placeCarriedNuke();
+  else {
+    resolveNukeBody(feet);
+    parkNukeIfHover();
+    if (nuke.hovering) resolveNukeBody(feet);
   }
   if (walker.building === reality && meteor.stone) {
     const dx = feet.x - METEOR_MESH.x;
@@ -3972,6 +4153,9 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：拾取 1-4 的印章后，点这里选择印记');
     else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
+    else if (type === 'nuke') setStatus(nuke.carried ? '点击放到面前' : '核弹外壳，点击拿起。弹芯是实心的，外壳不是');
+    else if (type === 'key') setStatus('钥匙，点击拾取');
+    else if (type === 'pot') setStatus('透析壶，点击拾取');
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
     return;
   }

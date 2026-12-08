@@ -51,8 +51,31 @@ export function hoverPoint(label) {
   return HOVER_POINTS[label] || null;
 }
 
+// The 20 cm core is the only solid metal. The 1.2 m shell is a hollow cage.
+export const NUKE_CORE_R = 0.1;
+export const NUKE_SHELL_R = 0.6;
+export const NUKE_MIN_OPENING = 1.2;
+const SHELL_SKIN = 0.04;
+
+// Same metal as the 30 cm, 1 kg pot, applied only to the solid core. The hollow shell adds none.
+export const NUKE_KG = 0.3;
+
+export function nukeContact(dist, bodyR = 0.18, shellR = NUKE_SHELL_R, coreR = NUKE_CORE_R) {
+  if (dist < coreR + bodyR - 1e-8) return 'core';
+  const outer = shellR + bodyR;
+  const inner = shellR - SHELL_SKIN;
+  if (dist >= inner - 1e-8 && dist < outer - 1e-8) return 'shell';
+  return null;
+}
+
+// A shell that cannot move does not stop the body. The solid core does.
+export function bodyStoppedByNuke(contact, moved, need) {
+  if (contact !== 'core') return false;
+  return moved + 1e-4 < need;
+}
+
 export const BODY_KG = 90;
-export const ITEM_KG = { seal: 0.1, key: 0.2, pot: 1 };
+export const ITEM_KG = { seal: 0.1, key: 0.2, pot: 1, nuke: NUKE_KG };
 
 export function canCarry(carried, id) {
   const weight = ITEM_KG[id];

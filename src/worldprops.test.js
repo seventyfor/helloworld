@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   DECIPHER_SECONDS,
   decipherProgress,
+  bodyStoppedByNuke,
   canCarry,
   hoverPoint,
   inDecipherCircle,
   meteorScale,
   meteorShrinkCount,
+  nukeContact,
   strongRadiation,
 } from './worldprops.js';
 
@@ -48,7 +50,18 @@ test('strong radiation is the whole third floor and every corridor', () => {
 test('carried metal stays within the 90 kilogram body', () => {
   assert.equal(canCarry([], 'seal'), true);
   assert.equal(canCarry(['seal'], 'key'), true);
-  assert.equal(canCarry([], 'nuke'), false);
+  assert.equal(canCarry([], 'nuke'), true);
+  assert.equal(canCarry(['nuke', 'pot'], 'seal'), true);
+});
+
+test('the nuke shell is hollow and only the core is solid', () => {
+  assert.equal(nukeContact(1), null);
+  assert.equal(nukeContact(0.7), 'shell');
+  assert.equal(nukeContact(0.4), null);
+  assert.equal(nukeContact(0.2), 'core');
+  assert.equal(bodyStoppedByNuke('shell', 0, 0.2), false);
+  assert.equal(bodyStoppedByNuke('core', 0, 0.2), true);
+  assert.equal(bodyStoppedByNuke('core', 0.2, 0.2), false);
 });
 
 test('hover pads sit in the middle of rooms 1-1, 1-4 and 1-5', () => {
