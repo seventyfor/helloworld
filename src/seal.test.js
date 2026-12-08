@@ -31,8 +31,8 @@ test('the anchor clock lags by the gap between the brand and the trigger', () =>
   const trigger = 12 * 3600;
   assert.equal(anchorMoment(trigger, brand, trigger), brand);
   assert.equal(anchorMoment(trigger + 30, brand, trigger), brand + 30);
-  assert.equal(replayLocalT(trigger, trigger), 0);
-  assert.equal(replayLocalT(trigger + 3600, trigger), 3600);
+  assert.equal(replayLocalT(trigger, brand), trigger - brand);
+  assert.equal(replayLocalT(trigger + 3600, brand), trigger - brand + 3600);
 });
 
 test('only the circle on corridor 1-II enables the door controls', () => {

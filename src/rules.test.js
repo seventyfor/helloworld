@@ -20,6 +20,7 @@ test('floor doors follow who may open them', () => {
   assert.equal(canToggleDoor('1-5', true, { metalOn15: true }).ok, true);
   assert.equal(canToggleDoor('2-4', true, { doll: 'cecilia' }).ok, false);
   assert.equal(canToggleDoor('2-4', true, { doll: 'bolchi' }).ok, true);
+  assert.equal(forcedOpen('2-4', { open: true, doll: 'bolchi', dollInRoom: false }), null);
   const key = canToggleDoor('3-2', true, { holdingKey: true, keyGone: false });
   assert.equal(key.consumeKey, true);
   assert.equal(canToggleDoor('3-2', true, { holdingKey: false, keyGone: true }).ok, false);

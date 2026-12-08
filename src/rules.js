@@ -41,7 +41,6 @@ export function forcedOpen(id, ctx) {
   if (id === '1-6' && ctx.used16 && ctx.open16At != null && ctx.seconds - ctx.open16At >= DOOR_HOLD) return false;
   if (id === '3-2' && ctx.open32At != null && ctx.seconds - ctx.open32At >= DOOR_HOLD) return false;
   if (DOLL_DOOR[id] && ctx.open && ctx.doll !== DOLL_DOOR[id]) return false;
-  if (DOLL_DOOR[id] && ctx.open && !ctx.dollInRoom) return false;
   return null;
 }
 

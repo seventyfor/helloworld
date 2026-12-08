@@ -39,9 +39,10 @@ export function anchorMoment(realSeconds, brandAt, triggerAt) {
   return realSeconds - (triggerAt - brandAt);
 }
 
-// Events are stored as seconds after the brand. At the trigger, local time is 0.
-export function replayLocalT(realSeconds, triggerAt) {
-  return realSeconds - triggerAt;
+// Events are stored as seconds after the brand. Replay stays on that same clock,
+// so at the trigger the past has caught up, and later actions keep playing.
+export function replayLocalT(realSeconds, brandAt) {
+  return realSeconds - brandAt;
 }
 
 export function inGreenCircle(x, z, y, circle = SEAL_CIRCLE) {
