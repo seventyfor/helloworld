@@ -12,7 +12,7 @@ import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTa
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
-  CLOCK_START, anchorMoment, formatClock, nextSealPhase, reduceSealState, replayLocalT,
+  CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayLocalT,
   sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
 
@@ -447,6 +447,7 @@ let realMode = false;
 const seal = {
   clockOn: false,
   clockStartMs: 0,
+  clockOffset: 0,
   branded: false,
   brandAt: 0,
   returnMarked: false,
@@ -1947,14 +1948,27 @@ function applyWalkerOutfit() {
 }
 
 function sealNowSeconds() {
-  if (!seal.clockOn) return CLOCK_START;
-  return CLOCK_START + (performance.now() - seal.clockStartMs) / 1000;
+  const offset = seal.clockOffset || 0;
+  if (!seal.clockOn) return CLOCK_START + offset;
+  return CLOCK_START + offset + (performance.now() - seal.clockStartMs) / 1000;
 }
 
 function ensureSealClock() {
   if (seal.clockOn) return;
   seal.clockOn = true;
   seal.clockStartMs = performance.now();
+  seal.clockOffset = seal.clockOffset || 0;
+}
+
+function setSealClockTo(total) {
+  ensureSealClock();
+  const elapsed = (performance.now() - seal.clockStartMs) / 1000;
+  seal.clockOffset = total - CLOCK_START - elapsed;
+}
+
+function skipSealMinutes(mins) {
+  ensureSealClock();
+  seal.clockOffset += mins * 60;
 }
 
 function recordSeal(event) {
@@ -2727,7 +2741,10 @@ function exitWalker(silent) {
     button.textContent = '平视';
   }
   observer = false;
-  if (!seal.branded) seal.clockOn = false;
+  if (!seal.branded) {
+    seal.clockOn = false;
+    seal.clockOffset = 0;
+  }
   updateSealHud();
   refreshStateButtons();
   if (!silent) setStatus('已退出平视，回到原来的视角');
@@ -3092,6 +3109,22 @@ document.getElementById('stampAnchor').addEventListener('click', stampAnchorMark
 document.getElementById('stampReturn').addEventListener('click', stampReturnMark);
 document.getElementById('triggerReturn').addEventListener('click', triggerReturnMark);
 document.getElementById('sealCancel').addEventListener('click', closeSealMenu);
+document.getElementById('clockSet').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const hour = document.getElementById('clockHour').value;
+  const minute = document.getElementById('clockMinute').value;
+  const second = document.getElementById('clockSecond').value;
+  const total = clockSeconds(hour, minute, second === '' ? 0 : second);
+  setSealClockTo(total);
+  setStatus(`时间已设为 ${formatClock(total)}`);
+});
+document.getElementById('clockSkip').addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-skip]');
+  if (!btn) return;
+  const mins = Number(btn.dataset.skip);
+  skipSealMinutes(mins);
+  setStatus(`时间已快进 ${mins} 分钟，现在 ${formatClock(sealNowSeconds())}`);
+});
 const joyBase = document.getElementById('joyBase');
 const joyKnob = document.getElementById('joyKnob');
 const JOY_LIMIT = 46;

@@ -5,12 +5,20 @@ import {
   SEAL_CIRCLE,
   anchorMoment,
   facingArrow,
+  clockSeconds,
   formatClock,
   inGreenCircle,
   nextSealPhase,
   reduceSealState,
   replayLocalT,
 } from './seal.js';
+
+test('a set clock accepts hours and minutes, and seconds default to zero', () => {
+  assert.equal(formatClock(clockSeconds(9, 5)), '09:05:00');
+  assert.equal(formatClock(clockSeconds(9, 5, 31)), '09:05:31');
+  assert.equal(formatClock(clockSeconds(8, 0) + 60), '08:01:00');
+  assert.equal(formatClock(clockSeconds(8, 0) + 60 * 60), '09:00:00');
+});
 
 test('the seal clock shows hours, minutes and seconds from 08:00:00', () => {
   assert.equal(formatClock(CLOCK_START), '08:00:00');

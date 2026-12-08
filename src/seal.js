@@ -11,6 +11,19 @@ export const SEAL_CIRCLE = {
 };
 
 export const CLOCK_START = 8 * 3600;
+export const CLOCK_SKIPS = [1, 5, 10, 30, 60];
+
+export function clockSeconds(hour, minute, second = 0) {
+  const wrap = (value, max) => {
+    const n = Math.floor(Number(value));
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(max, Math.max(0, n));
+  };
+  const hh = wrap(hour, 23);
+  const mm = wrap(minute, 59);
+  const ss = wrap(second, 59);
+  return hh * 3600 + mm * 60 + ss;
+}
 
 export function formatClock(totalSeconds) {
   const whole = Math.max(0, Math.floor(totalSeconds));

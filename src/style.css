@@ -493,6 +493,53 @@ body.walking #scalebar { bottom: 210px; }
 #sealPhase:empty,
 #sealAnchorTime:empty { display: none; }
 
+#clockSet,
+#clockSkip {
+  pointer-events: auto;
+}
+
+#clockSet {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+#clockSet label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#clockSet input {
+  width: 38px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid #33485c;
+  background: var(--button);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+#clockSet button,
+#clockSkip button {
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+#clockSkip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+}
+
 #sealBox {
   position: absolute;
   z-index: 6;
@@ -607,7 +654,7 @@ body.walking #scalebar { bottom: 210px; }
 
 #sealHint.is-warn { color: #ffb4a8; }
 
-body.seal-time #sideStack { top: 86px; }
+body.seal-time #sideStack { top: 168px; }
 
 body.day #sealClock {
   background: rgba(255, 255, 255, 0.94);
