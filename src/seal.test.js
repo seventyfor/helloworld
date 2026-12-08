@@ -67,6 +67,23 @@ test('the anchor replays the branded state and then the later events', () => {
   assert.equal(snapshot.doors[0].seal, 'green');
 });
 
+test('the replay doll vanishes in the anchor and returns at the exit spot', () => {
+  const snapshot = {
+    doors: [],
+    walker: { x: 1, y: 0, z: 2, yaw: 0, pitch: 0 },
+  };
+  const events = [
+    { t: 5, type: 'presence', visible: false },
+    { t: 12, type: 'presence', visible: true, x: 8, y: 0, z: 3, yaw: 1, pitch: 0 },
+  ];
+  assert.notEqual(reduceSealState(snapshot, events, 4).walker.visible, false);
+  assert.equal(reduceSealState(snapshot, events, 6).walker.visible, false);
+  const back = reduceSealState(snapshot, events, 12);
+  assert.equal(back.walker.visible, true);
+  assert.equal(back.walker.x, 8);
+  assert.equal(back.walker.z, 3);
+});
+
 test('seal phases only move forward', () => {
   assert.equal(nextSealPhase('prep-in'), 'in');
   assert.equal(nextSealPhase('in'), 'prep-out');

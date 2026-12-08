@@ -2056,10 +2056,14 @@ function tickSealReplay() {
     refreshStateButtons();
   }
   ensureEcho();
-  if (seal.echo && state.walker) {
-    seal.echo.visible = true;
-    seal.echo.position.set(state.walker.x, state.walker.y + 0.03, state.walker.z);
-    seal.echo.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(state.walker.yaw || 0));
+  if (seal.echo) {
+    const body = state.walker;
+    const shown = !!(body && body.visible !== false && body.x != null);
+    seal.echo.visible = shown;
+    if (shown) {
+      seal.echo.position.set(body.x, (body.y || 0) + 0.03, body.z);
+      seal.echo.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(body.yaw || 0));
+    }
   }
 }
 
@@ -2585,6 +2589,7 @@ function switchWalkerBuilding(kind) {
     return;
   }
   if (walker.building === next) return;
+  const leftKind = walker.building.kind;
   walker.building.root.updateWorldMatrix(true, false);
   next.root.updateWorldMatrix(true, false);
   updatePairs();
@@ -2635,6 +2640,26 @@ function switchWalkerBuilding(kind) {
   setPose('stand');
   applyWalkerOutfit();
   refreshEnterButton();
+  if (seal.branded && leftKind === 'real' && next.kind === 'anchor') {
+    recordSeal({ type: 'presence', visible: false });
+  } else if (seal.branded && leftKind === 'anchor' && next.kind === 'real') {
+    recordSeal({
+      type: 'presence',
+      visible: true,
+      x: walker.pos.x,
+      y: walker.pos.y,
+      z: walker.pos.z,
+      yaw: walker.yaw,
+      pitch: walker.pitch,
+    });
+    seal.lastSample = {
+      when: sealNowSeconds(),
+      x: walker.pos.x,
+      y: walker.pos.y,
+      z: walker.pos.z,
+      yaw: walker.yaw,
+    };
+  }
   const where = kind === 'anchor' ? '锚定建筑' : '现实建筑';
   const doors = kind === 'anchor' ? '这里不能改门。' : '可以开门。';
   const landed = `${target.floor}-${target.room}`;

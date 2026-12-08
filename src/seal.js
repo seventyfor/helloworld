@@ -55,7 +55,7 @@ export function facingArrow(eye, look, arrow, insideNormal, maxDist = 3.6, minDo
 // events must be in time order. localT is seconds after the brand.
 export function reduceSealState(snapshot, events, localT) {
   const doors = new Map(snapshot.doors.map((door) => [door.id, { ...door }]));
-  let walker = snapshot.walker ? { ...snapshot.walker } : null;
+  let walker = snapshot.walker ? { visible: true, ...snapshot.walker } : null;
   for (const event of events) {
     if (event.t > localT + 1e-4) break;
     if (event.type === 'door') {
@@ -69,8 +69,16 @@ export function reduceSealState(snapshot, events, localT) {
       if (door) door.seal = event.seal;
     } else if (event.type === 'walker') {
       walker = {
-        x: event.x, y: event.y, z: event.z, yaw: event.yaw, pitch: event.pitch,
+        x: event.x, y: event.y, z: event.z, yaw: event.yaw, pitch: event.pitch, visible: true,
       };
+    } else if (event.type === 'presence') {
+      if (event.visible) {
+        walker = {
+          x: event.x, y: event.y, z: event.z, yaw: event.yaw, pitch: event.pitch, visible: true,
+        };
+      } else {
+        walker = walker ? { ...walker, visible: false } : { visible: false };
+      }
     }
   }
   return { doors: [...doors.values()], walker };

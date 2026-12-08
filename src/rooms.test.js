@@ -52,5 +52,13 @@ test('room 2 west and east are separate cells', () => {
   assert.equal(labelCounterparts(rows, 1, '2左', false), '1-2左');
   assert.equal(labelCounterparts(rows, 1, '2右', false), '1-2右');
   assert.deepEqual(transferTarget(rows, 1, '2左', false), { floor: 1, room: '2左' });
+  assert.deepEqual(
+    transferTarget([{ realFloor: 1, realRoom: 7, anchorFloor: 1, anchorRoom: 7 }], 1, '7', false),
+    { floor: 1, room: 7 },
+  );
+  assert.deepEqual(
+    transferTarget([{ realFloor: 1, realRoom: 7, anchorFloor: 1, anchorRoom: 7 }], 1, '7', true),
+    { floor: 1, room: 7 },
+  );
   assert.deepEqual(transferTarget(rows, 1, '2右', false), { floor: 1, room: '2右' });
 });

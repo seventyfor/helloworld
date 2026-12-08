@@ -58,13 +58,17 @@ function outsideBuilding(matrixFrom, box, matrixOther) {
   return !containsBox({ min: BUILDING_MIN, max: BUILDING_MAX }, local);
 }
 
+function sameRoom(a, b) {
+  return a === b || (a != null && b != null && String(a) === String(b));
+}
+
 // Where a building switch should land: the single table row for this cell.
 export function transferTarget(rows, floor, room, inAnchor) {
   const chosen = rows.find((row) => {
     if (row.outside || row.realRoom == null || row.anchorRoom == null) return false;
     return inAnchor
-      ? row.anchorFloor === floor && row.anchorRoom === room
-      : row.realFloor === floor && row.realRoom === room;
+      ? row.anchorFloor === floor && sameRoom(row.anchorRoom, room)
+      : row.realFloor === floor && sameRoom(row.realRoom, room);
   });
   if (!chosen) return null;
   return {
@@ -74,7 +78,7 @@ export function transferTarget(rows, floor, room, inAnchor) {
 }
 
 export function spotInSpace(floor, roomId) {
-  const cell = cells().find((item) => item.id === roomId);
+  const cell = cells().find((item) => sameRoom(item.id, roomId));
   if (!cell) return null;
   return {
     x: (cell.x0 + cell.x1) / 2,
