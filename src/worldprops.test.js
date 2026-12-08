@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DECIPHER_SECONDS,
   decipherProgress,
+  annihilationAllowed,
   bodyStoppedByNuke,
   canCarry,
   hoverPadAt,
@@ -46,6 +47,13 @@ test('strong radiation is the whole third floor and every corridor', () => {
   assert.equal(strongRadiation(17.5, 7.5, 6), true);
   assert.equal(strongRadiation(2.5, 2.5, 0.5), false);
   assert.equal(strongRadiation(2.5, 12.5, 6), false);
+});
+
+test('brought real objects do not annihilate or merge with each other', () => {
+  assert.equal(annihilationAllowed('real', 'anchor'), true);
+  assert.equal(annihilationAllowed('real', 'real'), false);
+  assert.equal(annihilationAllowed('anchor', 'anchor'), false);
+  assert.equal(annihilationAllowed('anchor', 'real'), false);
 });
 
 test('carried metal stays within the 90 kilogram body', () => {

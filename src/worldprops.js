@@ -90,6 +90,12 @@ export function bodyStoppedByNuke(contact, moved, need) {
 export const BODY_KG = 90;
 export const ITEM_KG = { seal: 0.1, key: 0.2, pot: 1, nuke: NUKE_KG };
 
+// Annihilation is only a real object cut by an anchor-world object.
+// Objects brought in together never carve each other and never become one solid.
+export function annihilationAllowed(targetFrom, cutterFrom) {
+  return targetFrom === 'real' && cutterFrom === 'anchor';
+}
+
 export function canCarry(carried, id) {
   const weight = ITEM_KG[id];
   if (weight == null) return false;

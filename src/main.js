@@ -19,7 +19,7 @@ import {
 import {
   BODY_KG, DECIPHER_RADIUS, DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
   NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherProgress, hoverPoint, inDecipherCircle,
-  HOVER_RADIUS, hoverPadAt, meteorScale, nukeContact, strongRadiation,
+  HOVER_RADIUS, annihilationAllowed, hoverPadAt, meteorScale, nukeContact, strongRadiation,
 } from './worldprops.js';
 import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
@@ -2370,7 +2370,7 @@ function offerItemBinding() {
   if (potBox) potBox.checked = !!potItem.carried;
   if (nukeBox) nukeBox.checked = !!nuke.carried;
   if (box) box.hidden = false;
-  setSealNotice('选择要绑定的物品。绑定后会和人偶处于同一阶段，锚入位置按各自当前所在位置', false);
+  setSealNotice('绑定只决定这件物品是否与人偶同时进入、同时离开锚定世界。一起带进去的物体之间不会湮灭，也不会合成一块', false);
 }
 
 function confirmItemBinding(skip) {
@@ -3215,16 +3215,25 @@ function applyAnnihilation() {
     echoGeom[id] = mesh.geometry;
     echoMatrix[id] = echo.matrixWorld.clone();
   }
+  const brought = new Set();
+  for (const id of CARRIED_IDS) {
+    const world = itemMesh(id);
+    const hand = handMesh(id);
+    if (world) brought.add(world);
+    if (hand && hand !== world) brought.add(hand);
+  }
   for (const id of CARRIED_IDS) {
     const group = activeSolidGroup(id);
     const geometry = solidState[id]?.geometry;
     if (!group?.visible || !geometry) continue;
+    if (!annihilationAllowed('real', 'anchor')) continue;
     group.updateWorldMatrix(true, true);
     const matrix = group.matrixWorld.clone();
     const origin = new THREE.Vector3().setFromMatrixPosition(matrix);
     const box = worldBox(geometry, matrix);
     for (const cutterId of CARRIED_IDS) {
-      if (!echoGeom[cutterId]) continue;
+      const echo = echoItems[cutterId];
+      if (!echoGeom[cutterId] || !echo || brought.has(echo)) continue;
       const cutterOrigin = new THREE.Vector3().setFromMatrixPosition(echoMatrix[cutterId]);
       if (id === cutterId && samePlace(origin.distanceTo(cutterOrigin))) continue;
       if (!box.intersectsBox(worldBox(echoGeom[cutterId], echoMatrix[cutterId]))) continue;
