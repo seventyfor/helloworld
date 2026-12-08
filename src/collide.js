@@ -84,13 +84,14 @@ export function blockersForFloor(floor, doors) {
     }
   }
 
+  pushSeg(segs, 5, 0, 5, 5);
   if (floor === 0) {
-    pushSeg(segs, 5, 0, 5, 0.28);
-    pushSeg(segs, 5, 4.72, 5, 5);
+    // Arch between rooms 1 and 2: only the side jambs block.
+    pushSeg(segs, 15, 0, 15, 0.28);
+    pushSeg(segs, 15, 4.72, 15, 5);
   } else {
-    pushSeg(segs, 5, 0, 5, 5);
+    pushSeg(segs, 15, 0, 15, 5);
   }
-  pushSeg(segs, 15, 0, 15, 5);
   for (const x of [15, 10, 5]) pushSeg(segs, x, 10, x, 15);
   return segs;
 }

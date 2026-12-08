@@ -21,6 +21,21 @@ test('a closed door blocks its opening and an open door swings clear', () => {
   assert.equal(circleHits(14.2, 4.5, closed), false);
 });
 
+test('ground-floor rooms 1 and 2 connect under the arch', () => {
+  const walls = blockersForFloor(0, []);
+  assert.equal(circleHits(15, 2.5, walls), false);
+  assert.equal(circleHits(15, 0.1, walls), true);
+  assert.equal(circleHits(15, 2.5, blockersForFloor(1, [])), true);
+  let x = 16.2;
+  let z = 2.5;
+  for (let i = 0; i < 20; i += 1) {
+    const next = slide(x, z, -0.2, 0, 0, []);
+    x = next.x;
+    z = next.z;
+  }
+  assert.ok(x < 14, `expected to walk from room 1 into room 2, still at x=${x}`);
+});
+
 test('an open sideways door still lets the body through the opening', () => {
   const door = {
     floor: 0, hingeX: 15, hingeZ: 5, closedDirX: 1, leafW: 1.08, open: true, openAngle: Math.PI / 2,
