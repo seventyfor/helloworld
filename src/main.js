@@ -2556,6 +2556,7 @@ function syncHeldStamp(show) {
 }
 
 const SEAL_HOME = { x: 17.5, z: 12.5 };
+const SEAL_SHOW_SCALE = 3;
 
 function placeRoomSeal() {
   const group = buildInkSeal();
@@ -2565,12 +2566,13 @@ function placeRoomSeal() {
       markSolid(obj);
     }
   });
-  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), pickMat);
+  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.22), pickMat);
   pick.position.y = 0.02;
   pick.userData = { type: 'seal' };
   markVisual(pick);
   group.add(pick);
   pickList.push(pick);
+  group.scale.setScalar(SEAL_SHOW_SCALE);
   group.position.set(SEAL_HOME.x, 1.55, SEAL_HOME.z);
   reality.floorGroups[0].add(group);
   seal.token = group;
@@ -2987,6 +2989,7 @@ function ensureItemEcho(id) {
   if (!anchor) return null;
   if (echoItems[id]) return echoItems[id];
   const group = id === 'seal' ? buildInkSeal() : id === 'key' ? makeKeyModel() : id === 'nuke' ? makeNukeModel(false) : makePotModel();
+  if (id === 'seal') group.scale.setScalar(SEAL_SHOW_SCALE);
   group.traverse((obj) => {
     if (obj.isMesh) obj.raycast = () => {};
   });
