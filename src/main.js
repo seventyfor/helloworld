@@ -4,6 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CORRIDORS, ROOMS, areaLabel, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
@@ -460,6 +461,11 @@ const seal = {
   carried: false,
   menuOpen: false,
   token: null,
+  live: null,
+  nextSnapshot: null,
+  nextBrandAt: 0,
+  nextEvents: [],
+  returnBind: null,
 };
 let applyingReplay = false;
 const SEAL_COLOR = { gray: 0x9aa3ab, green: 0x2f9e4f, red: 0xd64545 };
@@ -1972,8 +1978,15 @@ function skipSealMinutes(mins) {
 }
 
 function recordSeal(event) {
-  if (applyingReplay || !seal.branded) return;
-  seal.events.push({ t: sealNowSeconds() - seal.brandAt, ...event });
+  if (applyingReplay) return;
+  const now = sealNowSeconds();
+  const push = (list, brandAt) => {
+    if (!list || !brandAt) return;
+    list.push({ t: now - brandAt, ...event });
+  };
+  if (seal.live) push(seal.live.events, seal.live.brandAt);
+  if (seal.nextBrandAt) push(seal.nextEvents, seal.nextBrandAt);
+  else if (!seal.live && seal.branded) push(seal.events, seal.brandAt);
 }
 
 function sampleSealWalker(force) {
@@ -2056,8 +2069,9 @@ function ensureEcho() {
 }
 
 function tickSealReplay() {
-  if (!seal.phase || !anchor || !seal.snapshot) return;
-  const state = reduceSealState(seal.snapshot, seal.events, replayLocalT(sealNowSeconds(), seal.triggerAt));
+  const world = seal.live;
+  if (!seal.phase || !anchor || !world) return;
+  const state = reduceSealState(world.snapshot, world.events, replayLocalT(sealNowSeconds(), world.triggerAt));
   applyingReplay = true;
   let changed = false;
   for (const item of state.doors) {
@@ -2104,9 +2118,12 @@ function takeSeal() {
 }
 
 function stampAnchorMark() {
-  if (seal.branded || seal.phase) return;
   if (!seal.carried) {
     setSealNotice('先到 1-4 拾取印章', true);
+    return;
+  }
+  if (seal.branded) {
+    setSealNotice('同一时间只能有一个锚定印记', true);
     return;
   }
   paintArrow(specialDoor(reality), 'green');
@@ -2114,6 +2131,9 @@ function stampAnchorMark() {
   seal.brandAt = sealNowSeconds();
   seal.snapshot = captureSealSnapshot();
   seal.events = [];
+  seal.nextSnapshot = null;
+  seal.nextBrandAt = 0;
+  seal.nextEvents = [];
   seal.lastSample = {
     when: seal.brandAt,
     x: walker.pos.x,
@@ -2121,31 +2141,74 @@ function stampAnchorMark() {
     z: walker.pos.z,
     yaw: walker.yaw,
   };
-  setSealNotice('已烙下绿色锚定印记。当前建筑和人偶已记为锚定起点，还没有生成锚定建筑', false);
+  setSealNotice('已烙下绿色锚定印记。当前建筑和人偶已记为起点，还没有生成锚定建筑', false);
 }
 
 function stampReturnMark() {
-  if (!seal.branded || seal.returnMarked || seal.phase) return;
   if (!seal.carried) {
     setSealNotice('先到 1-4 拾取印章', true);
     return;
   }
+  if (!seal.branded) {
+    setSealNotice('要先有一个锚定印记，才能烙回归印记', true);
+    return;
+  }
+  if (seal.returnMarked) {
+    setSealNotice('同一时间只能有一个回归印记', true);
+    return;
+  }
+  const bound = seal.nextBrandAt
+    ? { snapshot: seal.nextSnapshot, brandAt: seal.nextBrandAt, events: seal.nextEvents }
+    : { snapshot: seal.snapshot, brandAt: seal.brandAt, events: seal.events };
+  seal.returnBind = bound;
   const door = specialDoor(reality);
   paintArrow(door, 'red');
   recordSeal({ type: 'seal', id: door.id, seal: 'red' });
   seal.returnMarked = true;
-  setSealNotice('已烙下红色回归印记。可以再点红色印章，选择是否触发', false);
+  const note = seal.nextBrandAt
+    ? '已烙回归印记。它只绑定上一次触发时记下的新世界，和眼前这个锚定世界无关'
+    : '已烙下红色回归印记。它只绑定当前这个锚定印记记下的世界';
+  setSealNotice(note, false);
 }
 
 function triggerReturnMark() {
-  if (!seal.returnMarked || seal.phase) return;
   if (!seal.carried) {
     setSealNotice('先到 1-4 拾取印章', true);
     return;
   }
-  seal.triggerAt = sealNowSeconds();
+  if (!seal.returnMarked || !seal.returnBind) {
+    setSealNotice('还没有回归印记', true);
+    return;
+  }
+  if (seal.phase || seal.live) {
+    setSealNotice('当前锚定世界还在。印记可以换，但这个世界要锚出回到现实后才消失', true);
+    return;
+  }
+  const now = sealNowSeconds();
+  const bind = seal.returnBind;
+  seal.live = {
+    snapshot: bind.snapshot,
+    brandAt: bind.brandAt,
+    events: bind.events,
+    triggerAt: now,
+  };
+  seal.triggerAt = now;
   makeAnchor();
   seal.phase = 'prep-in';
+  seal.returnMarked = false;
+  seal.returnBind = null;
+  seal.branded = true;
+  const door = specialDoor(reality);
+  paintArrow(door, 'green');
+  seal.live.events.push({
+    t: now - seal.live.brandAt,
+    type: 'seal',
+    id: door.id,
+    seal: 'green',
+  });
+  seal.nextSnapshot = captureSealSnapshot();
+  seal.nextBrandAt = now;
+  seal.nextEvents = [];
   showReal = true;
   showAnchor = true;
   applyShownBuildings();
@@ -2155,7 +2218,7 @@ function triggerReturnMark() {
   refreshEnterButton();
   refreshStateButtons();
   updateSealHud();
-  setStatus('回归印记已触发，进入锚入准备期。看得到锚定建筑，人偶仍在现实里');
+  setStatus('回归印记已触发，并变成新的锚定印记。眼前的锚定世界仍属于旧印记，触发这一刻另记为下一个回归印记的起点');
 }
 
 function advanceSealPhase() {
@@ -2190,65 +2253,72 @@ function advanceSealPhase() {
       }
     }
     seal.phase = null;
-    seal.branded = false;
-    seal.returnMarked = false;
-    seal.snapshot = null;
-    seal.events = [];
+    seal.live = null;
     seal.triggerAt = 0;
     seal.echo = null;
     seal.lastSample = null;
     removeAnchor();
     refreshEnterButton();
-    setStatus('已回到现实，锚定建筑已删除');
+    setStatus('已锚出回到现实，这个锚定世界已删除。锚定印记还在，下一个回归印记用的是触发时记下的新起点');
   }
   refreshStateButtons();
   updateSealHud();
 }
 
 let heldStamp = null;
-function stampArrowTexture() {
+function sealEndTexture() {
   return canvasTex((ctx) => {
-    ctx.clearRect(0, 0, 64, 64);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(32, 6);
-    ctx.lineTo(52, 28);
-    ctx.lineTo(38, 28);
-    ctx.lineTo(38, 58);
-    ctx.lineTo(26, 58);
-    ctx.lineTo(26, 28);
-    ctx.lineTo(12, 28);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fillStyle = '#7a756d';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.strokeStyle = '#d5d0c6';
+    ctx.lineWidth = 1.4;
+    for (let i = 6; i < 64; i += 8) {
+      ctx.beginPath();
+      ctx.moveTo(3, i);
+      ctx.bezierCurveTo(18, i - 5, 42, i + 5, 61, i - 1);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#3e3b36';
+    ctx.lineWidth = 1;
+    for (let i = 5; i < 64; i += 6) {
+      ctx.beginPath();
+      ctx.moveTo(i, 3);
+      ctx.lineTo(i + 8, 61);
+      ctx.stroke();
+    }
   });
 }
 
-function makeHeldStamp() {
+function buildInkSeal() {
   const group = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.02, 0.05, 0.02),
-    new THREE.MeshLambertMaterial({ color: 0xc4b49a }),
+    new RoundedBoxGeometry(0.034, 0.078, 0.034, 3, 0.006),
+    new THREE.MeshLambertMaterial({ color: 0x141414 }),
   );
   body.raycast = () => {};
   group.add(body);
-  const map = stampArrowTexture();
-  const face = new THREE.PlaneGeometry(0.018, 0.018);
-  const front = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
-    map, color: 0x2f9e4f, transparent: true, side: THREE.DoubleSide,
-  }));
-  front.position.y = 0.026;
-  front.rotation.x = -Math.PI / 2;
-  front.raycast = () => {};
-  const back = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
-    map, color: 0xd64545, transparent: true, side: THREE.DoubleSide,
-  }));
-  back.position.y = -0.026;
-  back.rotation.x = Math.PI / 2;
-  back.raycast = () => {};
-  group.add(front, back);
-  group.position.set(0.18, -0.12, -0.32);
-  group.rotation.set(0.7, -0.4, 0.15);
+  const endGeo = new THREE.PlaneGeometry(0.022, 0.022);
+  const endMat = new THREE.MeshLambertMaterial({ map: sealEndTexture(), color: 0xc8c2b8 });
+  const top = new THREE.Mesh(endGeo, endMat);
+  top.rotation.x = -Math.PI / 2;
+  top.position.y = 0.0395;
+  const bottom = new THREE.Mesh(endGeo, endMat);
+  bottom.rotation.x = Math.PI / 2;
+  bottom.position.y = -0.0395;
+  top.raycast = () => {};
+  bottom.raycast = () => {};
+  group.add(top, bottom);
   group.userData.weight = 0.1;
+  return group;
+}
+
+function makeHeldStamp() {
+  const group = buildInkSeal();
+  group.position.set(0.1, -0.08, -0.22);
+  group.rotation.set(1.05, 0.35, 0.15);
+  group.traverse((obj) => {
+    if (obj.isMesh) obj.raycast = () => {};
+  });
   return group;
 }
 
@@ -2262,37 +2332,20 @@ function syncHeldStamp(show) {
 const SEAL_HOME = { x: 17.5, z: 12.5 };
 
 function placeRoomSeal() {
-  const group = new THREE.Group();
-  const stone = new THREE.MeshLambertMaterial({ color: 0xd9c7a4 });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), stone);
-  base.position.y = 0.09;
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.16), stone);
-  grip.position.y = 0.35;
-  const knob = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.24), stone);
-  knob.position.y = 0.56;
-  const map = stampArrowTexture();
-  const face = new THREE.PlaneGeometry(0.24, 0.24);
-  const green = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
-    map, color: 0x2f9e4f, transparent: true, side: THREE.DoubleSide,
-  }));
-  green.position.set(0, 0.09, 0.161);
-  const red = new THREE.Mesh(face, new THREE.MeshBasicMaterial({
-    map, color: 0xd64545, transparent: true, side: THREE.DoubleSide,
-  }));
-  red.position.set(0, 0.09, -0.161);
-  red.rotation.y = Math.PI;
-  for (const mesh of [base, grip, knob, green, red]) {
-    mesh.raycast = () => {};
-    markSolid(mesh);
-    group.add(mesh);
-  }
-  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.78, 0.46), pickMat);
-  pick.position.y = 0.36;
+  const group = buildInkSeal();
+  group.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.raycast = () => {};
+      markSolid(obj);
+    }
+  });
+  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), pickMat);
+  pick.position.y = 0.02;
   pick.userData = { type: 'seal' };
   markVisual(pick);
   group.add(pick);
   pickList.push(pick);
-  group.position.set(SEAL_HOME.x, 0.02, SEAL_HOME.z);
+  group.position.set(SEAL_HOME.x, 0.02 + 0.039, SEAL_HOME.z);
   reality.floorGroups[0].add(group);
   seal.token = group;
 }
@@ -2316,8 +2369,8 @@ function updateSealHud() {
   if (timeEl && timeEl.textContent !== time) timeEl.textContent = time;
   if (phaseEl) phaseEl.textContent = sealPhaseLabel(seal.phase);
   if (anchorEl) {
-    const label = seal.phase && seal.triggerAt
-      ? `锚定 ${formatClock(anchorMoment(now, seal.brandAt, seal.triggerAt))}`
+    const label = seal.live && seal.live.triggerAt
+      ? `锚定 ${formatClock(anchorMoment(now, seal.live.brandAt, seal.live.triggerAt))}`
       : '';
     if (anchorEl.textContent !== label) anchorEl.textContent = label;
   }
@@ -2332,25 +2385,23 @@ function updateSealHud() {
     const label = sealPhaseAction(seal.phase) || '下一时期';
     if (caption && caption.textContent !== label) caption.textContent = label;
   }
-  for (const id of ['stampAnchor', 'stampReturn', 'triggerReturn', 'sealCancel']) {
-    const el = document.getElementById(id);
-    if (el) el.hidden = !!seal.phase;
-  }
   const stampAnchorBtn = document.getElementById('stampAnchor');
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
   if (stampAnchorBtn) stampAnchorBtn.disabled = !!seal.branded;
   if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded || !!seal.returnMarked;
-  if (triggerBtn) triggerBtn.disabled = !seal.returnMarked || !!seal.phase;
+  if (triggerBtn) triggerBtn.disabled = !seal.returnMarked;
   const hint = document.getElementById('sealHint');
   if (hint) {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
     let text = '点绿色印章烙锚定印记，点红色印章烙回归印记。';
     if (noticed) text = seal.notice;
-    else if (seal.phase === 'prep-in') text = '锚入准备期：看得到锚定建筑，人仍在现实。再按印章进入下一时期。';
-    else if (seal.phase === 'in') text = '锚入期：人在锚定建筑，现实已隐藏。锚定时间早于现实，差值不再变。';
-    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实建筑，人仍在锚定。再按一次回到现实。';
-    else if (seal.returnMarked) text = '回归印记已在门上。点红色印章选择是否触发。';
+    else if (seal.phase === 'prep-in') text = '锚入准备期：眼前这个世界属于刚触发的回归印记。它要锚出才消失。';
+    else if (seal.phase === 'in') text = '锚入期：人在锚定建筑。这个世界不会因为印记换成新的就消失。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：再按一次回到现实，这个锚定世界才会删除。';
+    else if (seal.returnMarked && seal.nextBrandAt) text = '这个回归印记绑定的是上一次触发时记下的新世界，和已经锚出或仍在的旧世界无关。';
+    else if (seal.returnMarked) text = '回归印记已在门上。点它选择是否触发。';
+    else if (seal.branded && seal.nextBrandAt) text = '当前锚定印记由回归印记转成。可以再烙一个回归印记，它使用触发时的新起点。';
     else if (seal.branded) text = '锚定印记已记下起点。再点红色印章烙回归印记。';
     if (hint.textContent !== text) hint.textContent = text;
     hint.classList.toggle('is-warn', !!(noticed && seal.noticeWarn));
