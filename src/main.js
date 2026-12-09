@@ -2452,7 +2452,8 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   const hpTexture = new THREE.CanvasTexture(hpCanvas);
   hpTexture.colorSpace = THREE.SRGBColorSpace;
   const healthRoot = new THREE.Group();
-  healthRoot.position.set(0, 1.2, 0);
+  // Sit between the crown (~1.0) and the radiation mark (1.18).
+  healthRoot.position.set(0, 1.09, 0);
   healthRoot.userData.healthBar = true;
   // Fixed on the head (not camera-billboarded) so orbiting the view moves the bar with the doll.
   const healthMesh = new THREE.Mesh(
