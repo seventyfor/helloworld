@@ -8,7 +8,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
-import { figureParts } from './figure.js';
+import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
@@ -2185,15 +2185,19 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   addBox(0.20, 0.38, 0.10, 0, 0.57, 0, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, 0.056, shirtMat);
   addBox(0.20, 0.38, 0.012, 0, 0.57, -0.056, shirtBackMat);
-  addBox(0.18, 0.16, 0.18, 0, 0.88, 0, skinMat);
-  addBox(0.22, 0.1, 0.22, 0, 1.02, -0.01, hairMat);
-  const nape = addBox(0.16, 0.08, 0.04, 0, 0.9, -0.13, hairMat);
-  const longHair = addBox(0.18, 0.72, 0.04, 0, 0.52, -0.16, hairMat);
-  const lockL = addBox(0.04, 0.58, 0.04, -0.12, 0.55, -0.08, hairMat);
-  const lockR = addBox(0.04, 0.58, 0.04, 0.12, 0.55, -0.08, hairMat);
-  const longLocks = [longHair, lockL, lockR];
+  // Skull stays a little smaller so hair can sit outside it without z-fighting.
+  const skull = skullPart();
+  addBox(skull.hx * 2, skull.hy * 2, skull.hz * 2, skull.x, skull.y, skull.z, skinMat);
+  let nape = null;
+  const longLocks = [];
+  for (const part of hairParts()) {
+    const mesh = addBox(part.hx * 2, part.hy * 2, part.hz * 2, part.x, part.y, part.z, hairMat);
+    mesh.userData.hair = part.style;
+    if (part.style === 'short') nape = mesh;
+    else if (part.style === 'long') longLocks.push(mesh);
+  }
   for (const lock of longLocks) lock.visible = !!look.hairLong;
-  nape.visible = !look.hairLong;
+  if (nape) nape.visible = !look.hairLong;
   const armName = armNamePlate(look.name);
   armName.position.set(0, -0.2, -0.075);
   armName.rotation.y = Math.PI;
@@ -2237,6 +2241,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   group.userData.clothes = {
     shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
   };
+  group.userData.dollId = look.id;
   group.visible = false;
   return group;
 }
@@ -2249,19 +2254,23 @@ function showHeadWarning(text) {
   walker.warnUntil = performance.now() + 1500;
 }
 
-function applyWalkerOutfit() {
-  const clothes = walker?.group?.userData?.clothes;
-  if (!clothes) return;
-  const look = dollById(currentDoll);
+function applyFigureLook(group, look, showHair = true) {
+  const clothes = group?.userData?.clothes;
+  if (!clothes || !look) return;
   clothes.shirt.color.set(look.shirt);
   clothes.shirtBack.color.set(look.coat);
   clothes.pants.color.set(look.pants);
   clothes.hair?.color.set(look.hair);
-  const showHair = walker?.view !== 'first';
   if (clothes.nape) clothes.nape.visible = showHair && !look.hairLong;
   for (const lock of clothes.longLocks || []) lock.visible = showHair && !!look.hairLong;
   paintArmName(clothes.armName, look.name);
   if (clothes.tagMesh) clothes.tagMesh.position.z = look.hairLong ? -0.21 : -0.09;
+  group.userData.dollId = look.id;
+}
+
+function applyWalkerOutfit() {
+  if (!walker?.group) return;
+  applyFigureLook(walker.group, dollById(currentDoll), walker.view !== 'first');
 }
 
 function sealNowSeconds() {
@@ -2335,6 +2344,7 @@ function captureSealSnapshot() {
       yaw: walker.yaw,
       pitch: walker.pitch,
     } : null,
+    doll: currentDoll,
     items: itemPoses(),
     solids: packSolids(),
   };
@@ -2528,19 +2538,26 @@ function writeReplayDoor(door, item) {
   return changed;
 }
 
+function echoDollLook() {
+  const id = seal.live?.snapshot?.doll || currentDoll;
+  return dollById(id);
+}
+
 function ensureEcho() {
-  if (seal.echo || !anchor) return;
-  const group = makeWalkerFigure();
-  group.visible = true;
-  group.traverse((obj) => {
-    if (obj.userData?.role === 'tag' || obj.userData?.role === 'warn') {
-      obj.visible = false;
-      return;
-    }
-    if (obj.isMesh) obj.visible = true;
-  });
-  anchor.root.add(group);
-  seal.echo = group;
+  if (!anchor) return;
+  const look = echoDollLook();
+  if (!seal.echo) {
+    const group = makeWalkerFigure(look);
+    group.visible = true;
+    group.traverse((obj) => {
+      if (obj.userData?.role === 'tag' || obj.userData?.role === 'warn') obj.visible = false;
+    });
+    applyFigureLook(group, look, true);
+    anchor.root.add(group);
+    seal.echo = group;
+    return;
+  }
+  if (seal.echo.userData.dollId !== look.id) applyFigureLook(seal.echo, look, true);
 }
 
 function tickSealReplay() {

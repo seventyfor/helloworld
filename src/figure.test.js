@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { figureExtent, figureParts } from './figure.js';
+import { figureExtent, figureParts, hairCoversRearSkull, hairParts } from './figure.js';
 
 test('the block figure stands on the floor with a head and a front', () => {
   const extent = figureExtent();
@@ -14,4 +14,11 @@ test('the block figure stands on the floor with a head and a front', () => {
   assert.ok(torso.hx <= 0.1);
   assert.ok(Math.abs(torso.hy - 0.19) < 0.001);
   assert.ok(parts.every((part) => part.hz > 0));
+});
+
+test('short and long hair both cover the back of the skull', () => {
+  assert.equal(hairParts().some((part) => part.style === 'short'), true);
+  assert.equal(hairParts().some((part) => part.style === 'long'), true);
+  assert.equal(hairCoversRearSkull('short'), true);
+  assert.equal(hairCoversRearSkull('long'), true);
 });
