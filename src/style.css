@@ -492,7 +492,19 @@ body.walking #scalebar { bottom: 210px; }
 #barrierAimPanel p,
 #docViewPanel p { margin: 0 0 8px; }
 
-#docViewPanel,
+#docViewPanel {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -50%);
+  width: min(260px, calc(100% - 64px));
+  padding: 0;
+  background: transparent;
+  border: none;
+  pointer-events: auto;
+}
+
 #meteorPhrasePanel {
   position: absolute;
   inset: 0;
@@ -506,22 +518,28 @@ body.walking #scalebar { bottom: 210px; }
   pointer-events: auto;
 }
 
-.doc-view-card,
-.meteor-phrase-card {
-  width: min(340px, 86vw);
-  max-height: min(78vh, 560px);
+.doc-view-card {
+  width: 100%;
+  max-height: min(46vh, 320px);
   overflow: auto;
-  padding: 10px;
-  border-radius: 12px;
+  padding: 8px;
+  border-radius: 10px;
   background: rgba(42, 32, 22, 0.98);
   border: 1px solid rgba(210, 180, 120, 0.7);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
   pointer-events: auto;
 }
 
 .meteor-phrase-card {
   width: min(420px, 88vw);
+  max-height: min(78vh, 560px);
+  overflow: auto;
+  padding: 10px;
+  border-radius: 12px;
   background: rgba(28, 24, 20, 0.98);
+  border: 1px solid rgba(210, 180, 120, 0.7);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  pointer-events: auto;
 }
 
 #meteorPhraseEntry {
@@ -544,12 +562,12 @@ body.walking #scalebar { bottom: 210px; }
 
 .paper-head h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   color: #f3e2c0;
 }
 
 .paper-sheet {
-  padding: 10px;
+  padding: 6px;
   border-radius: 4px;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 40%),
@@ -561,8 +579,9 @@ body.walking #scalebar { bottom: 210px; }
 #docViewScreen {
   display: block;
   width: 100%;
+  max-width: 220px;
   height: auto;
-  margin: 0;
+  margin: 0 auto;
   border-radius: 2px;
   border: 1px dashed rgba(90, 60, 30, 0.35);
   background: #f7efd8;
@@ -632,16 +651,24 @@ body.walking #scalebar { bottom: 210px; }
 .hex-codes {
   margin: 0;
   padding: 6px 8px;
-  max-height: 120px;
+  max-height: 72px;
   overflow: auto;
   border-radius: 8px;
   border: 1px solid rgba(120, 90, 48, 0.45);
   background: rgba(255, 248, 230, 0.92);
   color: #4a3218;
-  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 10px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
+}
+
+#docViewPanel .hex-copy-btn,
+#docViewPanel .paper-close-btn {
+  min-width: 72px;
+  min-height: 30px;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .hex-codes.term-hex {

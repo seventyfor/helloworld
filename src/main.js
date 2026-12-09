@@ -4370,7 +4370,7 @@ function openDocView() {
   fillHexCodes(codesEl, docNet.codes, 'docViewCodesWrap');
   setPackOpen(false);
   panel.hidden = false;
-  panel.style.display = '';
+  panel.style.removeProperty('display');
   setStatus('正在查看纸质破译文档');
 }
 
@@ -4378,7 +4378,7 @@ function closeDocView() {
   const panel = document.getElementById('docViewPanel');
   if (!panel) return;
   panel.hidden = true;
-  panel.style.display = 'none';
+  panel.style.removeProperty('display');
 }
 
 function onDocViewClose(event) {
