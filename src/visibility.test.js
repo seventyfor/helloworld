@@ -21,6 +21,16 @@ test('hiding a floor keeps occlusion meshes and drops visible parts', () => {
   assert.equal(occ.visible, true);
 });
 
+test('pick volumes stay clickable when a floor look is hidden', () => {
+  const root = new THREE.Group();
+  const pick = new THREE.Object3D();
+  pick.userData.visual = true;
+  pick.userData.kind = 'pick';
+  root.add(pick);
+  applyVisualVisibility(root, false, true);
+  assert.equal(pick.visible, true);
+});
+
 test('solid mode swaps wire drawings for textured surfaces', () => {
   const root = new THREE.Group();
   const wire = new THREE.Object3D();
