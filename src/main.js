@@ -2679,14 +2679,18 @@ function syncBackpackUi() {
       || entry.type === 'doc'
       || entry.type === 'key'
       || entry.type === 'shell'
+      || entry.type === 'nuke'
     );
     useBtn.disabled = !usable;
     useBtn.textContent = entry?.type === 'barrier' ? '使用屏障'
       : entry?.type === 'seal' ? '打开印章'
         : entry?.type === 'doc' ? '查看文档'
           : entry?.type === 'key' ? '使用钥匙'
-            : entry?.type === 'shell' ? '拆合外壳'
-              : '使用';
+            : entry?.type === 'shell'
+              ? (findPackSlot('nuke') >= 0 ? '装回核心' : '拆合外壳')
+              : entry?.type === 'nuke'
+                ? (findPackSlot('shell') >= 0 ? '装回外壳' : '使用')
+                : '使用';
   }
   if (dropBtn) dropBtn.disabled = !entry;
   const status = document.getElementById('packStatus');
@@ -2769,8 +2773,20 @@ function usePackEntry(index) {
     return;
   }
   if (entry.type === 'shell') {
+    if (findPackSlot('nuke') >= 0) {
+      assembleNukeInPack();
+      return;
+    }
     setNukeSplit(!nuke.split);
     setStatus(nuke.split ? '金属外壳已拆成两半（仍在背包中）' : '金属外壳已合上（仍在背包中）');
+    return;
+  }
+  if (entry.type === 'nuke') {
+    if (findPackSlot('shell') >= 0) {
+      assembleNukeInPack();
+      return;
+    }
+    setStatus('背包里没有金属外壳，无法合成整体');
   }
 }
 
@@ -3538,6 +3554,7 @@ const nuke = {
   group: null,
   carried: false,
   shellCarried: false,
+  shellDoorWarnUntil: 0,
   hovering: null,
   parked: null,
 };
@@ -3853,6 +3870,15 @@ function makeNukeModel(forWorld) {
   return group;
 }
 
+function syncNukeCorePick() {
+  const corePick = nuke.group?.userData?.corePick;
+  if (!corePick) return;
+  // Free core on the ground is always clickable. Seated core only while the shell is split.
+  if (nuke.carried) corePick.visible = false;
+  else if (!nuke.seated) corePick.visible = true;
+  else corePick.visible = !!nuke.split;
+}
+
 function setNukeSplit(open) {
   if (!nuke.group) return;
   nuke.split = open;
@@ -3860,10 +3886,26 @@ function setNukeSplit(open) {
   const halfB = nuke.group.userData.halfB;
   if (halfA) halfA.position.x = open ? 0.46 : 0;
   if (halfB) halfB.position.x = open ? -0.46 : 0;
-  const corePick = nuke.group.userData.corePick;
-  if (corePick) corePick.visible = open && nuke.seated;
+  syncNukeCorePick();
   sampleShell();
   setStatus(open ? '金属外壳已拆成两半，支架跟着外壳分开，可以取出里面的核弹' : '金属外壳已合上');
+}
+
+function assembleNukeInPack() {
+  const shellSlot = findPackSlot('shell');
+  const nukeSlot = findPackSlot('nuke');
+  if (shellSlot < 0 || nukeSlot < 0 || !nuke.group || !nuke.core) return false;
+  removeFromBackpack(nukeSlot);
+  nuke.carried = false;
+  nuke.seated = true;
+  nuke.hovering = null;
+  if (nuke.core.parent !== nuke.group) nuke.group.add(nuke.core);
+  nuke.core.position.set(0, 0, 0);
+  nuke.core.visible = true;
+  setNukeSplit(false);
+  syncBackpackUi();
+  setStatus('核弹核心已装回外壳，在背包里合成整体。携带外壳仍无法穿过宽度小于 1.2 米的门');
+  return true;
 }
 
 function placeNuke() {
@@ -5230,13 +5272,14 @@ function attachHoldPick(group, id, size = 0.14) {
 
 function takeNuke() {
   if (nuke.carried || findPackSlot('nuke') >= 0 || !nuke.core) return;
-  if (nuke.shellCarried && !nuke.split) {
-    setStatus('金属外壳还在背包里。先对其点「拆合外壳」，再取出核弹');
-    return;
-  }
-  if (!nuke.split || (!nuke.seated && !nuke.shellCarried)) {
-    setStatus('外壳和支架是一体的，核弹只是被撑在里面。先把外壳拆成两半，再取出核弹');
-    return;
+  // Free core on the ground can always be picked up.
+  if (nuke.seated || nuke.shellCarried) {
+    if (!nuke.split) {
+      setStatus(nuke.shellCarried
+        ? '金属外壳还在背包里。先对其点「拆合外壳」，再取出核弹'
+        : '外壳和支架是一体的，核弹只是被撑在里面。先把外壳拆成两半，再取出核弹');
+      return;
+    }
   }
   if (!canPack('nuke')) {
     setStatus(packCount() >= BACKPACK_SLOTS
@@ -5249,9 +5292,12 @@ function takeNuke() {
   nuke.hovering = null;
   nuke.parked = walker ? walkerCellLabel() : '1-6';
   if (nuke.core) nuke.core.visible = false;
+  syncNukeCorePick();
   setStatus(nuke.shellCarried
-    ? '核弹已放入背包。金属外壳仍在背包里'
-    : '核弹已放入背包。金属外壳和支架留在原地，也可被屏障套膜');
+    ? '核弹已放入背包。可对核心或外壳点「使用」重新合成整体'
+    : findPackSlot('shell') >= 0
+      ? '核弹已放入背包。可对核心或外壳点「使用」重新合成整体'
+      : '核弹已放入背包。金属外壳留在原地，也可被屏障套膜');
   setPackOpen(true);
 }
 
@@ -5276,7 +5322,8 @@ function dropHeldItem(id) {
     nuke.carried = false;
     nuke.seated = false;
     nuke.parked = walkerCellLabel();
-    setStatus('核弹已放在面前');
+    syncNukeCorePick();
+    setStatus('核弹已放在面前，可再点击拾取');
     return;
   }
   const reach = 0.75;
@@ -6234,7 +6281,21 @@ function stepWalker(dt) {
     const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
-      const moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
+      // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.
+      let moved;
+      if (nuke.shellCarried) {
+        moved = slideRadius(p.x, p.z, dx, dz, floor, walker.building.doors, BODY_R, NUKE_MIN_OPENING);
+        const want = Math.hypot(dx, dz);
+        const got = Math.hypot(moved.x - p.x, moved.z - p.z);
+        if (want > 0.02 && got < want * 0.3) {
+          if (!nuke.shellDoorWarnUntil || performance.now() > nuke.shellDoorWarnUntil) {
+            setStatus('背包里的金属外壳宽 1.2 米，过不了更窄的门');
+            nuke.shellDoorWarnUntil = performance.now() + 1600;
+          }
+        }
+      } else {
+        moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
+      }
       p.x = moved.x;
       p.z = moved.z;
     } else {
