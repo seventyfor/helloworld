@@ -3710,10 +3710,12 @@ const POD_DEFS = [
   { room: '2-6', x: 7.5, z: 12.65, yaw: Math.PI },
   { room: '2-7', x: 2.5, z: 12.65, yaw: Math.PI },
 ];
-const POD_LEN = 1.18;
-const POD_WID = 0.46;
-const POD_H = 0.36;
-const POD_MATTRESS_Y = 0.12;
+const POD_LEN = 1.32;
+const POD_WID = 0.56;
+const POD_H = 0.44;
+const POD_MATTRESS_Y = 0.13;
+const POD_BODY_Y = 0.055; // lift above mattress so back/hair do not sink into the bed
+const POD_FEET_X = -0.44; // feet toward -X so the torso sits near the tub center
 const POD_R = Math.hypot(POD_LEN, POD_WID) * 0.5;
 const podRecords = [];
 const dollVitals = new Map();
@@ -3822,8 +3824,48 @@ function podWorldPose(pod) {
     y: floorY,
     z: pod.position.z,
     yaw: pod.rotation.y,
-    mattressY: floorY + POD_MATTRESS_Y + 0.02,
+    mattressY: floorY + POD_MATTRESS_Y + POD_BODY_Y,
   };
+}
+
+// Standing figure: up +Y, face +Z. Lie on back with feet→head along the pod's +X.
+function podLieQuaternion(podYaw) {
+  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+  const podQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), podYaw);
+  return podQ.multiply(qy.multiply(qx));
+}
+
+function podFeetWorld(pod) {
+  const pose = podWorldPose(pod);
+  if (!pose) return null;
+  const local = new THREE.Vector3(POD_FEET_X, POD_MATTRESS_Y + POD_BODY_Y, 0);
+  local.applyAxisAngle(new THREE.Vector3(0, 1, 0), pose.yaw);
+  return {
+    x: pose.x + local.x,
+    y: pose.y + local.y,
+    z: pose.z + local.z,
+    yaw: pose.yaw,
+    mattressY: pose.mattressY,
+  };
+}
+
+function lockWalkerInPod() {
+  if (!walker || walker.pose !== 'pod' || walker.podIndex < 0) return null;
+  const pod = podRecords[walker.podIndex];
+  const feet = podFeetWorld(pod);
+  if (!feet) return null;
+  // Freeze the body on the mattress. Look yaw/pitch stay free for the camera only.
+  walker.pos.set(feet.x, pod.position.y, feet.z);
+  const pivots = walker.group?.userData?.pivots;
+  if (pivots) {
+    pivots.legL.rotation.set(0, 0, 0);
+    pivots.legR.rotation.set(0, 0, 0);
+    pivots.armL.rotation.set(0, 0, 0);
+    pivots.armR.rotation.set(0, 0, 0);
+  }
+  walker.gait = 0;
+  return feet;
 }
 
 function enterSleepPod(index) {
@@ -3848,13 +3890,14 @@ function enterSleepPod(index) {
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
-  const pose = podWorldPose(pod);
   walker.podIndex = index;
   walker.pose = 'pod';
-  walker.pos.set(pose.x, pose.y, pose.z);
-  walker.yaw = pose.yaw + Math.PI;
-  walker.pitch = 0;
-  walker.eye = 0.22;
+  walker.yaw = pod.rotation.y + Math.PI;
+  walker.pitch = 1.05;
+  walker.eye = 0.18;
+  walker.orbitYaw = pod.rotation.y;
+  walker.orbitPitch = -0.55;
+  lockWalkerInPod();
   setWalkerView('first');
   setStatus(index === own
     ? (vitals.dying
@@ -6139,15 +6182,16 @@ function lookUpLocal(yaw, pitch) {
 function placeWalkerGroup() {
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
-  const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
   const buildingQ = new THREE.Quaternion().setFromRotationMatrix(root.matrixWorld);
   const planted = walker.pos.clone();
   if (walker.pose === 'pod' && walker.podIndex >= 0) {
-    // Lie on back inside the tub: feet toward -local Z of the yawed figure, face up.
-    const lieQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-    walker.group.quaternion.copy(buildingQ).multiply(yawQ).multiply(lieQ);
-    planted.y = walker.pos.y + POD_MATTRESS_Y + 0.04;
+    const pod = podRecords[walker.podIndex];
+    const feet = lockWalkerInPod() || podFeetWorld(pod);
+    // Body orientation is locked to the pod; looking around does not twist the doll.
+    walker.group.quaternion.copy(buildingQ).multiply(podLieQuaternion(pod?.rotation.y || 0));
+    if (feet) planted.set(feet.x, feet.y, feet.z);
   } else {
+    const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
     walker.group.quaternion.copy(buildingQ).multiply(yawQ);
     planted.y += 0.03;
   }
@@ -6224,17 +6268,20 @@ function godViewYaw() {
 function syncWalkerCamera() {
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
-  if (walker.view === 'god') walker.yaw = godViewYaw();
-  placeWalkerGroup();
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
-  const podPose = inPod ? podWorldPose(podRecords[walker.podIndex]) : null;
+  // In a pod the doll stays fixed; only the free camera may orbit / look around.
+  if (walker.view === 'god' && !inPod) walker.yaw = godViewYaw();
+  placeWalkerGroup();
+  const pod = inPod ? podRecords[walker.podIndex] : null;
+  const podPose = inPod ? podWorldPose(pod) : null;
   if (walker.view === 'god') {
     const orbitYaw = walker.orbitYaw || 0;
     const orbitPitch = walker.orbitPitch ?? -0.28;
     const dir = lookLocal(orbitYaw, orbitPitch);
-    const focus = walker.pos.clone();
-    focus.y += inPod ? 0.28 : 0.48;
-    const camLocal = focus.clone().addScaledVector(dir, inPod ? -1.35 : -1.65);
+    const focus = (podPose
+      ? new THREE.Vector3(podPose.x, podPose.mattressY + 0.12, podPose.z)
+      : walker.pos.clone().add(new THREE.Vector3(0, 0.48, 0)));
+    const camLocal = focus.clone().addScaledVector(dir, inPod ? -1.45 : -1.65);
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
     camera.up.copy(lookUpLocal(orbitYaw, orbitPitch).transformDirection(root.matrixWorld));
     controls.target.copy(focus).applyMatrix4(root.matrixWorld);
@@ -6243,13 +6290,13 @@ function syncWalkerCamera() {
   }
   const eyeLocal = walker.pos.clone();
   if (inPod && podPose) {
-    const headDir = lookLocal(podPose.yaw + Math.PI, 0);
+    // Eyes sit near the skull, along the pod length toward +X from the feet.
+    const along = new THREE.Vector3(0.86, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), podPose.yaw);
     eyeLocal.set(
-      podPose.x + headDir.x * 0.38,
-      podPose.mattressY + 0.14,
-      podPose.z + headDir.z * 0.38,
+      walker.pos.x + along.x,
+      podPose.mattressY + 0.12,
+      walker.pos.z + along.z,
     );
-    if (Math.abs(walker.pitch) < 0.2) walker.pitch = 1.15;
   } else {
     eyeLocal.y += walker.eye ?? EYE_HEIGHT;
   }
@@ -6769,7 +6816,9 @@ function stepWalker(dt) {
     if (warn) warn.visible = false;
     walker.warnUntil = 0;
   }
-  if (walker.view === 'god') walker.yaw = godViewYaw();
+  const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
+  if (walker.view === 'god' && !inPod) walker.yaw = godViewYaw();
+  if (inPod) lockWalkerInPod();
   const immobile = playerImmobile();
   const keys = keyboardAxes();
   let axisX = immobile ? 0 : joy.x + keys.x;
@@ -6779,7 +6828,7 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
-  if (mag > 0.12 && walker.pose !== 'pod') {
+  if (mag > 0.12 && !inPod) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
@@ -6811,24 +6860,30 @@ function stepWalker(dt) {
     }
   }
   const feet = walker.pos;
-  if (walker.pose === 'pod' && walker.podIndex >= 0) {
-    const pose = podWorldPose(podRecords[walker.podIndex]);
-    if (pose) feet.set(pose.x, pose.y, pose.z);
+  if (inPod) {
+    lockWalkerInPod();
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
     feet.y = dropTowardFloor(feet.y, inside, dt);
   }
   const pivots = walker.group.userData.pivots;
   if (pivots) {
-    if (mag > 0.12 && walker.pose !== 'pod') walker.gait = (walker.gait || 0) + dt * 9;
-    const swing = mag > 0.12 && walker.pose !== 'pod' ? Math.sin(walker.gait || 0) * 0.75 : 0;
-    pivots.legL.rotation.x = swing;
-    pivots.legR.rotation.x = -swing;
-    pivots.armL.rotation.x = -swing * 0.85;
-    pivots.armR.rotation.x = swing * 0.85;
+    if (inPod) {
+      pivots.legL.rotation.set(0, 0, 0);
+      pivots.legR.rotation.set(0, 0, 0);
+      pivots.armL.rotation.set(0, 0, 0);
+      pivots.armR.rotation.set(0, 0, 0);
+    } else {
+      if (mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
+      const swing = mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
+      pivots.legL.rotation.x = swing;
+      pivots.legR.rotation.x = -swing;
+      pivots.armL.rotation.x = -swing * 0.85;
+      pivots.armR.rotation.x = swing * 0.85;
+    }
   }
   if (nuke.carried) placeCarriedNuke();
-  else if (walker.pose !== 'pod') {
+  else if (!inPod) {
     resolveNukeBody(feet);
     resolvePodPush(feet);
     parkNukeIfHover();
@@ -6935,7 +6990,12 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     if (walker.view === 'god') {
       walker.orbitYaw = (walker.orbitYaw || 0) + dx * 0.0045;
       walker.orbitPitch = (walker.orbitPitch ?? -0.28) - dy * 0.0035;
-      walker.yaw = godViewYaw();
+      // Keep the lying doll fixed while orbiting around the pod.
+      if (walker.pose !== 'pod') walker.yaw = godViewYaw();
+    } else if (walker.pose === 'pod') {
+      // First-person look only; body stays locked to the pod axis.
+      walker.pitch = Math.max(0.2, Math.min(1.45, walker.pitch - dy * 0.0035));
+      walker.yaw += dx * 0.0045;
     } else {
       walker.yaw += dx * 0.0045;
       walker.pitch -= dy * 0.0035;
