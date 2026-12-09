@@ -2696,6 +2696,7 @@ function advanceSealPhase() {
         return;
       }
     }
+    applyAnnihilation(true);
     shiftBoundItems('real');
     seal.boundIds = [];
     seal.phase = null;
@@ -3556,13 +3557,24 @@ function syncSectionMaterial(mesh) {
   mesh.material.needsUpdate = true;
 }
 
+function clearEchoClip(group) {
+  group?.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = [].concat(obj.material);
+    for (const mat of mats) {
+      if (!mat || !mat.clippingPlanes?.length) continue;
+      mat.clippingPlanes = [];
+      mat.needsUpdate = true;
+    }
+  });
+}
+
 function syncSection() {
   section.plane.normal.set(0, -1, 0);
   section.plane.constant = section.y;
   for (const id of CARRIED_IDS) {
     for (const mesh of volumeLists[id]) syncSectionMaterial(mesh);
-    const echo = echoItems[id]?.userData?.volumeMesh;
-    if (echo) syncSectionMaterial(echo);
+    clearEchoClip(echoItems[id]);
   }
   renderer.localClippingEnabled = true;
   const label = document.getElementById('sectionHeight');
@@ -3608,11 +3620,11 @@ function applySnapshotSolid(group, id) {
     mesh.userData.clipMat = true;
   }
   mesh.material.side = THREE.DoubleSide;
+  mesh.material.clippingPlanes = [];
   if (packed.carved && mesh.material.emissive) {
     mesh.material.emissive.set(0x8fd0ff);
     mesh.material.emissiveIntensity = 0.55;
   }
-  syncSectionMaterial(mesh);
   if (!packed.carved) return;
   group.traverse((obj) => {
     if (!obj.isMesh || obj === mesh) return;
@@ -3646,8 +3658,8 @@ function adoptSolid(id, geometry, cutterId) {
   setStatus(`${SOLID_NAME[id]}被锚定世界的${SOLID_NAME[cutterId]}湮灭。${hole}下一次进入锚定世界时，那边的${SOLID_NAME[id]}也是这个形状。需要看内部时再打开剖视。`);
 }
 
-function applyAnnihilation() {
-  if (!seal.phase || !anchor) return;
+function applyAnnihilation(force) {
+  if (!anchor || (!force && !seal.phase)) return;
   reality.root.updateMatrixWorld(true);
   anchor.root.updateMatrixWorld(true);
   for (const id of CARRIED_IDS) applySnapshotSolid(echoItems[id], id);
@@ -3661,6 +3673,8 @@ function applyAnnihilation() {
     echoGeom[id] = mesh.geometry;
     echoMatrix[id] = echo.matrixWorld.clone();
   }
+  const carving = force || seal.phase === 'in';
+  if (!carving) return;
   const brought = new Set();
   for (const id of CARRIED_IDS) {
     const world = itemMesh(id);
@@ -4062,9 +4076,9 @@ function updateSealHud() {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
     let text = '点绿色印章烙锚定印记，点红色印章烙回归印记。';
     if (noticed) text = seal.notice;
-    else if (seal.phase === 'prep-in') text = '锚入准备期：眼前这个世界属于刚触发的回归印记。它要锚出才消失。';
-    else if (seal.phase === 'in') text = '锚入期：人在锚定建筑。这个世界不会因为印记换成新的就消失。';
-    else if (seal.phase === 'prep-out') text = '锚出准备期：再按一次回到现实，这个锚定世界才会删除。';
+    else if (seal.phase === 'prep-in') text = '锚入准备期：只能看到锚定世界的影响，现在不会湮灭。';
+    else if (seal.phase === 'in') text = '锚入期：和锚定世界的物体重叠时才会湮灭。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：现在不会湮灭。回到现实的那一刻才按重叠挖去。';
     else if (seal.returnMarked && seal.nextBrandAt) text = '这个回归印记绑定的是上一次触发时记下的新世界，和已经锚出或仍在的旧世界无关。';
     else if (seal.returnMarked) text = '回归印记已在门上。点它选择是否触发。';
     else if (seal.branded && seal.nextBrandAt) text = '当前锚定印记由回归印记转成。可以再烙一个回归印记，它使用触发时的新起点。';
