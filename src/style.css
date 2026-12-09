@@ -488,22 +488,31 @@ body.walking #scalebar { bottom: 210px; }
   margin-bottom: 10px;
   padding: 10px;
   border-radius: 8px;
-  background: rgba(244, 239, 226, 0.96);
-  color: #2a241c;
+  background: rgba(36, 44, 52, 0.55);
+  color: #e7f4ff;
 }
 
 #termDocStatus {
-  margin: 0 0 6px !important;
+  margin: 0 0 8px !important;
   font-size: 12px;
-  color: #5a4f42;
+  color: #9fd0ea;
 }
 
-#termDocBody {
-  margin: 0;
-  white-space: pre-wrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.45;
+#termDocPaper {
+  display: block;
+  width: min(220px, 100%);
+  height: auto;
+  margin: 0 auto;
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  background: #f4efe2;
+}
+
+#termDocNote {
+  margin: 8px 0 0 !important;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
 }
 
 #termUpload {
