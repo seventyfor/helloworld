@@ -2454,6 +2454,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   const healthRoot = new THREE.Group();
   healthRoot.position.set(0, 1.2, 0);
   healthRoot.userData.healthBar = true;
+  // Fixed on the head (not camera-billboarded) so orbiting the view moves the bar with the doll.
   const healthMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(0.38, 0.035),
     new THREE.MeshBasicMaterial({
@@ -6263,13 +6264,8 @@ function placeWalkerGroup() {
     if (obj.userData.handItem || obj.userData.healthBar) obj.visible = true;
     else obj.visible = showBody;
   });
-  // Billboard the HP plate toward the camera (local to the doll).
   const healthRoot = walker.group.userData.healthRoot;
-  if (healthRoot) {
-    const parentQ = new THREE.Quaternion();
-    walker.group.getWorldQuaternion(parentQ);
-    healthRoot.quaternion.copy(parentQ.invert()).multiply(camera.quaternion);
-  }
+  if (healthRoot) healthRoot.quaternion.identity();
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
   applyWalkerOutfit();
