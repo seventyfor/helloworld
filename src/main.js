@@ -3492,7 +3492,7 @@ function openTerminalPad(autoUpload) {
     pad.hidden = false;
     entry.focus();
   }
-  setStatus(`终端已打开。${nuke.armed ? '核弹已激活。' : '也可输入终端密钥。'}文档在任一楼层任一台都能查看`);
+  setStatus(`终端已打开。${nuke.armed ? '核弹已激活。' : '也可输入终端密钥。'}文档在二楼或三楼任一台都能查看`);
 }
 
 function submitNukeCode() {
