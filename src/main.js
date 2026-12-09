@@ -1212,6 +1212,7 @@ function removeAnchor() {
   echoItems.nuke = null;
   refreshStateButtons();
   applyShownBuildings();
+  syncAnchorHudTools();
   setStatus('已移除锚定建筑，现实建筑回到原位');
 }
 
@@ -1253,6 +1254,7 @@ function makeAnchor() {
   document.getElementById('openAllAnchor').disabled = false;
   document.getElementById('closeAllAnchor').disabled = false;
   refreshStateButtons();
+  syncAnchorHudTools();
   setStatus('已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
 }
 
@@ -4425,13 +4427,21 @@ function updateSealHud() {
   }
 }
 
+function syncAnchorHudTools() {
+  const tools = document.getElementById('anchorHudTools');
+  if (tools) tools.hidden = !anchor;
+  const panel = document.getElementById('pairPanel');
+  if (panel) panel.hidden = !anchor;
+  refreshEnterButton();
+}
+
 function refreshEnterButton() {
   const btn = document.getElementById('enterBuilding');
   if (!btn) return;
   const inAnchor = walker?.building?.kind === 'anchor';
   btn.textContent = inAnchor ? '进入现实' : '进入锚定';
   btn.classList.toggle('active', !!inAnchor);
-  btn.disabled = !!seal.phase;
+  btn.disabled = !!seal.phase || !anchor;
 }
 
 function lookUpLocal(yaw, pitch) {
@@ -4578,8 +4588,8 @@ function switchDoll(id) {
   walker.pos.set(pod[0], 5, pod[1] + (look.room === '2-2' ? 0.85 : -0.85));
   walker.yaw = pod[2];
   walker.pitch = 0.25;
-  walker.view = 'first';
   walker.wakeUntil = performance.now() + 1400;
+  setWalkerView('first');
   setStatus(`${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
 }
 
@@ -4642,13 +4652,11 @@ function enterWalker() {
   document.getElementById('walkPanel').hidden = true;
   document.getElementById('joystick').hidden = false;
   document.getElementById('walkHud').hidden = false;
-  document.getElementById('teleportPlace').value = spot.value;
-  document.getElementById('viewFirst').classList.add('active');
-  document.getElementById('viewGod').classList.remove('active');
   document.getElementById('observerMode').textContent = '退出平视';
   setPose('stand');
   applyWalkerOutfit();
-  refreshEnterButton();
+  setWalkerView('first');
+  syncAnchorHudTools();
   refreshStateButtons();
   updateSealHud();
   setStatus(realMode
@@ -4805,15 +4813,63 @@ function applyShownBuildings() {
     anchorBtn.classList.toggle('active', showAnchor && !!anchor);
     anchorBtn.textContent = showAnchor ? '隐藏锚定' : '显示锚定';
   }
+  syncAnchorHudTools();
 }
 
 function setWalkerView(view) {
   if (!walker) return;
   if (view === 'god') walker.orbitYaw = walker.yaw;
   walker.view = view;
-  document.getElementById('viewFirst').classList.toggle('active', view === 'first');
-  document.getElementById('viewGod').classList.toggle('active', view === 'god');
+  const toggle = document.getElementById('viewToggle');
+  const label = document.getElementById('viewToggleLabel');
+  if (toggle) toggle.classList.toggle('is-god', view === 'god');
+  if (label) label.textContent = view === 'god' ? '上帝视角' : '第一人称';
+  applyWalkerOutfit();
   syncWalkerCamera();
+}
+
+function closeFlashMap() {
+  const map = document.getElementById('flashMap');
+  if (map) map.hidden = true;
+}
+
+function openFlashMap() {
+  if (!walker) {
+    setStatus('请先进入平视');
+    return;
+  }
+  const host = document.getElementById('flashFloors');
+  const map = document.getElementById('flashMap');
+  if (!host || !map) return;
+  const here = walkerCellLabel();
+  host.replaceChildren();
+  for (let floor = 1; floor <= 3; floor += 1) {
+    const wrap = document.createElement('div');
+    wrap.className = 'flash-floor';
+    const title = document.createElement('div');
+    title.className = 'flash-floor-title';
+    title.textContent = `${floor} 层`;
+    const board = document.createElement('div');
+    board.className = 'flash-map';
+    for (const cell of cells()) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'flash-cell';
+      const value = `${floor}-${cell.id}`;
+      btn.dataset.value = value;
+      btn.textContent = String(cell.id);
+      btn.title = value;
+      btn.style.left = `${(cell.x0 / 20) * 100}%`;
+      btn.style.top = `${((15 - cell.z1) / 15) * 100}%`;
+      btn.style.width = `${((cell.x1 - cell.x0) / 20) * 100}%`;
+      btn.style.height = `${((cell.z1 - cell.z0) / 15) * 100}%`;
+      if (value === here) btn.classList.add('is-here');
+      board.appendChild(btn);
+    }
+    wrap.append(title, board);
+    host.appendChild(wrap);
+  }
+  map.hidden = false;
 }
 
 function exitWalker(silent) {
@@ -4845,6 +4901,7 @@ function exitWalker(silent) {
   if (stick) stick.hidden = true;
   const hud = document.getElementById('walkHud');
   if (hud) hud.hidden = true;
+  closeFlashMap();
   const button = document.getElementById('observerMode');
   if (button) {
     button.classList.remove('active');
@@ -5036,7 +5093,6 @@ function stepWalker(dt) {
   sampleCarriedItems();
   updateMeteorAndDecipher();
   syncWalkerCamera();
-  syncTeleportSelect();
   sampleSealWalker(false);
   if (realMode) refreshStateButtons();
 }
@@ -5064,12 +5120,18 @@ window.addEventListener('pointercancel', () => {
 });
 const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 window.addEventListener('keydown', (event) => {
+  if (event.code === 'Escape' && !document.getElementById('flashMap')?.hidden) {
+    closeFlashMap();
+    event.preventDefault();
+    return;
+  }
   if (!walker || !MOVE_CODES.has(event.code)) return;
   const tag = event.target && event.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   moveKeys.add(event.code);
   event.preventDefault();
 });
+syncAnchorHudTools();
 window.addEventListener('keyup', (event) => {
   moveKeys.delete(event.code);
 });
@@ -5258,32 +5320,20 @@ document.getElementById('observerMode').addEventListener('click', () => {
   setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
 });
 const walkPlace = document.getElementById('walkPlace');
-const teleportPlace = document.getElementById('teleportPlace');
 for (const spot of placeSpots()) {
-  for (const select of [walkPlace, teleportPlace]) {
-    const option = document.createElement('option');
-    option.value = spot.value;
-    option.textContent = spot.value;
-    select.appendChild(option);
-  }
+  const option = document.createElement('option');
+  option.value = spot.value;
+  option.textContent = spot.value;
+  walkPlace.appendChild(option);
 }
 walkPlace.value = '1-II';
-teleportPlace.value = '1-II';
-let syncingTeleport = false;
-function syncTeleportSelect() {
-  const select = document.getElementById('teleportPlace');
-  if (!select || !walker) return;
-  const label = walkerCellLabel();
-  if (!label || label === '楼外' || select.value === label) return;
-  if (![...select.options].some((option) => option.value === label)) return;
-  syncingTeleport = true;
-  select.value = label;
-  syncingTeleport = false;
-}
-teleportPlace.addEventListener('change', () => {
-  if (syncingTeleport || !walker) return;
-  teleportWalker(teleportPlace.value);
-  teleportPlace.blur();
+document.getElementById('flashBtn').addEventListener('click', openFlashMap);
+document.getElementById('flashClose').addEventListener('click', closeFlashMap);
+document.getElementById('flashFloors').addEventListener('click', (event) => {
+  const btn = event.target.closest('.flash-cell');
+  if (!btn?.dataset?.value || !walker) return;
+  teleportWalker(btn.dataset.value);
+  closeFlashMap();
   renderer.domElement.focus();
 });
 document.getElementById('showReal').addEventListener('click', () => {
@@ -5313,14 +5363,20 @@ document.getElementById('enterBuilding').addEventListener('click', () => {
     setStatus('请先进入平视');
     return;
   }
+  if (!anchor) {
+    setStatus('请先复制锚定建筑');
+    return;
+  }
   if (seal.phase) {
     setStatus('时期由印章按顺序切换，不能从这里跳转');
     return;
   }
   switchWalkerBuilding(walker.building?.kind === 'anchor' ? 'real' : 'anchor');
 });
-document.getElementById('viewFirst').addEventListener('click', () => setWalkerView('first'));
-document.getElementById('viewGod').addEventListener('click', () => setWalkerView('god'));
+document.getElementById('viewToggle').addEventListener('click', () => {
+  if (!walker) return;
+  setWalkerView(walker.view === 'god' ? 'first' : 'god');
+});
 document.getElementById('walkPanel').addEventListener('submit', (event) => {
   event.preventDefault();
   enterWalker();
@@ -5575,10 +5631,11 @@ function renderPairTable(rows) {
   const count = document.getElementById('pairCount');
   document.getElementById('realPip').style.background = document.getElementById('realColor').value;
   document.getElementById('anchorPip').style.background = document.getElementById('anchorColor').value;
+  syncAnchorHudTools();
   if (!anchor) {
     body.replaceChildren();
     empty.hidden = false;
-    empty.textContent = '复制锚定建筑后，这里列出两边重叠的房间。';
+    empty.textContent = '当前没有重叠的房间。';
     count.textContent = '';
     return;
   }

@@ -194,37 +194,67 @@
           <button type="button" id="codeClose">关闭</button>
         </div>
       </form>
-      <div id="sealClock" hidden>
-        <span id="sealTime">08:00:00</span>
-        <span id="sealPhase"></span>
-        <span id="sealAnchorTime"></span>
-        <form id="clockSet">
-          <label>时<input id="clockHour" type="number" min="0" max="23" value="8" /></label>
-          <label>分<input id="clockMinute" type="number" min="0" max="59" value="0" /></label>
-          <label>秒<input id="clockSecond" type="number" min="0" max="59" value="0" /></label>
-          <button type="submit">设定</button>
-        </form>
-        <div id="clockSkip">
-          <button type="button" data-skip="1">+1分</button>
-          <button type="button" data-skip="5">+5分</button>
-          <button type="button" data-skip="10">+10分</button>
-          <button type="button" data-skip="30">+30分</button>
-          <button type="button" data-skip="60">+60分</button>
+      <div id="rightStack">
+        <div id="sealClock" hidden>
+          <span id="sealTime">08:00:00</span>
+          <span id="sealPhase"></span>
+          <span id="sealAnchorTime"></span>
+          <form id="clockSet">
+            <label>时<input id="clockHour" type="number" min="0" max="23" value="8" /></label>
+            <label>分<input id="clockMinute" type="number" min="0" max="59" value="0" /></label>
+            <label>秒<input id="clockSecond" type="number" min="0" max="59" value="0" /></label>
+            <button type="submit">设定</button>
+          </form>
+          <div id="clockSkip">
+            <button type="button" data-skip="1">+1分</button>
+            <button type="button" data-skip="5">+5分</button>
+            <button type="button" data-skip="10">+10分</button>
+            <button type="button" data-skip="30">+30分</button>
+            <button type="button" data-skip="60">+60分</button>
+          </div>
+          <div id="dollBar">
+            <button type="button" data-doll="bolchi" class="active">Bolchi</button>
+            <button type="button" data-doll="cecilia">Cecilia</button>
+            <button type="button" data-doll="deepak">Deepak</button>
+            <button type="button" data-doll="echo">Echo</button>
+            <button type="button" data-doll="fina">Fina</button>
+          </div>
+          <div id="sectionTools">
+            <button type="button" id="decipherSkill">破译陨石</button>
+            <span id="decipherTime"></span>
+            <button type="button" id="sectionToggle">剖视</button>
+            <button type="button" id="sectionDown">下移</button>
+            <button type="button" id="sectionUp">上移</button>
+            <span id="sectionHeight"></span>
+          </div>
         </div>
-        <div id="dollBar">
-          <button type="button" data-doll="bolchi" class="active">Bolchi</button>
-          <button type="button" data-doll="cecilia">Cecilia</button>
-          <button type="button" data-doll="deepak">Deepak</button>
-          <button type="button" data-doll="echo">Echo</button>
-          <button type="button" data-doll="fina">Fina</button>
-        </div>
-        <div id="sectionTools">
-          <button type="button" id="decipherSkill">破译陨石</button>
-          <span id="decipherTime"></span>
-          <button type="button" id="sectionToggle">剖视</button>
-          <button type="button" id="sectionDown">下移</button>
-          <button type="button" id="sectionUp">上移</button>
-          <span id="sectionHeight"></span>
+        <section id="pairPanel" hidden aria-label="重叠房间对应">
+          <header class="pair-head">
+            <h2>重叠房间</h2>
+            <button type="button" id="overlapOnlyBtn">只看重叠</button>
+            <span id="pairCount"></span>
+          </header>
+          <div class="pair-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th><i id="realPip" class="pip"></i>现实</th>
+                  <th><i id="anchorPip" class="pip"></i>锚定</th>
+                  <th>程度</th>
+                </tr>
+              </thead>
+              <tbody id="pairBody"></tbody>
+            </table>
+          </div>
+          <p id="pairEmpty">当前没有重叠的房间。</p>
+        </section>
+        <div id="compass" title="北向指示">
+          <div id="rose">
+            <span class="n">北</span>
+            <span class="e">东</span>
+            <span class="s">南</span>
+            <span class="w">西</span>
+          </div>
         </div>
       </div>
       <div id="sealBox" hidden>
@@ -252,48 +282,34 @@
         <p id="sealHint"></p>
       </div>
       <div id="walkHud" hidden>
-        <label>闪现
-          <select id="teleportPlace"></select>
-        </label>
-        <div class="row">
-          <button type="button" id="showReal" class="active">隐藏现实</button>
-          <button type="button" id="showAnchor" class="active">隐藏锚定</button>
+        <div class="hud-skills">
+          <button type="button" id="flashBtn" class="skill-btn" title="闪现">
+            <span class="skill-glyph">⚡</span>
+            <span class="skill-name">闪现</span>
+          </button>
+          <button type="button" id="viewToggle" class="skill-btn view-toggle" title="切换第一人称与上帝视角">
+            <span class="view-stack" aria-hidden="true">
+              <span class="view-halo">😇</span>
+              <span class="view-body">🧍</span>
+            </span>
+            <span class="skill-name" id="viewToggleLabel">第一人称</span>
+          </button>
         </div>
-        <button type="button" id="enterBuilding">进入锚定</button>
-        <div class="row">
-          <button type="button" id="viewFirst" class="active">第一人称</button>
-          <button type="button" id="viewGod">上帝视角</button>
+        <div id="anchorHudTools" hidden>
+          <div class="row">
+            <button type="button" id="showReal" class="active">隐藏现实</button>
+            <button type="button" id="showAnchor" class="active">隐藏锚定</button>
+          </div>
+          <button type="button" id="enterBuilding">进入锚定</button>
         </div>
       </div>
-      <div id="sideStack">
-        <section id="pairPanel" aria-label="重叠房间对应">
-          <header class="pair-head">
-            <h2>重叠房间</h2>
-            <button type="button" id="overlapOnlyBtn">只看重叠</button>
-            <span id="pairCount"></span>
-          </header>
-          <div class="pair-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th><i id="realPip" class="pip"></i>现实</th>
-                  <th><i id="anchorPip" class="pip"></i>锚定</th>
-                  <th>程度</th>
-                </tr>
-              </thead>
-              <tbody id="pairBody"></tbody>
-            </table>
-          </div>
-          <p id="pairEmpty">复制锚定建筑后，这里列出两边重叠的房间。</p>
-        </section>
-        <div id="compass" title="北向指示">
-          <div id="rose">
-            <span class="n">北</span>
-            <span class="e">东</span>
-            <span class="s">南</span>
-            <span class="w">西</span>
-          </div>
-        </div>
+      <div id="flashMap" hidden>
+        <header class="flash-head">
+          <h2>选择闪现位置</h2>
+          <button type="button" id="flashClose">关闭</button>
+        </header>
+        <p class="flash-hint">三层同比例小地图，北在上。点房间或走廊即可闪现。</p>
+        <div id="flashFloors"></div>
       </div>
       <div id="scalebar">网格 1 米</div>
     </div>
