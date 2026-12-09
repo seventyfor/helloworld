@@ -10,6 +10,7 @@ import {
   inGreenCircle,
   nextSealPhase,
   reduceSealState,
+  replayBodiesSolid,
   replayLocalT,
 } from './seal.js';
 
@@ -123,6 +124,43 @@ test('carried items are replayed on the anchor timeline', () => {
   assert.equal(later.items.seal.carried, true);
   assert.equal(later.items.seal.x, 3);
   assert.equal(snapshot.items.seal.x, 1);
+});
+
+test('doors, hatches, the shell, pods and barriers replay without changing the record', () => {
+  const snapshot = {
+    doors: [{ id: '1-1', open: false, hatchOpen: false }],
+    walker: null,
+    shell: { x: 1, y: 0.6, z: 2, split: false },
+    pods: [{ i: 0, open: false }],
+    barriers: [{ i: 0, x: 3, y: 0.1, z: 4, form: 'ball', carried: false, host: null, trapped: false }],
+  };
+  const events = [
+    { t: 5, type: 'hatch', id: '1-1', open: true },
+    { t: 6, type: 'shell', x: 2, y: 0.6, z: 2, split: true },
+    { t: 7, type: 'pod', i: 0, open: true },
+    { t: 8, type: 'barrier', i: 0, x: 5, y: 0.1, z: 4, form: 'film', carried: false, host: 'nuke-shell', trapped: false },
+  ];
+  const early = reduceSealState(snapshot, events, 0);
+  assert.equal(early.doors[0].hatchOpen, false);
+  assert.equal(early.shell.split, false);
+  const later = reduceSealState(snapshot, events, 8);
+  assert.equal(later.doors[0].hatchOpen, true);
+  assert.equal(later.doors[0].open, false);
+  assert.equal(later.shell.x, 2);
+  assert.equal(later.shell.split, true);
+  assert.equal(later.pods[0].open, true);
+  assert.equal(later.barriers[0].form, 'film');
+  assert.equal(later.barriers[0].host, 'nuke-shell');
+  assert.equal(snapshot.shell.split, false);
+  assert.equal(snapshot.pods[0].open, false);
+});
+
+test('replay bodies are images until the doll is inside the anchor world', () => {
+  assert.equal(replayBodiesSolid('prep-in', true), false);
+  assert.equal(replayBodiesSolid('prep-in', false), false);
+  assert.equal(replayBodiesSolid('in', false), false);
+  assert.equal(replayBodiesSolid('in', true), true);
+  assert.equal(replayBodiesSolid('prep-out', true), true);
 });
 
 test('seal phases only move forward', () => {

@@ -11,9 +11,9 @@ import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './ove
 import { figureParts } from './figure.js';
 import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { BODY_R, dropTowardFloor, resolveLanding, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
+import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
-  CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayLocalT,
+  CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
   sealPhaseAction, sealPhaseLabel,
 } from './seal.js';
 import {
@@ -844,9 +844,17 @@ function doorLeafGeometry(leafW, leafH, closedDirX) {
 }
 
 function setHatchOpen(door, open) {
+  if (anchorReplayLocked(door)) {
+    setStatus('锚定建筑正在重演过去，不能改变');
+    return false;
+  }
+  const changed = door.hatchOpen !== open;
   door.hatchOpen = open;
-  if (!door.hatch) return;
-  door.hatch.position.x = door.hatchBaseX + (open ? door.hatchSlide : 0);
+  if (door.hatch) door.hatch.position.x = door.hatchBaseX + (open ? door.hatchSlide : 0);
+  if (changed && door.building?.kind === 'real' && !applyingReplay) {
+    recordSeal({ type: 'hatch', id: door.id, open });
+  }
+  return true;
 }
 
 function createDoor(floor, room, spec) {
@@ -1196,6 +1204,8 @@ function removeAnchor() {
     }
   }
   seal.echo = null;
+  seal.echoPods = null;
+  seal.echoBarriers = null;
   echoItems.seal = null;
   echoItems.key = null;
   echoItems.pot = null;
@@ -1224,6 +1234,7 @@ function makeAnchor() {
     const dst = anchor.doors.find((d) => d.id === src.id);
     if (!dst) continue;
     setDoorOpen(dst, src.open);
+    setHatchOpen(dst, !!src.hatchOpen);
     if (src.special && dst.special) {
       dst.arrowEast = !!src.arrowEast;
       if (dst.arrow) dst.arrow.rotation.z = dst.arrowEast ? Math.PI / 2 : 0;
@@ -1245,18 +1256,15 @@ function makeAnchor() {
   setStatus('已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
 }
 
-function rejectSealEdit(door) {
-  if (applyingReplay || !door.special) return '';
-  if (door.building?.kind === 'anchor' && seal.phase) return '锚定建筑正在重演过去，不能改变';
-  return '';
+function anchorReplayLocked(door) {
+  return !applyingReplay && !!seal.phase && door?.building?.kind === 'anchor';
 }
 
 function setDoorOpen(door, open) {
-  const blocked = rejectSealEdit(door);
-  if (blocked) {
-    setStatus(blocked);
+  if (anchorReplayLocked(door)) {
+    setStatus('锚定建筑正在重演过去，不能改变');
     refreshStateButtons();
-    return;
+    return false;
   }
   const changed = door.open !== open;
   door.open = open;
@@ -1267,11 +1275,12 @@ function setDoorOpen(door, open) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
     btn.classList.toggle('open', open);
   }
-  if (changed && door.building?.kind === 'real' && !doorState.forcing) recordSeal({ type: 'door', id: door.id, open });
+  if (changed && door.building?.kind === 'real' && !applyingReplay) recordSeal({ type: 'door', id: door.id, open });
   if (door.special) {
     alignReality();
     refreshStateButtons();
   }
+  return true;
 }
 
 function doorContext(door) {
@@ -1354,11 +1363,10 @@ function applyDoorPolicy() {
 }
 
 function setArrowEast(door, east) {
-  const blocked = rejectSealEdit(door);
-  if (blocked) {
-    setStatus(blocked);
+  if (anchorReplayLocked(door)) {
+    setStatus('锚定建筑正在重演过去，不能改变');
     refreshStateButtons();
-    return;
+    return false;
   }
   const changed = door.arrowEast !== east;
   door.arrowEast = east;
@@ -1366,6 +1374,7 @@ function setArrowEast(door, east) {
   if (changed && door.building?.kind === 'real') recordSeal({ type: 'arrow', id: door.id, east });
   alignReality();
   refreshStateButtons();
+  return true;
 }
 
 function paintArrow(door, name) {
@@ -1425,7 +1434,7 @@ function mountDoorButtons(building, list) {
       btn.textContent = `${door.id} ${door.open ? '开' : '关'}`;
       btn.classList.toggle('open', door.open);
       btn.addEventListener('click', () => {
-        setDoorOpen(door, !door.open);
+        if (!setDoorOpen(door, !door.open)) return;
         setStatus(`${buildingName(building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
       });
       door.button = btn;
@@ -1459,8 +1468,7 @@ function buildDoorsAndLabels(makeButtons) {
         btn.textContent = `${door.id} 关`;
         btn.addEventListener('click', () => {
           if (door.building?.kind === 'real') tryPlayerDoor(door);
-          else {
-            setDoorOpen(door, !door.open);
+          else if (setDoorOpen(door, !door.open)) {
             setStatus(`${buildingName(door.building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
           }
         });
@@ -1970,7 +1978,8 @@ function activatePick(result) {
       const data = chosen.object.userData;
       data.open = !data.open;
       data.lid.rotation.z = 0;
-    data.lid.rotation.x = data.open ? -1.25 : 0;
+      data.lid.rotation.x = data.open ? -1.25 : 0;
+      recordSeal({ type: 'pod', i: data.index, open: data.open });
       setStatus(data.open ? '休眠仓已打开' : '休眠仓已关闭');
       return;
     }
@@ -1998,7 +2007,7 @@ function activatePick(result) {
     }
     if (type === 'hatch') {
       const door = chosen.object.userData.door;
-      setHatchOpen(door, !door.hatchOpen);
+      if (!setHatchOpen(door, !door.hatchOpen)) return;
       setStatus(door.hatchOpen ? `${door.id} 小窗已拉开` : `${door.id} 小窗已关上`);
       return;
     }
@@ -2314,7 +2323,11 @@ function captureSealSnapshot() {
       open: door.open,
       arrowEast: !!door.arrowEast,
       seal: door.seal || 'gray',
+      hatchOpen: !!door.hatchOpen,
     })),
+    shell: shellPose(),
+    barriers: barrierPoses(),
+    pods: podPoses(),
     walker: walker && walker.building === reality ? {
       x: walker.pos.x,
       y: walker.pos.y,
@@ -2387,6 +2400,74 @@ function itemPoses() {
   return items;
 }
 
+function shellPose() {
+  if (!nuke.group || !meshInBuilding(nuke.group, reality)) return null;
+  return {
+    x: nuke.group.position.x,
+    y: nuke.group.position.y,
+    z: nuke.group.position.z,
+    split: !!nuke.split,
+  };
+}
+
+function barrierPose(barrier, i) {
+  let x = barrier.mesh.position.x;
+  let y = barrier.mesh.position.y;
+  let z = barrier.mesh.position.z;
+  if (barrier.carried && walker?.building === reality) {
+    x = walker.pos.x;
+    y = walker.pos.y + 0.9;
+    z = walker.pos.z;
+  }
+  return {
+    i,
+    x,
+    y,
+    z,
+    form: barrier.form,
+    carried: !!barrier.carried,
+    host: barrier.host || null,
+    trapped: !!barrier.trapped,
+  };
+}
+
+function barrierPoses() {
+  return barriers.map((barrier, i) => barrierPose(barrier, i));
+}
+
+function podPoses() {
+  return podRecords.map((pod, i) => ({ i, open: !!pod.userData.open }));
+}
+
+function samePose(last, pose) {
+  if (!last) return false;
+  return last.split === pose.split
+    && last.form === pose.form
+    && last.carried === pose.carried
+    && last.host === pose.host
+    && last.trapped === pose.trapped
+    && Math.hypot((pose.x || 0) - (last.x || 0), (pose.y || 0) - (last.y || 0), (pose.z || 0) - (last.z || 0)) <= 0.03;
+}
+
+function sampleShell() {
+  if (!seal.branded) return;
+  const pose = shellPose();
+  if (!pose || samePose(seal.shellLast, pose)) return;
+  seal.shellLast = pose;
+  recordSeal({ type: 'shell', ...pose });
+}
+
+function sampleBarriers() {
+  if (!seal.branded) return;
+  if (!seal.barrierLast) seal.barrierLast = [];
+  barriers.forEach((barrier, i) => {
+    const pose = barrierPose(barrier, i);
+    if (samePose(seal.barrierLast[i], pose)) return;
+    seal.barrierLast[i] = pose;
+    recordSeal({ type: 'barrier', ...pose });
+  });
+}
+
 function meshInBuilding(mesh, building) {
   let node = mesh;
   while (node) {
@@ -2409,6 +2490,8 @@ function sampleCarriedItems() {
     seal.itemLast[id] = { ...pose };
     recordSeal({ type: 'item', id, ...pose });
   }
+  sampleShell();
+  sampleBarriers();
 }
 
 function setSealNotice(text, warn) {
@@ -2438,6 +2521,10 @@ function writeReplayDoor(door, item) {
     changed = true;
   }
   if (door.special && item.seal && door.seal !== item.seal) paintArrow(door, item.seal);
+  if (item.hatchOpen != null && door.hatchOpen !== !!item.hatchOpen) {
+    setHatchOpen(door, !!item.hatchOpen);
+    changed = true;
+  }
   return changed;
 }
 
@@ -2901,6 +2988,15 @@ function placeMeteor(building) {
   if (building === reality) meteor.stone = stone;
 }
 
+const POD_SPOTS = [
+  { x: 10, z: 2.5 },
+  { x: 17.5, z: 12.5 },
+  { x: 12.5, z: 12.5 },
+  { x: 7.5, z: 12.5 },
+  { x: 2.5, z: 12.5 },
+];
+const podRecords = [];
+
 function placeWorldProps() {
   placeMeteor(reality);
 
@@ -2931,14 +3027,7 @@ function placeWorldProps() {
   reality.floorGroups[0].add(key);
   keyItem.mesh = key;
 
-  const podRooms = [
-    { x: 10, z: 2.5 },
-    { x: 17.5, z: 12.5 },
-    { x: 12.5, z: 12.5 },
-    { x: 7.5, z: 12.5 },
-    { x: 2.5, z: 12.5 },
-  ];
-  for (const spot of podRooms) {
+  for (const spot of POD_SPOTS) {
     const pod = new THREE.Group();
     const shellMat = new THREE.MeshLambertMaterial({ color: 0xd5dde4 });
     const shell = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.42, 0.82), shellMat);
@@ -2958,12 +3047,14 @@ function placeWorldProps() {
     pod.add(shell, lidPivot);
     const podPick = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 0.9), pickMat);
     podPick.position.y = 0.35;
-    podPick.userData = { type: 'pod', lid: lidPivot, open: false };
+    podPick.userData = { type: 'pod', lid: lidPivot, open: false, index: podRecords.length };
+    pod.userData = podPick.userData;
     markVisual(podPick);
     pod.add(podPick);
     pickList.push(podPick);
     pod.position.set(spot.x, 5, spot.z);
     reality.floorGroups[1].add(pod);
+    podRecords.push(pod);
   }
 
   const pot = makePotModel(true);
@@ -3119,6 +3210,7 @@ function setNukeSplit(open) {
   if (halfB) halfB.position.x = open ? -0.46 : 0;
   const corePick = nuke.group.userData.corePick;
   if (corePick) corePick.visible = open && nuke.seated;
+  sampleShell();
   setStatus(open ? '金属外壳已拆成两半，支架跟着外壳分开，可以取出里面的核弹' : '金属外壳已合上');
 }
 
@@ -3201,6 +3293,7 @@ function coatHost(barrier, host, quiet) {
   barrier.film.position.set(0, host.localY || 0, 0);
   barrier.film.scale.setScalar(host.radius);
   showBarrierForm(barrier);
+  sampleBarriers();
 }
 
 function nearestHost(x, y, z) {
@@ -3235,6 +3328,7 @@ function takeBarrier(barrier) {
   }
   barrier.carried = true;
   barrier.mesh.visible = false;
+  sampleBarriers();
   setStatus('已拿起屏障小球（0.5 千克）。扔到物体上会贴成黑膜');
 }
 
@@ -3257,6 +3351,7 @@ function dropBarrier(barrier) {
   walker.building.floorGroups[floor].add(barrier.mesh);
   barrier.mesh.position.set(x, y, z);
   showBarrierForm(barrier);
+  sampleBarriers();
   setStatus('屏障小球已放下');
 }
 
@@ -3289,6 +3384,7 @@ function recoverBarrier(barrier) {
     inner.mesh.position.set(walker.pos.x + 0.75, floor * FLOOR_H + 0.08, walker.pos.z);
     showBarrierForm(inner);
   }
+  sampleBarriers();
   setStatus('黑膜已收回成屏障小球');
 }
 
@@ -3485,6 +3581,7 @@ function placeReplayItems() {
   if (!seal.live || !anchor || !seal.phase) return;
   const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.brandAt, seal.live.triggerAt));
   for (const id of CARRIED_IDS) {
+    if (id === 'nuke') continue;
     const pose = state.items?.[id];
     const echo = ensureItemEcho(id);
     if (!echo) continue;
@@ -3493,12 +3590,6 @@ function placeReplayItems() {
       continue;
     }
     echo.visible = true;
-    if (id === 'nuke' && pose.carried && seal.echo) {
-      if (echo.parent !== seal.echo) seal.echo.add(echo);
-      echo.position.set(0, NUKE_SHELL_R, BODY_R + NUKE_SHELL_R + 0.08);
-      echo.rotation.set(0, 0, 0);
-      continue;
-    }
     if (pose.carried && seal.echo?.userData?.pivots) {
       const arm = id === 'key' ? seal.echo.userData.pivots.armL : seal.echo.userData.pivots.armR;
       if (echo.parent !== arm) arm.add(echo);
@@ -3511,6 +3602,232 @@ function placeReplayItems() {
       if (id === 'seal') echo.scale.setScalar(SEAL_SHOW_SCALE);
     }
   }
+  placeReplayNuke(state);
+  placeReplayProps(state);
+}
+
+function placeReplayNuke(state) {
+  const echo = ensureItemEcho('nuke');
+  if (!echo) return;
+  const shell = state.shell;
+  const core = state.items?.nuke;
+  const halfA = echo.userData.halfA;
+  const halfB = echo.userData.halfB;
+  const coreGroup = echo.userData.coreGroup;
+  if (!shell && !core) {
+    echo.visible = false;
+    return;
+  }
+  echo.visible = true;
+  if (shell) {
+    if (echo.parent !== anchor.root) anchor.root.add(echo);
+    echo.position.set(shell.x, shell.y, shell.z);
+    echo.rotation.set(0, 0, 0);
+    if (halfA) {
+      halfA.visible = true;
+      halfA.position.x = shell.split ? 0.46 : 0;
+    }
+    if (halfB) {
+      halfB.visible = true;
+      halfB.position.x = shell.split ? -0.46 : 0;
+    }
+  } else {
+    if (halfA) halfA.visible = false;
+    if (halfB) halfB.visible = false;
+  }
+  if (!coreGroup) return;
+  const seated = !!(shell && core && !core.carried
+    && Math.hypot(core.x - shell.x, core.y - shell.y, core.z - shell.z) < 0.25);
+  if (!core) {
+    coreGroup.visible = !!shell;
+    if (coreGroup.parent !== echo) echo.add(coreGroup);
+    coreGroup.position.set(0, 0, 0);
+    return;
+  }
+  coreGroup.visible = true;
+  if (seated) {
+    if (coreGroup.parent !== echo) echo.add(coreGroup);
+    coreGroup.position.set(0, 0, 0);
+  } else if (core.carried && seal.echo?.userData?.pivots) {
+    const arm = seal.echo.userData.pivots.armR;
+    if (coreGroup.parent !== arm) arm.add(coreGroup);
+    coreGroup.position.set(0, -0.4, 0.06);
+  } else {
+    if (coreGroup.parent !== anchor.root) anchor.root.add(coreGroup);
+    coreGroup.position.set(core.x, core.y, core.z);
+  }
+}
+
+function ensureEchoPods() {
+  if (seal.echoPods || !anchor) return;
+  seal.echoPods = POD_SPOTS.map((spot) => {
+    const pod = new THREE.Group();
+    const bed = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 0.42, 0.82),
+      new THREE.MeshLambertMaterial({ color: 0xd5dde4 }),
+    );
+    bed.position.y = 0.28;
+    bed.raycast = () => {};
+    const lid = new THREE.Group();
+    lid.position.set(0, 0.5, -0.41);
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 0.06, 0.8),
+      new THREE.MeshLambertMaterial({ color: 0x8fd0e8, transparent: true, opacity: 0.45 }),
+    );
+    glass.position.set(0, 0.03, 0.4);
+    glass.raycast = () => {};
+    lid.add(glass);
+    pod.add(bed, lid);
+    pod.position.set(spot.x, 5, spot.z);
+    pod.userData.lid = lid;
+    anchor.root.add(pod);
+    return pod;
+  });
+}
+
+function ensureEchoBarriers() {
+  if (seal.echoBarriers || !anchor) return;
+  seal.echoBarriers = [0, 1].map(() => {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 14, 10),
+      new THREE.MeshLambertMaterial({ color: 0x0a0a0a }),
+    );
+    mesh.raycast = () => {};
+    const film = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 12),
+      new THREE.MeshLambertMaterial({ color: 0x070707, side: THREE.DoubleSide }),
+    );
+    film.raycast = () => {};
+    film.visible = false;
+    anchor.root.add(mesh, film);
+    return { mesh, film };
+  });
+}
+
+function echoHostObject(id) {
+  if (id === 'nuke-shell') return echoItems.nuke;
+  if (id === 'nuke-core') return echoItems.nuke?.userData?.coreGroup;
+  if (id === 'meteor') return meteor.stones.find((entry) => entry.building === anchor)?.stone?.parent;
+  return echoItems[id] || null;
+}
+
+function placeReplayProps(state) {
+  ensureEchoPods();
+  ensureEchoBarriers();
+  for (const pose of state.pods || []) {
+    const pod = seal.echoPods?.[pose.i];
+    if (!pod) continue;
+    pod.visible = true;
+    if (pod.userData.lid) pod.userData.lid.rotation.x = pose.open ? -1.25 : 0;
+  }
+  for (const pose of state.barriers || []) {
+    const echo = seal.echoBarriers?.[pose.i];
+    if (!echo) continue;
+    const host = pose.host ? echoHostObject(pose.host) : null;
+    if (pose.form === 'film' && host) {
+      echo.mesh.visible = false;
+      if (echo.film.parent !== host) host.add(echo.film);
+      echo.film.position.set(0, pose.host === 'meteor' ? 0.61 : 0, 0);
+      const radius = pose.host === 'nuke-shell' ? NUKE_SHELL_R + 0.08
+        : pose.host === 'meteor' ? 0.78
+          : pose.host === 'pot' || pose.host === 'seal' ? 0.22
+            : pose.host === 'nuke-core' ? 0.18 : 0.16;
+      echo.film.scale.setScalar(radius);
+      echo.film.visible = true;
+    } else if (pose.carried && seal.echo?.userData?.pivots) {
+      echo.film.visible = false;
+      const arm = seal.echo.userData.pivots.armL;
+      if (echo.mesh.parent !== arm) arm.add(echo.mesh);
+      echo.mesh.position.set(0.12, -0.35, 0.08);
+      echo.mesh.visible = true;
+    } else if (pose.trapped && host) {
+      echo.film.visible = false;
+      if (echo.mesh.parent !== host) host.add(echo.mesh);
+      echo.mesh.position.set(0.1, 0.08, 0.08);
+      echo.mesh.visible = true;
+    } else {
+      echo.film.visible = false;
+      if (echo.mesh.parent !== anchor.root) anchor.root.add(echo.mesh);
+      echo.mesh.position.set(pose.x, pose.y, pose.z);
+      echo.mesh.visible = true;
+    }
+  }
+}
+
+function shownInWorld(obj) {
+  let node = obj;
+  while (node) {
+    if (node.visible === false) return false;
+    node = node.parent;
+  }
+  return !!obj;
+}
+
+const _anchorPoint = new THREE.Vector3();
+function anchorPointOf(obj) {
+  if (!obj || !anchor) return null;
+  obj.updateWorldMatrix(true, false);
+  obj.getWorldPosition(_anchorPoint);
+  anchor.root.worldToLocal(_anchorPoint);
+  return { x: _anchorPoint.x, y: _anchorPoint.y, z: _anchorPoint.z };
+}
+
+function replaySolidCircles() {
+  const list = [];
+  if (shownInWorld(seal.echo)) {
+    list.push({
+      x: seal.echo.position.x,
+      z: seal.echo.position.z,
+      y: seal.echo.position.y + 0.5,
+      r: 0.22,
+    });
+  }
+  const add = (obj, radius) => {
+    if (!shownInWorld(obj)) return;
+    const point = anchorPointOf(obj);
+    if (!point) return;
+    list.push({ x: point.x, z: point.z, y: point.y, r: radius });
+  };
+  add(echoItems.seal, 0.08 * (echoItems.seal?.scale.x || 1));
+  add(echoItems.key, 0.12);
+  add(echoItems.pot, 0.15);
+  const nukeEcho = echoItems.nuke;
+  if (shownInWorld(nukeEcho) && nukeEcho.userData.halfA?.visible !== false) {
+    const point = anchorPointOf(nukeEcho);
+    const split = Math.abs(nukeEcho.userData.halfA?.position.x || 0) > 0.1;
+    if (point) list.push({ x: point.x, z: point.z, y: point.y, r: NUKE_SHELL_R + (split ? 0.4 : 0) });
+  }
+  const core = nukeEcho?.userData?.coreGroup;
+  if (core && core.parent !== nukeEcho) add(core, NUKE_CORE_R);
+  for (const barrier of seal.echoBarriers || []) add(barrier.mesh, 0.08);
+  for (const pod of seal.echoPods || []) {
+    if (!pod.visible) continue;
+    list.push({ x: pod.position.x - 0.45, z: pod.position.z, y: pod.position.y + 0.3, r: 0.42 });
+    list.push({ x: pod.position.x + 0.45, z: pod.position.z, y: pod.position.y + 0.3, r: 0.42 });
+  }
+  return list;
+}
+
+function pushDollFromReplay() {
+  if (!replayBodiesSolid(seal.phase, walker?.building?.kind === 'anchor') || !anchor) return false;
+  const feet = walker.pos;
+  const floor = Math.max(0, Math.min(2, Math.floor((feet.y + 0.05) / FLOOR_H)));
+  anchor.root.updateWorldMatrix(true, true);
+  const segments = blockersForFloor(floor, anchor.doors);
+  const beforeX = feet.x;
+  const beforeZ = feet.z;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const wall = shoveFromSegments(feet.x, feet.z, segments, BODY_R);
+    feet.x = wall.x;
+    feet.z = wall.z;
+    for (const body of replaySolidCircles()) {
+      if (!verticalHit(body.y, body.r, feet.y)) continue;
+      const next = shoveFromCircle(feet.x, feet.z, body.x, body.z, body.r + BODY_R);
+      feet.x = next.x;
+      feet.z = next.z;
+    }
+  }
+  return feet.x !== beforeX || feet.z !== beforeZ;
 }
 
 function packSolids() {
@@ -3995,9 +4312,12 @@ function paintDecipherSheet(mesh, seconds) {
 
 function updateMeteorAndDecipher() {
   const now = sealNowSeconds();
-  const scale = meteorScale(now);
   for (const entry of meteor.stones) {
-    if (entry.stone) entry.stone.scale.setScalar(scale);
+    if (!entry.stone) continue;
+    const seconds = entry.building?.kind === 'anchor' && seal.live?.triggerAt
+      ? anchorMoment(now, seal.live.brandAt, seal.live.triggerAt)
+      : now;
+    entry.stone.scale.setScalar(meteorScale(seconds));
   }
   const watching = meteor.active && meteorInSight();
   const step = decipherTick(meteor.progress, watching, now, meteor.last);
@@ -4076,9 +4396,9 @@ function updateSealHud() {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
     let text = '点绿色印章烙锚定印记，点红色印章烙回归印记。';
     if (noticed) text = seal.notice;
-    else if (seal.phase === 'prep-in') text = '锚入准备期：只能看到锚定世界的影响，现在不会湮灭。';
-    else if (seal.phase === 'in') text = '锚入期：和锚定世界的物体重叠时才会湮灭。';
-    else if (seal.phase === 'prep-out') text = '锚出准备期：现在不会湮灭。回到现实的那一刻才按重叠挖去。';
+    else if (seal.phase === 'prep-in') text = '锚入准备期：门、窗和物体只是过去的影像，碰不到，也不能改。';
+    else if (seal.phase === 'in') text = '锚入期：它们按过去运动，会把人偶推开，人偶推不动它们。重叠才会湮灭。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：人偶还在锚定世界里，刚体仍会把人偶推开。现在不会湮灭，回到现实才挖。';
     else if (seal.returnMarked && seal.nextBrandAt) text = '这个回归印记绑定的是上一次触发时记下的新世界，和已经锚出或仍在的旧世界无关。';
     else if (seal.returnMarked) text = '回归印记已在门上。点它选择是否触发。';
     else if (seal.branded && seal.nextBrandAt) text = '当前锚定印记由回归印记转成。可以再烙一个回归印记，它使用触发时的新起点。';
@@ -4838,12 +5158,20 @@ document.getElementById('openAllAnchor').addEventListener('click', () => {
     setStatus('请先复制锚定建筑');
     return;
   }
+  if (seal.phase) {
+    setStatus('锚定建筑正在重演过去，不能改变');
+    return;
+  }
   for (const door of anchor.doors) setDoorOpen(door, true);
   setStatus('锚定建筑全部门已向内打开 90°');
 });
 document.getElementById('closeAllAnchor').addEventListener('click', () => {
   if (!anchor) {
     setStatus('请先复制锚定建筑');
+    return;
+  }
+  if (seal.phase) {
+    setStatus('锚定建筑正在重演过去，不能改变');
     return;
   }
   for (const door of anchor.doors) setDoorOpen(door, false);
@@ -4879,19 +5207,19 @@ bindStateChip('realLock', 'real', (door, who) => {
   setStatus(`${who}箭头已朝东，记为开，并与另一栋贴合`);
 });
 bindStateChip('anchorOut', 'anchor', (door, who) => {
-  setDoorOpen(door, false);
+  if (!setDoorOpen(door, false)) return;
   setStatus(`${who} 1-2 门已关闭，现实建筑已重新贴合`);
 });
 bindStateChip('anchorIn', 'anchor', (door, who) => {
-  setDoorOpen(door, true);
+  if (!setDoorOpen(door, true)) return;
   setStatus(`${who} 1-2 门已向内打开，现实建筑已重新贴合`);
 });
 bindStateChip('anchorUp', 'anchor', (door, who) => {
-  setArrowEast(door, false);
+  if (!setArrowEast(door, false)) return;
   setStatus(`${who}箭头已向上，记为锁，现实建筑已重新贴合`);
 });
 bindStateChip('anchorLock', 'anchor', (door, who) => {
-  setArrowEast(door, true);
+  if (!setArrowEast(door, true)) return;
   setStatus(`${who}箭头已朝东，记为开，现实建筑已重新贴合`);
 });
 document.getElementById('panelToggle').addEventListener('click', () => {
@@ -5470,6 +5798,7 @@ function frame() {
   else controls.update();
   tickSealReplay();
   updateSealHud();
+  if (walker && pushDollFromReplay()) syncWalkerCamera();
   if (realMode) {
     reality.root.updateWorldMatrix(true, false);
     overlapUniforms.realInv.value.copy(reality.root.matrixWorld).invert();

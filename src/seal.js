@@ -74,6 +74,9 @@ export function reduceSealState(snapshot, events, localT) {
   if (snapshot.items) {
     for (const [id, pose] of Object.entries(snapshot.items)) items[id] = { ...pose };
   }
+  let shell = snapshot.shell ? { ...snapshot.shell } : null;
+  const barriers = (snapshot.barriers || []).map((item) => ({ ...item }));
+  const pods = (snapshot.pods || []).map((item) => ({ ...item }));
   for (const event of events) {
     if (event.t > localT + 1e-4) break;
     if (event.type === 'door') {
@@ -85,6 +88,9 @@ export function reduceSealState(snapshot, events, localT) {
     } else if (event.type === 'seal') {
       const door = doors.get(event.id);
       if (door) door.seal = event.seal;
+    } else if (event.type === 'hatch') {
+      const door = doors.get(event.id);
+      if (door) door.hatchOpen = !!event.open;
     } else if (event.type === 'walker') {
       walker = {
         x: event.x, y: event.y, z: event.z, yaw: event.yaw, pitch: event.pitch, visible: true,
@@ -101,9 +107,29 @@ export function reduceSealState(snapshot, events, localT) {
       items[event.id] = {
         x: event.x, y: event.y, z: event.z, carried: !!event.carried,
       };
+    } else if (event.type === 'shell') {
+      shell = { x: event.x, y: event.y, z: event.z, split: !!event.split };
+    } else if (event.type === 'barrier') {
+      const pose = {
+        i: event.i, x: event.x, y: event.y, z: event.z,
+        form: event.form, carried: !!event.carried, host: event.host ?? null, trapped: !!event.trapped,
+      };
+      const found = barriers.find((item) => item.i === event.i);
+      if (found) Object.assign(found, pose);
+      else barriers.push(pose);
+    } else if (event.type === 'pod') {
+      const pose = { i: event.i, open: !!event.open };
+      const found = pods.find((item) => item.i === event.i);
+      if (found) Object.assign(found, pose);
+      else pods.push(pose);
     }
   }
-  return { doors: [...doors.values()], walker, items };
+  return { doors: [...doors.values()], walker, items, shell, barriers, pods };
+}
+
+// Images while preparing to enter. Solid once the doll is inside the anchor world.
+export function replayBodiesSolid(phase, inAnchor) {
+  return !!inAnchor && (phase === 'in' || phase === 'prep-out');
 }
 
 export function nextSealPhase(id) {

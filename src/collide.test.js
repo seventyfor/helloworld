@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, slide, stepIntoRegion, yawWithClearance } from './collide.js';
+import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, stepIntoRegion, yawWithClearance } from './collide.js';
 
 const room1 = {
   floor: 0,
@@ -21,6 +21,18 @@ test('a shell 1.2 metres wide cannot use a door narrower than that', () => {
   const center = 5 + 1.28 / 2;
   assert.equal(circleHits(center, 10, blockersForFloor(0, [narrow], { minOpening: 1.2 }), 0.6), true);
   assert.equal(circleHits(center, 10, blockersForFloor(0, [wide], { minOpening: 1.2 }), 0.6), false);
+});
+
+test('a kinematic body shoves the doll and stays where it is', () => {
+  const shoved = shoveFromCircle(0.2, 0, 0, 0, 1);
+  assert.ok(shoved.pushed);
+  assert.ok(Math.hypot(shoved.x, shoved.z) >= 1 - 1e-6);
+  const clear = shoveFromCircle(2, 0, 0, 0, 1);
+  assert.equal(clear.pushed, false);
+  assert.equal(clear.x, 2);
+  const door = shoveFromSegments(15.5, 5.02, blockersForFloor(0, [room1]), 0.18);
+  assert.ok(door.pushed);
+  assert.equal(circleHits(door.x, door.z, blockersForFloor(0, [room1])), false);
 });
 
 test('a closed door blocks its opening and an open door swings clear', () => {

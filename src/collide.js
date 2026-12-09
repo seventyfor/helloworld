@@ -177,6 +177,58 @@ export function slide(x, z, dx, dz, floor, doors) {
   return slideAgainst(x, z, dx, dz, blockersForFloor(floor, doors), BODY_R);
 }
 
+// Move the doll out of a kinematic circle. The circle's center stays put.
+export function shoveFromCircle(x, z, cx, cz, minDist) {
+  const dx = x - cx;
+  const dz = z - cz;
+  const dist = Math.hypot(dx, dz);
+  const gap = minDist + 1e-3;
+  if (dist >= minDist - 1e-6) return { x, z, pushed: false };
+  if (dist < 1e-5) return { x: cx + gap, z: cz, pushed: true };
+  const scale = gap / dist;
+  return { x: cx + dx * scale, z: cz + dz * scale, pushed: true };
+}
+
+function closestOnSeg(px, pz, ax, az, bx, bz) {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const len2 = abx * abx + abz * abz || 1;
+  let t = ((px - ax) * abx + (pz - az) * abz) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return { x: ax + abx * t, z: az + abz * t };
+}
+
+// Move the doll out of kinematic walls and doors. The segments stay put.
+export function shoveFromSegments(x, z, segments, radius) {
+  let px = x;
+  let pz = z;
+  let pushed = false;
+  for (let pass = 0; pass < 4; pass += 1) {
+    let moved = false;
+    for (const [ax, az, bx, bz] of segments) {
+      const q = closestOnSeg(px, pz, ax, az, bx, bz);
+      const dx = px - q.x;
+      const dz = pz - q.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist >= radius) continue;
+      moved = true;
+      pushed = true;
+      const gap = radius + 1e-3;
+      if (dist < 1e-5) {
+        const len = Math.hypot(bx - ax, bz - az) || 1;
+        px += (-(bz - az) / len) * gap;
+        pz += ((bx - ax) / len) * gap;
+      } else {
+        const scale = gap / dist;
+        px = q.x + dx * scale;
+        pz = q.z + dz * scale;
+      }
+    }
+    if (!moved) break;
+  }
+  return { x: px, z: pz, pushed };
+}
+
 export function slideRadius(x, z, dx, dz, floor, doors, radius, minOpening) {
   return slideAgainst(x, z, dx, dz, blockersForFloor(floor, doors, { minOpening }), radius);
 }
