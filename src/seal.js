@@ -39,10 +39,10 @@ export function anchorMoment(realSeconds, brandAt, triggerAt) {
   return realSeconds - (triggerAt - brandAt);
 }
 
-// Events are stored as seconds after the brand. Replay stays on that same clock,
-// so at the trigger the past has caught up, and later actions keep playing.
-export function replayLocalT(realSeconds, brandAt) {
-  return realSeconds - brandAt;
+// Events are seconds after the brand. The doll replays the activity at the lagged
+// anchor clock, so at the trigger it is still at the branded moment, not on the player.
+export function replayLocalT(realSeconds, brandAt, triggerAt) {
+  return anchorMoment(realSeconds, brandAt, triggerAt) - brandAt;
 }
 
 export function inGreenCircle(x, z, y, circle = SEAL_CIRCLE) {

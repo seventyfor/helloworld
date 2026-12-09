@@ -31,8 +31,25 @@ test('the anchor clock lags by the gap between the brand and the trigger', () =>
   const trigger = 12 * 3600;
   assert.equal(anchorMoment(trigger, brand, trigger), brand);
   assert.equal(anchorMoment(trigger + 30, brand, trigger), brand + 30);
-  assert.equal(replayLocalT(trigger, brand), trigger - brand);
-  assert.equal(replayLocalT(trigger + 3600, brand), trigger - brand + 3600);
+  assert.equal(replayLocalT(trigger, brand, trigger), 0);
+  assert.equal(replayLocalT(trigger + 30, brand, trigger), 30);
+  assert.equal(replayLocalT(trigger + 3600, brand, trigger), 3600);
+});
+
+test('the replay doll follows the anchor clock instead of the live player', () => {
+  const brand = CLOCK_START;
+  const trigger = 12 * 3600;
+  const snapshot = {
+    doors: [],
+    walker: { x: 1, y: 0, z: 2, yaw: 0, pitch: 0 },
+  };
+  const events = [
+    { t: trigger - brand, type: 'walker', x: 9, y: 0, z: 4, yaw: 1, pitch: 0 },
+  ];
+  const atTrigger = reduceSealState(snapshot, events, replayLocalT(trigger, brand, trigger));
+  assert.equal(atTrigger.walker.x, 1);
+  const later = reduceSealState(snapshot, events, replayLocalT(trigger + (trigger - brand), brand, trigger));
+  assert.equal(later.walker.x, 9);
 });
 
 test('only the circle on corridor 1-II enables the door controls', () => {

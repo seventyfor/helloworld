@@ -2459,7 +2459,7 @@ function ensureEcho() {
 function tickSealReplay() {
   const world = seal.live;
   if (!seal.phase || !anchor || !world) return;
-  const state = reduceSealState(world.snapshot, world.events, replayLocalT(sealNowSeconds(), world.brandAt));
+  const state = reduceSealState(world.snapshot, world.events, replayLocalT(sealNowSeconds(), world.brandAt, world.triggerAt));
   applyingReplay = true;
   let changed = false;
   for (const item of state.doors) {
@@ -3483,7 +3483,7 @@ function makeKeyModel() {
 
 function placeReplayItems() {
   if (!seal.live || !anchor || !seal.phase) return;
-  const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.brandAt));
+  const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.brandAt, seal.live.triggerAt));
   for (const id of CARRIED_IDS) {
     const pose = state.items?.[id];
     const echo = ensureItemEcho(id);
