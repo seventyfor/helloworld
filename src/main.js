@@ -2027,6 +2027,13 @@ function activatePick(result) {
     }
     if (type === 'terminal') {
       const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
+      const onAnchor = term?.building?.kind === 'anchor'
+        || chosen.object.userData.building?.kind === 'anchor'
+        || walker?.building?.kind === 'anchor';
+      if (onAnchor) {
+        setStatus('锚定世界的终端只能看见，不能操作。锚定世界里的物体状态不可改变');
+        return;
+      }
       openTerminalPad(term);
       return;
     }
@@ -3578,8 +3585,9 @@ function closeTerminalPad() {
 }
 
 function openTerminalPad(term = null) {
-  if (walker && walker.building?.kind === 'anchor') {
-    setStatus('终端机在现实建筑里。锚定世界里看不到终端网');
+  const onAnchor = term?.building?.kind === 'anchor' || walker?.building?.kind === 'anchor';
+  if (onAnchor) {
+    setStatus('锚定世界的终端只能看见，不能操作。锚定世界里的物体状态不可改变');
     return;
   }
   if (term) activeTerminal = term;
@@ -5353,7 +5361,15 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'nuke') setStatus(nuke.carried ? '点击放到面前' : '取出里面的核弹');
     else if (type === 'key') setStatus('钥匙，点击拾取');
     else if (type === 'pot') setStatus('透析壶，点击拾取');
-    else if (type === 'terminal') setStatus('终端机：点击打开电脑桌面');
+    else if (type === 'terminal') {
+      const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
+      const onAnchor = term?.building?.kind === 'anchor'
+        || chosen.object.userData.building?.kind === 'anchor'
+        || walker?.building?.kind === 'anchor';
+      setStatus(onAnchor
+        ? '锚定世界的终端：可见，但不能操作'
+        : '终端机：点击打开电脑桌面');
+    }
     else if (type === 'barrier') setStatus('屏障小球，点击拾取；拿在手里后再点一次扔出去');
     else if (type === 'held-barrier') setStatus('点击把手里的屏障小球扔到面前');
     else if (type === 'barrier-film') setStatus('走近并点击黑膜表面，才能收回成小球');
