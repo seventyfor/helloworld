@@ -9,6 +9,10 @@ export const MATCH_LEVELS = [
   { id: 'hard', label: '困难', size: 6, rewardMin: 240 },
 ];
 
+// Full meteor ciphertext. Each whole decipher hour reveals the next 32 hex chars.
+export const METEOR_CIPHER_HEX = '466174652077726f746520746865207363726970742e2049206a75737420666f72676f7420616c6c206d79206c696e657320616e642061642d6c69626265642e';
+export const METEOR_PHRASE = 'Fate wrote the script. I just forgot all my lines and ad-libbed.';
+
 export function matchLevelById(id) {
   return MATCH_LEVELS.find((level) => level.id === id) || MATCH_LEVELS[0];
 }
@@ -72,12 +76,19 @@ export function openIndexes(cards) {
   }, []);
 }
 
-export function makeDecipherHex(rand = Math.random) {
+export function hexToAscii(hex) {
+  const clean = String(hex || '').replace(/[^0-9a-f]/gi, '');
   let out = '';
-  for (let i = 0; i < 32; i += 1) {
-    out += Math.floor(rand() * 16).toString(16);
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    out += String.fromCharCode(parseInt(clean.slice(i, i + 2), 16));
   }
   return out;
+}
+
+export function cipherChunkForHour(hourIndex) {
+  const start = hourIndex * 32;
+  if (start >= METEOR_CIPHER_HEX.length) return null;
+  return METEOR_CIPHER_HEX.slice(start, Math.min(start + 32, METEOR_CIPHER_HEX.length));
 }
 
 // Full hours only: 1h → 1 code, 1h59m → still 1 code.
@@ -85,13 +96,21 @@ export function hourCountFromProgress(seconds) {
   return Math.max(0, Math.floor(Math.max(0, seconds) / 3600));
 }
 
-export function ensureHourCodes(codes, seconds, rand = Math.random) {
+export function ensureHourCodes(_codes, seconds) {
   const need = hourCountFromProgress(seconds);
-  const next = Array.isArray(codes) ? codes.slice(0, need) : [];
-  while (next.length < need) next.push(makeDecipherHex(rand));
+  const next = [];
+  for (let i = 0; i < need; i += 1) {
+    const chunk = cipherChunkForHour(i);
+    if (!chunk) break;
+    next.push(chunk);
+  }
   return next;
 }
 
 export function rewardSecondsForLevel(levelId) {
   return matchLevelById(levelId).rewardMin * 60;
+}
+
+export function phraseSilencesMeteor(input) {
+  return String(input ?? '') === METEOR_PHRASE;
 }

@@ -23,8 +23,8 @@ import {
   meteorStoneGeometry, nukeContact, strongRadiation,
 } from './worldprops.js';
 import {
-  buildMatchDeck, ensureHourCodes, flipMatchCard, matchLevelById, resolveMatchPair,
-  rewardSecondsForLevel,
+  buildMatchDeck, ensureHourCodes, flipMatchCard, matchLevelById,
+  phraseSilencesMeteor, resolveMatchPair, rewardSecondsForLevel,
 } from './match.js';
 import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
@@ -2105,7 +2105,11 @@ function activatePick(result) {
       return;
     }
     if (type === 'meteor') {
-      setStatus('陨石。拿着屏障小球时，点它可以贴上黑膜');
+      if (meteor.silenced) {
+        setStatus('陨石已安静，不再散发辐射');
+        return;
+      }
+      openMeteorPhrasePanel();
       return;
     }
     if (type === 'seal') {
@@ -3443,6 +3447,7 @@ const meteor = {
   progress: 0,
   last: null,
   active: false,
+  silenced: false,
 };
 let currentDoll = 'bolchi';
 const doorState = {
@@ -4171,17 +4176,22 @@ function paintTerminalRecord(canvas, seconds, synced, codes = []) {
   ctx.strokeStyle = '#1f5a40';
   ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
   ctx.fillStyle = '#39e27a';
-  ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillText('终端网 · 破译记录', 18, 36);
-  ctx.font = '16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillText('终端网 · 破译记录', 14, 28);
+  ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   if (!synced) {
     ctx.fillStyle = '#ffb45a';
-    ctx.fillText('尚未上传，终端网无记录', 18, 88);
+    ctx.fillText('尚未上传，终端网无记录', 14, 64);
     return;
   }
   ctx.fillStyle = '#8fd9b0';
-  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 18, 78);
-  ctx.fillText(`整点成果  ${codes.length} 串`, 18, 108);
+  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 14, 58);
+  ctx.fillText('十六进制成果见下方全文', 14, 84);
+  if (codes[0]) {
+    ctx.fillStyle = '#b8f5d0';
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillText(codes[0], 14, 112);
+  }
 }
 
 function paintPaperDoc(canvas, seconds, codes = []) {
@@ -4190,14 +4200,19 @@ function paintPaperDoc(canvas, seconds, codes = []) {
   ctx.fillStyle = '#f7efd8';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = '#8a6a3a';
-  ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+  ctx.strokeRect(6, 6, canvas.width - 12, canvas.height - 12);
   ctx.fillStyle = '#5a3a1c';
-  ctx.font = '700 22px "Songti SC", "SimSun", serif';
-  ctx.fillText('破译手记', 24, 44);
-  ctx.font = '16px "Songti SC", "SimSun", serif';
+  ctx.font = '700 18px "Songti SC", "SimSun", serif';
+  ctx.fillText('破译手记', 16, 32);
+  ctx.font = '13px "Songti SC", "SimSun", serif';
   ctx.fillStyle = '#3d2a14';
-  ctx.fillText(`累计破译时长：${formatDuration(seconds)}`, 24, 88);
-  ctx.fillText(`整点成果：${codes.length} 串`, 24, 118);
+  ctx.fillText(`累计破译时长：${formatDuration(seconds)}`, 16, 58);
+  ctx.fillText('十六进制成果见下方全文', 16, 80);
+  if (codes[0]) {
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#5a3a1c';
+    ctx.fillText(codes[0], 16, 104);
+  }
 }
 
 function fillHexCodes(el, codes) {
@@ -4208,7 +4223,7 @@ function fillHexCodes(el, codes) {
     return;
   }
   el.hidden = false;
-  el.textContent = codes.map((code, i) => `${i + 1}. ${code}`).join('\n');
+  el.textContent = codes.map((code, i) => `#${i + 1}\n${code}`).join('\n\n');
 }
 
 function syncDecipherCodes() {
@@ -4257,11 +4272,16 @@ function refreshTerminalUpload() {
       : `等待上传 · 本地累计 ${formatDuration(meteor.progress)}`;
   }
   if (note) {
-    const n = syncDecipherCodes().length;
+    const codes = syncDecipherCodes();
+    const latest = codes[codes.length - 1];
     if (docNet.uploaded) {
-      note.textContent = `终端网已有 ${docNet.uploadedCodes.length} 串成果。背包若有新文档可再上传覆盖。`;
+      note.textContent = latest
+        ? `终端网已同步。本地最新：${latest}`
+        : '终端网已有记录。背包若有新文档可再上传覆盖。';
     } else if (hasPackDoc && docNet.draft) {
-      note.textContent = `检测到背包破译文档（本地 ${n} 串整点成果）。上传后文档消失，全网可查看。`;
+      note.textContent = latest
+        ? `检测到背包破译文档。最新十六进制：${latest}`
+        : '检测到背包破译文档。上传后文档消失，全网可查看十六进制成果。';
     } else if (docNet.draft) {
       note.textContent = '有待上传草稿，但背包里没有文档。请先把纸质文档放进背包。';
     } else if (meteor.progress > 0) {
@@ -4340,7 +4360,10 @@ function uploadDecipherDoc() {
   closeDocView();
   refreshTerminalUpload();
   refreshTerminalView();
-  setStatus(`已上传背包文档。纸质文档已消失，终端网同步 ${docNet.uploadedCodes.length} 串整点成果`);
+  const latest = docNet.uploadedCodes[docNet.uploadedCodes.length - 1] || '';
+  setStatus(latest
+    ? `已上传。终端网最新成果：${latest}`
+    : '已上传背包文档。纸质文档已消失，终端网已同步');
   return true;
 }
 
@@ -5264,9 +5287,9 @@ function updateMeteorAndDecipher() {
   if (meteor.active || meteor.progress > 0) syncDecipherCodes();
   const label = document.getElementById('decipherTime');
   if (label) {
-    const hours = Math.floor(meteor.progress / 3600);
+    const latest = docNet.codes[docNet.codes.length - 1];
     label.textContent = meteor.active
-      ? `破译中 ${formatDuration(meteor.progress)} · ${hours} 串${watching ? '' : '（视线离开）'}`
+      ? `破译中 ${formatDuration(meteor.progress)}${latest ? ` · ${latest.slice(0, 8)}…` : ''}${watching ? '' : '（视线离开）'}`
       : '';
   }
   if (!document.getElementById('codePad')?.hidden) {
@@ -5277,7 +5300,7 @@ function updateMeteorAndDecipher() {
 
 function updateRadiationMark() {
   const meteorCovered = barriers.some((barrier) => barrier.form === 'film' && barrier.host === 'meteor');
-  const on = !!(walker && walker.building === reality && !meteorCovered && !playerShielded()
+  const on = !!(walker && walker.building === reality && !meteor.silenced && !meteorCovered && !playerShielded()
     && strongRadiation(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5));
   const badge = document.getElementById('radBadge');
   if (badge) badge.hidden = !on;
@@ -5838,6 +5861,7 @@ function exitWalker(silent) {
   cancelBarrierAim();
   closeDocView();
   if (matchGame.open || meteor.active) stopDecipherSession('已退出平视，破译结束');
+  closeMeteorPhrasePanel();
   closeFlashMap();
   const button = document.getElementById('observerMode');
   if (button) {
@@ -6060,6 +6084,11 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'Escape' && !document.getElementById('docViewPanel')?.hidden) {
     onDocViewClose();
+    event.preventDefault();
+    return;
+  }
+  if (event.code === 'Escape' && !document.getElementById('meteorPhrasePanel')?.hidden) {
+    closeMeteorPhrasePanel();
     event.preventDefault();
     return;
   }
@@ -6578,7 +6607,53 @@ function showMatchLevelSelect() {
   matchGame.levelId = null;
   matchGame.lock = false;
   clearMatchResolveTimer();
-  setMatchStatus(`当前累计 ${formatDuration(meteor.progress)} · 整点成果 ${syncDecipherCodes().length} 串`);
+  const codes = syncDecipherCodes();
+  const latest = codes[codes.length - 1];
+  setMatchStatus(latest
+    ? `当前 ${formatDuration(meteor.progress)} · 最新 ${latest}`
+    : `当前 ${formatDuration(meteor.progress)} · 满整点后才会出现十六进制成果`);
+}
+
+function openMeteorPhrasePanel() {
+  const panel = document.getElementById('meteorPhrasePanel');
+  const entry = document.getElementById('meteorPhraseEntry');
+  const note = document.getElementById('meteorPhraseNote');
+  if (!panel) return;
+  if (meteor.silenced) {
+    setStatus('陨石已安静，不再散发辐射');
+    return;
+  }
+  panel.hidden = false;
+  panel.style.display = '';
+  if (note) note.textContent = '在陨石表面输入完整英文（含空格与句号）。正确则可令陨石停止辐射。';
+  if (entry) {
+    entry.value = '';
+    entry.focus();
+  }
+  setStatus('已打开陨石表面输入');
+}
+
+function closeMeteorPhrasePanel() {
+  const panel = document.getElementById('meteorPhrasePanel');
+  if (!panel) return;
+  panel.hidden = true;
+  panel.style.display = 'none';
+}
+
+function submitMeteorPhrase() {
+  const entry = document.getElementById('meteorPhraseEntry');
+  const note = document.getElementById('meteorPhraseNote');
+  const value = entry?.value ?? '';
+  if (!phraseSilencesMeteor(value)) {
+    if (note) note.textContent = '不对。必须完整匹配那句英文，包括空格和句号。';
+    setStatus('陨石没有反应');
+    return false;
+  }
+  meteor.silenced = true;
+  updateRadiationMark();
+  closeMeteorPhrasePanel();
+  setStatus('密文已应验。陨石不再散发辐射');
+  return true;
 }
 
 function openMatchPanel() {
@@ -6609,15 +6684,18 @@ function finishMatchLevel() {
   const level = matchLevelById(matchGame.levelId);
   const gain = rewardSecondsForLevel(level.id);
   meteor.progress += gain;
+  // Accelerating decipher also advances the shared world clock.
+  skipSealMinutes(level.rewardMin);
   const codes = syncDecipherCodes();
   const again = document.getElementById('matchAgain');
   if (again) again.hidden = false;
   matchGame.lock = true;
   renderMatchBoard();
-  setMatchStatus(`通关！+${level.rewardMin} 分钟 → ${formatDuration(meteor.progress)} · 成果 ${codes.length} 串`);
-  setStatus(`消消乐通关，破译加速 ${level.rewardMin} 分钟。当前 ${formatDuration(meteor.progress)}`);
+  const latest = codes[codes.length - 1] || '';
+  setMatchStatus(`通关！+${level.rewardMin} 分钟 · 世界时间同步流逝 · ${latest || '尚未满整点'}`);
+  setStatus(`破译加速 ${level.rewardMin} 分钟，世界时间已同步流逝。现在 ${formatClock(sealNowSeconds())}`);
   if (decipherReady(meteor.progress)) {
-    setStatus(`破译已超过四小时。当前成果 ${codes.length} 串，可结束破译后上传`);
+    setStatus(`破译已超过四小时。最新成果 ${latest || '（无）'}，可结束破译后上传`);
   }
 }
 
@@ -6656,12 +6734,13 @@ function stopDecipherSession(message) {
   syncDecipherCodes();
   if (meteor.progress > 0 || docNet.codes.length) {
     docNet.draft = true;
+    const latest = docNet.codes[docNet.codes.length - 1] || '';
     if (findPackSlot('doc') >= 0) {
       setItemCarried('doc', true);
-      setStatus(message || `破译已结束（${formatDuration(meteor.progress)}，${docNet.codes.length} 串）。可到终端上传或从背包查看`);
+      setStatus(message || `破译已结束（${formatDuration(meteor.progress)}）。最新成果 ${latest || '尚未满整点'}。可到终端上传或从背包查看`);
     } else if (canPack('doc')) {
       addToBackpack({ type: 'doc' });
-      setStatus(message || `破译已结束，文档已放入背包（${formatDuration(meteor.progress)}，${docNet.codes.length} 串）。可到终端上传`);
+      setStatus(message || `破译已结束，文档已放入背包（${formatDuration(meteor.progress)}）。最新成果 ${latest || '尚未满整点'}`);
     } else {
       docItem.carried = false;
       setStatus(message || `破译已结束（${formatDuration(meteor.progress)}）。背包满了，腾出空位后再拿文档去上传`);
@@ -6707,6 +6786,17 @@ document.getElementById('matchBoard').addEventListener('click', (event) => {
 });
 document.getElementById('matchPanel').addEventListener('pointerdown', (event) => {
   event.stopPropagation();
+});
+document.getElementById('meteorPhraseClose').addEventListener('click', () => closeMeteorPhrasePanel());
+document.getElementById('meteorPhraseForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitMeteorPhrase();
+});
+document.getElementById('meteorPhrasePanel').addEventListener('pointerdown', (event) => {
+  event.stopPropagation();
+});
+document.getElementById('meteorPhrasePanel').addEventListener('click', (event) => {
+  if (event.target === document.getElementById('meteorPhrasePanel')) closeMeteorPhrasePanel();
 });
 document.getElementById('dollBar').addEventListener('click', (event) => {
   const btn = event.target.closest('[data-doll]');

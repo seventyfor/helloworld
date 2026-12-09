@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MATCH_LEVELS,
+  METEOR_CIPHER_HEX,
+  METEOR_PHRASE,
   buildMatchDeck,
+  cipherChunkForHour,
   ensureHourCodes,
   flipMatchCard,
+  hexToAscii,
   hourCountFromProgress,
-  makeDecipherHex,
+  phraseSilencesMeteor,
   resolveMatchPair,
   rewardSecondsForLevel,
 } from './match.js';
@@ -45,23 +49,13 @@ test('only two cards may be open, matching clears them', () => {
   assert.equal(resolved.cards.filter((card) => card.matched).length, 2);
 });
 
-test('hex codes appear only on whole hours', () => {
+test('hour codes are fixed ciphertext chunks and decode to the meteor phrase', () => {
   assert.equal(hourCountFromProgress(3599), 0);
   assert.equal(hourCountFromProgress(3600), 1);
-  assert.equal(hourCountFromProgress(7200), 2);
-  let n = 0;
-  const rand = () => {
-    n += 0.01;
-    return n % 1;
-  };
-  const first = ensureHourCodes([], 3600, rand);
-  assert.equal(first.length, 1);
-  assert.equal(first[0].length, 32);
-  assert.match(first[0], /^[0-9a-f]{32}$/);
-  const same = ensureHourCodes(first, 7199, rand);
-  assert.deepEqual(same, first);
-  const more = ensureHourCodes(first, 7200, rand);
-  assert.equal(more.length, 2);
-  assert.equal(more[0], first[0]);
-  assert.equal(makeDecipherHex(() => 0).length, 32);
+  assert.equal(cipherChunkForHour(0), METEOR_CIPHER_HEX.slice(0, 32));
+  const codes = ensureHourCodes([], 4 * 3600);
+  assert.equal(codes.join(''), METEOR_CIPHER_HEX);
+  assert.equal(hexToAscii(METEOR_CIPHER_HEX), METEOR_PHRASE);
+  assert.equal(phraseSilencesMeteor(METEOR_PHRASE), true);
+  assert.equal(phraseSilencesMeteor(`${METEOR_PHRASE} `), false);
 });
