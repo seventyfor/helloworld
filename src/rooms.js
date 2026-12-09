@@ -87,6 +87,22 @@ export function spotInSpace(floor, roomId) {
   };
 }
 
+// Keep the relative spot inside the paired cell. Only callers nudge if it lands in a wall.
+export function mapPairedPosition(layoutX, worldZ, fromRoomId, toRoomId, toFloor) {
+  const fromCell = cells().find((item) => sameRoom(item.id, fromRoomId));
+  const toCell = cells().find((item) => sameRoom(item.id, toRoomId));
+  if (!fromCell || !toCell) return null;
+  const fromSpanX = Math.max(1e-6, fromCell.x1 - fromCell.x0);
+  const fromSpanZ = Math.max(1e-6, fromCell.z1 - fromCell.z0);
+  const u = (layoutX - fromCell.x0) / fromSpanX;
+  const v = (worldZ - fromCell.z0) / fromSpanZ;
+  return {
+    x: toCell.x0 + u * (toCell.x1 - toCell.x0),
+    z: toCell.z0 + v * (toCell.z1 - toCell.z0),
+    y: (toFloor - 1) * FLOOR_H,
+  };
+}
+
 export function labelCounterparts(rows, floor, room, inAnchor) {
   const matches = rows.filter((row) => (
     inAnchor

@@ -9,7 +9,7 @@ import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSp
 import { applyVisualVisibility } from './visibility.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
-import { labelCounterparts, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
+import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
 import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
@@ -20,7 +20,7 @@ import {
   BODY_KG,   DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
   NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherReady, decipherTick, formatDuration,
   hoverPoint, HOVER_RADIUS, annihilationAllowed, hoverPadAt, lookingAtPoint, meteorScale,
-  meteorStoneGeometry, nukeContact, strongRadiation,
+  meteorStoneGeometry, nukeContact,
 } from './worldprops.js';
 import {
   buildMatchDeck, ensureHourCodes, flipMatchCard, matchLevelById,
@@ -32,6 +32,9 @@ import {
 import {
   DOLLS, canToggleDoor, dollById, forcedOpen, segmentHitsSphere,
 } from './rules.js';
+import {
+  POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
+} from './radiation.js';
 
 const THEME_COLORS = {
   night: { real: '#6EAFD4', anchor: '#E2A15A' },
@@ -2088,6 +2091,13 @@ function pickPointer(event) {
 
 function activatePick(result) {
   const { chosen, roomHit, floorHit } = result;
+  if (walker && !canAct(vitalsOf())) {
+    const type = chosen?.object?.userData?.type;
+    if (type !== 'pod-lid' && type !== 'pod' && type !== 'pod-bed') {
+      setStatus('濒死状态无法行动，请进入自己房间的休眠仓修复 8 小时');
+      return;
+    }
+  }
   if (tryAimBarrierThrow(chosen, floorHit)) return;
   if (chosen) {
     const { type } = chosen.object.userData;
@@ -2158,13 +2168,30 @@ function activatePick(result) {
       setPackOpen(true);
       return;
     }
-    if (type === 'pod') {
-      const data = chosen.object.userData;
-      data.open = !data.open;
-      data.lid.rotation.z = 0;
-      data.lid.rotation.x = data.open ? -1.25 : 0;
-      recordSeal({ type: 'pod', i: data.index, open: data.open });
-      setStatus(data.open ? '休眠仓已打开' : '休眠仓已关闭');
+    if (type === 'pod-lid' || type === 'pod') {
+      const index = chosen.object.userData.index;
+      const pod = podRecords[index] || chosen.object.userData.pod;
+      if (!pod) return;
+      if (playerImmobile() && walker?.podIndex !== index && !canAct(vitalsOf())) {
+        const own = POD_DEFS.findIndex((def) => def.room === dollById(currentDoll).room);
+        if (index !== own) {
+          setStatus('濒死状态只能操作自己房间的休眠仓');
+          return;
+        }
+      }
+      const open = !pod.userData.open;
+      setPodOpen(pod, open);
+      recordSeal({ type: 'pod', i: index, open });
+      if (!open && walker?.podIndex === index) {
+        setStatus('休眠仓盖已关闭，隔绝辐射');
+      } else {
+        setStatus(open ? '休眠仓已打开' : '休眠仓已关闭');
+      }
+      return;
+    }
+    if (type === 'pod-bed') {
+      const index = chosen.object.userData.index;
+      enterSleepPod(index);
       return;
     }
     if (type === 'terminal') {
@@ -2417,6 +2444,21 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   warn.raycast = () => {};
   group.add(warn);
   group.userData.warn = warn;
+  const healthBg = new THREE.Mesh(
+    new THREE.BoxGeometry(0.035, 0.22, 0.012),
+    new THREE.MeshBasicMaterial({ color: 0x1a1f24 }),
+  );
+  healthBg.position.set(0.02, -0.2, 0.085);
+  healthBg.raycast = () => {};
+  armL.add(healthBg);
+  const healthFill = new THREE.Mesh(
+    new THREE.BoxGeometry(0.025, 0.2, 0.014),
+    new THREE.MeshBasicMaterial({ color: 0x3dcf7a }),
+  );
+  healthFill.position.set(0.02, -0.2, 0.095);
+  healthFill.raycast = () => {};
+  armL.add(healthFill);
+  group.userData.healthFill = healthFill;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = {
     shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
@@ -3548,6 +3590,8 @@ const echoItems = { seal: null, key: null, pot: null, nuke: null };
 const nuke = {
   code: String(Math.floor(Math.random() * 1000000)).padStart(6, '0'),
   armed: false,
+  exploded: false,
+  radSeconds: 0,
   lights: [],
   timer: 0,
   ctx: null,
@@ -3649,14 +3693,470 @@ function placeMeteor(building) {
   if (building === reality) meteor.stone = stone;
 }
 
-const POD_SPOTS = [
-  { x: 10, z: 2.5 },
-  { x: 17.5, z: 12.5 },
-  { x: 12.5, z: 12.5 },
-  { x: 7.5, z: 12.5 },
-  { x: 2.5, z: 12.5 },
+// One sleep pod per doll room. Sized so a 1 m figure lies inside without clipping.
+const POD_DEFS = [
+  { room: '2-2', x: 10, z: 2.35, yaw: 0 },
+  { room: '2-4', x: 17.5, z: 12.65, yaw: Math.PI },
+  { room: '2-5', x: 12.5, z: 12.65, yaw: Math.PI },
+  { room: '2-6', x: 7.5, z: 12.65, yaw: Math.PI },
+  { room: '2-7', x: 2.5, z: 12.65, yaw: Math.PI },
 ];
+const POD_LEN = 1.18;
+const POD_WID = 0.46;
+const POD_H = 0.36;
+const POD_MATTRESS_Y = 0.12;
+const POD_R = Math.hypot(POD_LEN, POD_WID) * 0.5;
 const podRecords = [];
+const dollVitals = new Map();
+let lastVitalWorldSec = null;
+let lastRadStatusAt = 0;
+
+function vitalsOf(id = currentDoll) {
+  if (!dollVitals.has(id)) dollVitals.set(id, freshVitals());
+  return dollVitals.get(id);
+}
+
+function playerImmobile() {
+  const vitals = vitalsOf();
+  return !canAct(vitals) || walker?.podIndex >= 0;
+}
+
+function makePodModel(index, def, interactive) {
+  const pod = new THREE.Group();
+  const shellMat = new THREE.MeshLambertMaterial({ color: 0xc9d2da });
+  const mattressMat = new THREE.MeshLambertMaterial({ color: 0xe8eef3 });
+  // Outer tub: thin walls leave a tight inner cavity for the doll.
+  const base = new THREE.Mesh(new THREE.BoxGeometry(POD_LEN + 0.06, 0.08, POD_WID + 0.06), shellMat);
+  base.position.y = 0.04;
+  base.raycast = () => {};
+  if (interactive) markSolid(base);
+  const wallL = new THREE.Mesh(new THREE.BoxGeometry(POD_LEN + 0.06, POD_H, 0.04), shellMat);
+  wallL.position.set(0, POD_H * 0.5, -(POD_WID * 0.5 + 0.02));
+  wallL.raycast = () => {};
+  if (interactive) markSolid(wallL);
+  const wallR = wallL.clone();
+  wallR.position.z = POD_WID * 0.5 + 0.02;
+  wallR.raycast = () => {};
+  if (interactive) markSolid(wallR);
+  const wallHead = new THREE.Mesh(new THREE.BoxGeometry(0.04, POD_H, POD_WID + 0.08), shellMat);
+  wallHead.position.set(POD_LEN * 0.5 + 0.01, POD_H * 0.5, 0);
+  wallHead.raycast = () => {};
+  if (interactive) markSolid(wallHead);
+  const wallFoot = wallHead.clone();
+  wallFoot.position.x = -(POD_LEN * 0.5 + 0.01);
+  wallFoot.raycast = () => {};
+  if (interactive) markSolid(wallFoot);
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(POD_LEN - 0.04, 0.05, POD_WID - 0.04), mattressMat);
+  mattress.position.y = POD_MATTRESS_Y;
+  mattress.raycast = () => {};
+  if (interactive) markSolid(mattress);
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, POD_H - 0.01, -(POD_WID * 0.5 + 0.02));
+  const glass = new THREE.Mesh(
+    new THREE.BoxGeometry(POD_LEN - 0.02, 0.03, POD_WID + 0.04),
+    new THREE.MeshLambertMaterial({
+      color: 0x9ad7ec,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    }),
+  );
+  glass.position.set(0, 0.015, POD_WID * 0.5 + 0.02);
+  glass.raycast = () => {};
+  if (interactive) markSolid(glass);
+  lidPivot.add(glass);
+  pod.add(base, wallL, wallR, wallHead, wallFoot, mattress, lidPivot);
+  pod.position.set(def.x, 5, def.z);
+  pod.rotation.y = def.yaw || 0;
+  pod.userData = {
+    type: 'pod',
+    index,
+    room: def.room,
+    open: false,
+    lid: lidPivot,
+    kg: POD_KG,
+    radius: POD_R,
+  };
+  if (interactive) {
+    const lidPick = new THREE.Mesh(new THREE.BoxGeometry(POD_LEN, 0.08, POD_WID + 0.08), pickMat);
+    lidPick.position.set(0, POD_H + 0.02, 0);
+    lidPick.userData = { type: 'pod-lid', index, pod };
+    markVisual(lidPick);
+    pod.add(lidPick);
+    pickList.push(lidPick);
+    const bedPick = new THREE.Mesh(new THREE.BoxGeometry(POD_LEN - 0.08, 0.2, POD_WID - 0.08), pickMat);
+    bedPick.position.set(0, POD_MATTRESS_Y + 0.08, 0);
+    bedPick.userData = { type: 'pod-bed', index, pod };
+    markVisual(bedPick);
+    pod.add(bedPick);
+    pickList.push(bedPick);
+  }
+  return pod;
+}
+
+function setPodOpen(pod, open) {
+  if (!pod) return;
+  pod.userData.open = !!open;
+  if (pod.userData.lid) pod.userData.lid.rotation.x = open ? -1.15 : 0;
+}
+
+function ownPodIndex(dollId = currentDoll) {
+  const room = dollById(dollId).room;
+  return POD_DEFS.findIndex((def) => def.room === room);
+}
+
+function podWorldPose(pod) {
+  if (!pod) return null;
+  const floorY = pod.position.y;
+  return {
+    x: pod.position.x,
+    y: floorY,
+    z: pod.position.z,
+    yaw: pod.rotation.y,
+    mattressY: floorY + POD_MATTRESS_Y + 0.02,
+  };
+}
+
+function enterSleepPod(index) {
+  if (!walker || walker.building !== reality) {
+    setStatus('只能在现实建筑里进入休眠仓');
+    return;
+  }
+  const pod = podRecords[index];
+  if (!pod) return;
+  const vitals = vitalsOf();
+  const own = ownPodIndex();
+  if (!canAct(vitals) && index !== own) {
+    setStatus('濒死状态只能进入自己房间的休眠仓');
+    return;
+  }
+  if (!pod.userData.open) {
+    setStatus('先打开仓盖，再点击仓内躺入');
+    return;
+  }
+  if (walker.podIndex === index) {
+    exitSleepPod('已从休眠仓坐起');
+    return;
+  }
+  if (walker.podIndex >= 0) exitSleepPod(null);
+  const pose = podWorldPose(pod);
+  walker.podIndex = index;
+  walker.pose = 'pod';
+  walker.pos.set(pose.x, pose.y, pose.z);
+  walker.yaw = pose.yaw + Math.PI;
+  walker.pitch = 0;
+  walker.eye = 0.22;
+  setWalkerView('first');
+  setStatus(index === own
+    ? (vitals.dying
+      ? `已躺入自己的休眠仓。关上仓盖，修复满 8 小时可恢复`
+      : '已躺入休眠仓。关上仓盖可隔绝辐射')
+    : '已躺入休眠仓。关上仓盖可隔绝辐射（修复仅限自己房间的仓）');
+}
+
+function exitSleepPod(message) {
+  if (!walker || walker.podIndex == null || walker.podIndex < 0) return;
+  const pod = podRecords[walker.podIndex];
+  const pose = podWorldPose(pod);
+  walker.podIndex = -1;
+  walker.pose = 'stand';
+  walker.eye = EYE_HEIGHT;
+  walker.pitch = 0;
+  if (pose) {
+    // Stand just beside the pod so the figure is not inside the tub.
+    const side = Math.sin(pose.yaw) >= 0 ? 1 : -1;
+    walker.pos.set(
+      pose.x + Math.cos(pose.yaw) * 0.05 + side * Math.sin(pose.yaw) * 0.55,
+      pose.y,
+      pose.z - Math.sin(pose.yaw) * 0.05 + side * Math.cos(pose.yaw) * 0.55,
+    );
+  }
+  setPose('stand');
+  if (message) setStatus(message);
+}
+
+function deliverDyingToOwnPod() {
+  if (!walker || walker.building !== reality) return;
+  if (walker.podIndex >= 0) return;
+  const index = ownPodIndex();
+  const pod = podRecords[index];
+  if (!pod) return;
+  setPodOpen(pod, true);
+  const pose = podWorldPose(pod);
+  const side = pose.yaw === 0 ? 0.62 : -0.62;
+  walker.pos.set(
+    pose.x + Math.sin(pose.yaw) * side,
+    pose.y,
+    pose.z + Math.cos(pose.yaw) * side,
+  );
+  walker.yaw = pose.yaw;
+  walker.pose = 'stand';
+  walker.eye = EYE_HEIGHT;
+  setWalkerView('first');
+  setStatus('濒死：已到自己的休眠仓旁。点仓内躺入并关上仓盖，修复 8 小时');
+}
+
+function meteorRadiating() {
+  if (meteor.silenced) return false;
+  const covered = barriers.some((barrier) => barrier.form === 'film' && barrier.host === 'meteor');
+  return !covered;
+}
+
+function podSealedForWalker() {
+  if (!walker || walker.podIndex == null || walker.podIndex < 0) return false;
+  const pod = podRecords[walker.podIndex];
+  return !!(pod && !pod.userData.open);
+}
+
+function syncHealthBar() {
+  const fill = walker?.group?.userData?.healthFill;
+  const vitals = vitalsOf();
+  if (fill) {
+    const h = Math.max(0.001, vitals.health);
+    fill.scale.y = h;
+    fill.position.y = -0.1 + 0.1 * h;
+    fill.material.color.set(vitals.health > 0.35 ? 0x3dcf7a : vitals.health > 0.12 ? 0xe0b23a : 0xe04545);
+  }
+  const hud = document.getElementById('healthHud');
+  if (hud) {
+    hud.hidden = !walker;
+    const bar = document.getElementById('healthHudFill');
+    if (bar) bar.style.transform = `scaleY(${Math.max(0, vitals.health)})`;
+    hud.classList.toggle('is-dying', !!vitals.dying || !!vitals.incapacitated);
+  }
+}
+
+function updateVitalsAndRadiation(dtWorld) {
+  if (!walker || !realMode) {
+    const badge = document.getElementById('radBadge');
+    if (badge) badge.hidden = true;
+    return;
+  }
+  const vitals = vitalsOf();
+  const sealed = podSealedForWalker() || playerShielded();
+  const radiating = meteorRadiating();
+  const zone = radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
+  const beforeDying = vitals.dying;
+  Object.assign(vitals, tickRadiationExposure(vitals, zone, sealed ? 0 : dtWorld, sealed));
+  if (!beforeDying && vitals.dying) deliverDyingToOwnPod();
+  const own = ownPodIndex();
+  if (walker.podIndex === own && walker.podIndex >= 0) {
+    Object.assign(vitals, tickPodHeal(vitals, dtWorld, true));
+    if (beforeDying && !vitals.dying) setStatus('休眠修复完成，健康已恢复至 100%');
+  }
+  const badge = document.getElementById('radBadge');
+  if (badge) {
+    const show = !!(zone && !sealed);
+    badge.hidden = !show;
+    if (show) badge.textContent = zone === 'strong' ? '☢ 强辐射' : '☢ 弱辐射';
+    badge.classList.toggle('is-weak', zone === 'weak');
+  }
+  const mark = walker?.group?.userData?.rad;
+  if (mark) mark.visible = !!(zone && !sealed && walker.view === 'god');
+  syncHealthBar();
+
+  // Armed nuke cooks in any radiation zone for 60s, then detonates.
+  if (nuke.armed && !nuke.exploded && walker.building === reality) {
+    const nukePos = nuke.group && !nuke.shellCarried
+      ? nuke.group.position
+      : (nuke.core && !nuke.carried && !nuke.seated ? nuke.core.position : null);
+    const packNuke = findPackSlot('nuke') >= 0 || findPackSlot('shell') >= 0;
+    let exposed = false;
+    if (packNuke && walker) {
+      exposed = !!radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, true);
+    } else if (nukePos) {
+      exposed = !!radiationZone(mx(nukePos.x), nukePos.z, nukePos.y, true);
+    }
+    const filmOnNuke = barriers.some((b) => b.form === 'film' && b.host === 'nuke-shell');
+    const tick = nukeRadTick(true, exposed && !filmOnNuke, nuke.radSeconds || 0, dtWorld);
+    nuke.radSeconds = tick.seconds;
+    if (tick.blast) detonateNuke();
+  }
+}
+
+function detonateNuke() {
+  if (nuke.exploded) return;
+  nuke.exploded = true;
+  nuke.armed = false;
+  nuke.radSeconds = 0;
+  // Remove from backpack.
+  for (let i = backpack.slots.length - 1; i >= 0; i -= 1) {
+    const entry = backpack.slots[i];
+    if (entry?.type === 'nuke' || entry?.type === 'shell') removeFromBackpack(i);
+  }
+  if (nuke.group) {
+    nuke.group.visible = false;
+    if (nuke.group.parent) nuke.group.parent.remove(nuke.group);
+  }
+  if (nuke.core) {
+    nuke.core.visible = false;
+    if (nuke.core.parent) nuke.core.parent.remove(nuke.core);
+  }
+  nuke.carried = false;
+  nuke.shellCarried = false;
+  nuke.seated = false;
+  for (const doll of DOLLS) {
+    const v = vitalsOf(doll.id);
+    v.health = 0;
+    v.dying = true;
+    v.incapacitated = true;
+    v.healSec = 0;
+  }
+  playNukeExplosionFx();
+  deliverDyingToOwnPod();
+  setStatus('激活的核弹在辐射下爆炸。爆炸未毁坏建筑，但所有人偶失去行动能力，需回自己的休眠仓修复');
+  syncBackpackUi();
+  syncHealthBar();
+}
+
+function playNukeExplosionFx() {
+  const origin = nuke.group?.position?.clone?.()
+    || nuke.core?.position?.clone?.()
+    || (walker ? walker.pos.clone() : new THREE.Vector3(7.5, 0.6, 12.5));
+  origin.y = Math.max(origin.y, 0.6);
+  const light = new THREE.PointLight(0xfff0c0, 8, 28, 2);
+  light.position.copy(origin);
+  reality.root.add(light);
+  const flash = new THREE.Mesh(
+    new THREE.SphereGeometry(0.4, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  flash.position.copy(origin);
+  reality.root.add(flash);
+  const shock = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 24, 16),
+    new THREE.MeshBasicMaterial({
+      color: 0xffaa44,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      wireframe: true,
+    }),
+  );
+  shock.position.copy(origin);
+  reality.root.add(shock);
+  try {
+    const ctx = audioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(90, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(28, ctx.currentTime + 1.4);
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.6);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 1.7);
+  } catch (_) {
+    /* audio optional */
+  }
+  const start = performance.now();
+  const animate = () => {
+    const t = (performance.now() - start) / 1600;
+    if (t >= 1) {
+      reality.root.remove(light, flash, shock);
+      flash.geometry.dispose();
+      shock.geometry.dispose();
+      return;
+    }
+    const s = 1 + t * 18;
+    flash.scale.setScalar(s * 0.6);
+    flash.material.opacity = Math.max(0, 0.9 * (1 - t));
+    shock.scale.setScalar(s);
+    shock.material.opacity = Math.max(0, 0.5 * (1 - t));
+    light.intensity = 8 * (1 - t);
+    requestAnimationFrame(animate);
+  };
+  requestAnimationFrame(animate);
+}
+
+function rigidCirclesAt(floorY) {
+  const list = [];
+  const sameFloor = (y) => Math.abs((y || 0) - floorY) < 2.4;
+  if (nuke.group?.visible && !nuke.shellCarried && sameFloor(nuke.group.position.y)) {
+    list.push({ x: nuke.group.position.x, z: nuke.group.position.z, r: NUKE_SHELL_R + 0.05 });
+  }
+  if (nuke.core?.visible && !nuke.carried && !nuke.seated && sameFloor(nuke.core.position.y)) {
+    list.push({ x: nuke.core.position.x, z: nuke.core.position.z, r: NUKE_CORE_R + 0.08 });
+  }
+  if (potItem.mesh?.visible && !potItem.carried && sameFloor(potItem.mesh.position.y)) {
+    list.push({ x: potItem.mesh.position.x, z: potItem.mesh.position.z, r: 0.18 });
+  }
+  for (const barrier of barriers) {
+    if (barrier.form !== 'ball' || barrier.carried || !barrier.mesh?.visible) continue;
+    if (!sameFloor(barrier.mesh.position.y)) continue;
+    list.push({ x: barrier.mesh.position.x, z: barrier.mesh.position.z, r: 0.12 });
+  }
+  for (const pod of podRecords) {
+    if (!sameFloor(pod.position.y)) continue;
+    list.push({ x: pod.position.x, z: pod.position.z, r: POD_R * 0.72 });
+  }
+  const meteorHere = meteor.stones.find((entry) => entry.building === (walker?.building || reality));
+  if (meteorHere?.stone && sameFloor(METEOR_MESH.floorY)) {
+    list.push({
+      x: METEOR_MESH.x,
+      z: METEOR_MESH.z,
+      r: 0.45 * (meteorHere.stone.scale?.x || 1),
+    });
+  }
+  return list;
+}
+
+function clearSpawnFromRigids(x, z, floorY) {
+  let px = x;
+  let pz = z;
+  for (let pass = 0; pass < 6; pass += 1) {
+    let moved = false;
+    for (const circle of rigidCirclesAt(floorY)) {
+      const shoved = shoveFromCircle(px, pz, circle.x, circle.z, circle.r + BODY_R + 0.02);
+      if (shoved.pushed) {
+        px = shoved.x;
+        pz = shoved.z;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return { x: px, z: pz };
+}
+
+function resolvePodPush(feet) {
+  if (!walker || walker.building !== reality || walker.podIndex >= 0) return;
+  const floor = Math.max(0, Math.min(2, Math.floor((feet.y + 0.05) / FLOOR_H)));
+  if (floor !== 1) return;
+  for (const pod of podRecords) {
+    const dx = pod.position.x - feet.x;
+    const dz = pod.position.z - feet.z;
+    const dist = Math.hypot(dx, dz) || 0.0001;
+    const need = POD_R * 0.72 + BODY_R - dist;
+    if (need <= 0) continue;
+    const push = need + 0.01;
+    const moved = slideRadius(
+      pod.position.x,
+      pod.position.z,
+      (dx / dist) * push,
+      (dz / dist) * push,
+      floor,
+      reality.doors,
+      POD_R * 0.55,
+      POD_WID + 0.08,
+    );
+    const shift = Math.hypot(moved.x - pod.position.x, moved.z - pod.position.z);
+    pod.position.x = moved.x;
+    pod.position.z = moved.z;
+    if (shift + 1e-4 < push * 0.55) {
+      const leftX = pod.position.x - feet.x;
+      const leftZ = pod.position.z - feet.z;
+      const left = Math.hypot(leftX, leftZ) || 0.0001;
+      const minDist = POD_R * 0.72 + BODY_R;
+      feet.x = pod.position.x - (leftX / left) * minDist;
+      feet.z = pod.position.z - (leftZ / left) * minDist;
+    }
+  }
+}
 
 function placeWorldProps() {
   placeMeteor(reality);
@@ -3689,35 +4189,11 @@ function placeWorldProps() {
   reality.floorGroups[0].add(key);
   keyItem.mesh = key;
 
-  for (const spot of POD_SPOTS) {
-    const pod = new THREE.Group();
-    const shellMat = new THREE.MeshLambertMaterial({ color: 0xd5dde4 });
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.42, 0.82), shellMat);
-    shell.position.y = 0.28;
-    shell.raycast = () => {};
-    markSolid(shell);
-    const lidPivot = new THREE.Group();
-    lidPivot.position.set(0, 0.5, -0.41);
-    const glass = new THREE.Mesh(
-      new THREE.BoxGeometry(1.9, 0.06, 0.8),
-      new THREE.MeshLambertMaterial({ color: 0x8fd0e8, transparent: true, opacity: 0.45 }),
-    );
-    glass.position.set(0, 0.03, 0.4);
-    glass.raycast = () => {};
-    markSolid(glass);
-    lidPivot.add(glass);
-    pod.add(shell, lidPivot);
-    const podPick = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 0.9), pickMat);
-    podPick.position.y = 0.35;
-    podPick.userData = { type: 'pod', lid: lidPivot, open: false, index: podRecords.length };
-    pod.userData = podPick.userData;
-    markVisual(podPick);
-    pod.add(podPick);
-    pickList.push(podPick);
-    pod.position.set(spot.x, 5, spot.z);
+  POD_DEFS.forEach((def, index) => {
+    const pod = makePodModel(index, def, true);
     reality.floorGroups[1].add(pod);
     podRecords.push(pod);
-  }
+  });
 
   const pot = makePotModel(true);
   // Room 2-5, clear of the sleep pod that occupies the middle.
@@ -4886,26 +5362,8 @@ function placeReplayNuke(state) {
 
 function ensureEchoPods() {
   if (seal.echoPods || !anchor) return;
-  seal.echoPods = POD_SPOTS.map((spot) => {
-    const pod = new THREE.Group();
-    const bed = new THREE.Mesh(
-      new THREE.BoxGeometry(2.05, 0.42, 0.82),
-      new THREE.MeshLambertMaterial({ color: 0xd5dde4 }),
-    );
-    bed.position.y = 0.28;
-    bed.raycast = () => {};
-    const lid = new THREE.Group();
-    lid.position.set(0, 0.5, -0.41);
-    const glass = new THREE.Mesh(
-      new THREE.BoxGeometry(1.9, 0.06, 0.8),
-      new THREE.MeshLambertMaterial({ color: 0x8fd0e8, transparent: true, opacity: 0.45 }),
-    );
-    glass.position.set(0, 0.03, 0.4);
-    glass.raycast = () => {};
-    lid.add(glass);
-    pod.add(bed, lid);
-    pod.position.set(spot.x, 5, spot.z);
-    pod.userData.lid = lid;
+  seal.echoPods = POD_DEFS.map((def, index) => {
+    const pod = makePodModel(index, def, false);
     anchor.root.add(pod);
     return pod;
   });
@@ -4944,7 +5402,7 @@ function placeReplayProps(state) {
     const pod = seal.echoPods?.[pose.i];
     if (!pod) continue;
     pod.visible = true;
-    if (pod.userData.lid) pod.userData.lid.rotation.x = pose.open ? -1.25 : 0;
+    setPodOpen(pod, !!pose.open);
   }
   for (const pose of state.barriers || []) {
     const echo = seal.echoBarriers?.[pose.i];
@@ -5028,8 +5486,7 @@ function replaySolidCircles() {
   for (const barrier of seal.echoBarriers || []) add(barrier.mesh, 0.08);
   for (const pod of seal.echoPods || []) {
     if (!pod.visible) continue;
-    list.push({ x: pod.position.x - 0.45, z: pod.position.z, y: pod.position.y + 0.3, r: 0.42 });
-    list.push({ x: pod.position.x + 0.45, z: pod.position.z, y: pod.position.y + 0.3, r: 0.42 });
+    list.push({ x: pod.position.x, z: pod.position.z, y: pod.position.y + 0.2, r: POD_R * 0.72 });
   }
   return list;
 }
@@ -5571,13 +6028,11 @@ function updateMeteorAndDecipher() {
 }
 
 function updateRadiationMark() {
-  const meteorCovered = barriers.some((barrier) => barrier.form === 'film' && barrier.host === 'meteor');
-  const on = !!(walker && walker.building === reality && !meteor.silenced && !meteorCovered && !playerShielded()
-    && strongRadiation(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5));
-  const badge = document.getElementById('radBadge');
-  if (badge) badge.hidden = !on;
-  const mark = walker?.group?.userData?.rad;
-  if (mark) mark.visible = on && walker.view === 'god';
+  // Radiation UI and damage run through updateVitalsAndRadiation on the world clock.
+  if (!walker) {
+    const badge = document.getElementById('radBadge');
+    if (badge) badge.hidden = true;
+  }
 }
 
 function updateSealHud() {
@@ -5683,11 +6138,18 @@ function lookUpLocal(yaw, pitch) {
 function placeWalkerGroup() {
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
-  const localQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
+  const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
   const buildingQ = new THREE.Quaternion().setFromRotationMatrix(root.matrixWorld);
-  walker.group.quaternion.copy(buildingQ).multiply(localQ);
   const planted = walker.pos.clone();
-  planted.y += 0.03;
+  if (walker.pose === 'pod' && walker.podIndex >= 0) {
+    // Lie on back inside the tub: feet toward -local Z of the yawed figure, face up.
+    const lieQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    walker.group.quaternion.copy(buildingQ).multiply(yawQ).multiply(lieQ);
+    planted.y = walker.pos.y + POD_MATTRESS_Y + 0.04;
+  } else {
+    walker.group.quaternion.copy(buildingQ).multiply(yawQ);
+    planted.y += 0.03;
+  }
   walker.group.position.copy(planted).applyMatrix4(root.matrixWorld);
   const showBody = walker.view === 'god';
   walker.group.visible = true;
@@ -5697,7 +6159,7 @@ function placeWalkerGroup() {
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
   applyWalkerOutfit();
-  updateRadiationMark();
+  syncHealthBar();
 }
 
 function walkerCellLabel() {
@@ -5763,13 +6225,15 @@ function syncWalkerCamera() {
   root.updateWorldMatrix(true, false);
   if (walker.view === 'god') walker.yaw = godViewYaw();
   placeWalkerGroup();
+  const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
+  const podPose = inPod ? podWorldPose(podRecords[walker.podIndex]) : null;
   if (walker.view === 'god') {
     const orbitYaw = walker.orbitYaw || 0;
     const orbitPitch = walker.orbitPitch ?? -0.28;
     const dir = lookLocal(orbitYaw, orbitPitch);
     const focus = walker.pos.clone();
-    focus.y += 0.48;
-    const camLocal = focus.clone().addScaledVector(dir, -1.65);
+    focus.y += inPod ? 0.28 : 0.48;
+    const camLocal = focus.clone().addScaledVector(dir, inPod ? -1.35 : -1.65);
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
     camera.up.copy(lookUpLocal(orbitYaw, orbitPitch).transformDirection(root.matrixWorld));
     controls.target.copy(focus).applyMatrix4(root.matrixWorld);
@@ -5777,7 +6241,17 @@ function syncWalkerCamera() {
     return;
   }
   const eyeLocal = walker.pos.clone();
-  eyeLocal.y += walker.eye ?? EYE_HEIGHT;
+  if (inPod && podPose) {
+    const headDir = lookLocal(podPose.yaw + Math.PI, 0);
+    eyeLocal.set(
+      podPose.x + headDir.x * 0.38,
+      podPose.mattressY + 0.14,
+      podPose.z + headDir.z * 0.38,
+    );
+    if (Math.abs(walker.pitch) < 0.2) walker.pitch = 1.15;
+  } else {
+    eyeLocal.y += walker.eye ?? EYE_HEIGHT;
+  }
   const eye = eyeLocal.applyMatrix4(root.matrixWorld);
   const worldDir = lookLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
   const worldUp = lookUpLocal(walker.yaw, walker.pitch).transformDirection(root.matrixWorld);
@@ -5803,19 +6277,22 @@ function switchDoll(id) {
     setStatus(`已选定 ${look.name}。进入平视后，切换人偶会在 ${look.room} 的休眠仓醒来`);
     return;
   }
-  const pods = {
-    '2-2': [10, 2.5, 0],
-    '2-4': [17.5, 12.5, Math.PI],
-    '2-5': [12.5, 12.5, Math.PI],
-    '2-6': [7.5, 12.5, Math.PI],
-    '2-7': [2.5, 12.5, Math.PI],
-  };
-  const pod = pods[look.room];
-  walker.pos.set(pod[0], 5, pod[1] + (look.room === '2-2' ? 0.85 : -0.85));
-  walker.yaw = pod[2];
+  if (walker.podIndex >= 0) exitSleepPod(null);
+  const def = POD_DEFS.find((item) => item.room === look.room) || POD_DEFS[0];
+  const side = look.room === '2-2' ? 0.62 : -0.62;
+  walker.pos.set(
+    def.x + Math.sin(def.yaw) * side,
+    5,
+    def.z + Math.cos(def.yaw) * side,
+  );
+  walker.yaw = def.yaw;
   walker.pitch = 0.25;
+  walker.pose = 'stand';
+  walker.eye = EYE_HEIGHT;
+  walker.podIndex = -1;
   walker.wakeUntil = performance.now() + 1400;
   setWalkerView('first');
+  syncHealthBar();
   setStatus(`${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
 }
 
@@ -5842,6 +6319,7 @@ function enterWalker() {
       orbitPitch: -0.28,
       eye: EYE_HEIGHT,
       pose: 'stand',
+      podIndex: -1,
       view: 'first',
       building,
     };
@@ -5918,16 +6396,30 @@ function setPose(pose) {
 
 function teleportWalker(value) {
   if (!walker) return;
+  if (!canAct(vitalsOf())) {
+    setStatus('濒死状态无法闪现，请先进入自己的休眠仓修复');
+    return;
+  }
+  if (walker.podIndex >= 0) exitSleepPod(null);
   const spot = placeSpots().find((item) => item.value === value);
   if (!spot) return;
-  walker.pos.set(mx(spot.x), (spot.floor - 1) * FLOOR_H, spot.z);
+  const floor = spot.floor - 1;
+  const floorY = floor * FLOOR_H;
+  const found = regionAt(spot.x, spot.z);
+  const roomBounds = found
+    ? { x0: mx(found.x1), x1: mx(found.x0), z0: found.z0, z1: found.z1 }
+    : { x0: mx(spot.x + 2.5), x1: mx(spot.x - 2.5), z0: spot.z - 2.5, z1: spot.z + 2.5 };
+  let settled = stepIntoRegion(mx(spot.x), spot.z, floor, walker.building.doors, roomBounds);
+  const cleared = clearSpawnFromRigids(settled.x, settled.z, floorY);
+  settled = stepIntoRegion(cleared.x, cleared.z, floor, walker.building.doors, roomBounds);
+  walker.pos.set(settled.x, floorY, settled.z);
   const landedYaw = yawWithClearance(
     walker.pos.x,
     walker.pos.z,
     spot.yaw,
-    spot.floor - 1,
+    floor,
     walker.building.doors,
-    { x: walker.pos.x, z: walker.pos.z },
+    { x: (roomBounds.x0 + roomBounds.x1) / 2, z: (roomBounds.z0 + roomBounds.z1) / 2 },
   );
   commitWalkerFacing(landedYaw);
   walker.pitch = 0;
@@ -5970,12 +6462,17 @@ function switchWalkerBuilding(kind) {
   const localForward = worldForward.clone().transformDirection(inv);
   localForward.y = 0;
   const floor = target.floor - 1;
-  const found = regionAt(spot.x, spot.z);
+  const mapped = mapPairedPosition(mx(walker.pos.x), walker.pos.z, hereRoom, target.room, target.floor)
+    || { x: spot.x, z: spot.z, y: spot.y };
+  const found = regionAt(mapped.x, mapped.z) || regionAt(spot.x, spot.z);
   const roomBounds = found
     ? { x0: mx(found.x1), x1: mx(found.x0), z0: found.z0, z1: found.z1 }
     : { x0: mx(spot.x + 2.5), x1: mx(spot.x - 2.5), z0: spot.z - 2.5, z1: spot.z + 2.5 };
-  const settled = stepIntoRegion(mx(spot.x), spot.z, floor, next.doors, roomBounds);
-  walker.pos.set(settled.x, spot.y, settled.z);
+  // Keep the paired coordinates; only nudge inward if the feet land inside a wall.
+  let settled = stepIntoRegion(mx(mapped.x), mapped.z, floor, next.doors, roomBounds);
+  const cleared = clearSpawnFromRigids(settled.x, settled.z, mapped.y);
+  settled = stepIntoRegion(cleared.x, cleared.z, floor, next.doors, roomBounds);
+  walker.pos.set(settled.x, mapped.y, settled.z);
   let landedYaw = walker.yaw;
   if (localForward.lengthSq() > 1e-6) landedYaw = Math.atan2(-localForward.x, localForward.z);
   landedYaw = yawWithClearance(
@@ -6064,6 +6561,14 @@ function closeFlashMap() {
 function openFlashMap() {
   if (!walker) {
     setStatus('请先进入平视');
+    return;
+  }
+  if (!canAct(vitalsOf())) {
+    setStatus('濒死状态无法闪现，请先进入自己的休眠仓修复');
+    return;
+  }
+  if (walker.podIndex >= 0) {
+    setStatus('请先从休眠仓起身再闪现');
     return;
   }
   const host = document.getElementById('flashFloors');
@@ -6264,15 +6769,16 @@ function stepWalker(dt) {
     walker.warnUntil = 0;
   }
   if (walker.view === 'god') walker.yaw = godViewYaw();
+  const immobile = playerImmobile();
   const keys = keyboardAxes();
-  let axisX = joy.x + keys.x;
-  let axisY = joy.y + keys.y;
+  let axisX = immobile ? 0 : joy.x + keys.x;
+  let axisY = immobile ? 0 : joy.y + keys.y;
   const mag = Math.hypot(axisX, axisY);
   if (mag > 1) {
     axisX /= mag;
     axisY /= mag;
   }
-  if (mag > 0.12) {
+  if (mag > 0.12 && walker.pose !== 'pod') {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
@@ -6304,25 +6810,31 @@ function stepWalker(dt) {
     }
   }
   const feet = walker.pos;
-  const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
-  feet.y = dropTowardFloor(feet.y, inside, dt);
+  if (walker.pose === 'pod' && walker.podIndex >= 0) {
+    const pose = podWorldPose(podRecords[walker.podIndex]);
+    if (pose) feet.set(pose.x, pose.y, pose.z);
+  } else {
+    const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
+    feet.y = dropTowardFloor(feet.y, inside, dt);
+  }
   const pivots = walker.group.userData.pivots;
   if (pivots) {
-    if (mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
-    const swing = mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
+    if (mag > 0.12 && walker.pose !== 'pod') walker.gait = (walker.gait || 0) + dt * 9;
+    const swing = mag > 0.12 && walker.pose !== 'pod' ? Math.sin(walker.gait || 0) * 0.75 : 0;
     pivots.legL.rotation.x = swing;
     pivots.legR.rotation.x = -swing;
     pivots.armL.rotation.x = -swing * 0.85;
     pivots.armR.rotation.x = swing * 0.85;
   }
   if (nuke.carried) placeCarriedNuke();
-  else {
+  else if (walker.pose !== 'pod') {
     resolveNukeBody(feet);
+    resolvePodPush(feet);
     parkNukeIfHover();
     if (nuke.hovering) resolveNukeBody(feet);
   }
   const meteorHere = meteor.stones.find((entry) => entry.building === walker.building);
-  if (meteorHere?.stone) {
+  if (meteorHere?.stone && walker.pose !== 'pod') {
     const dx = feet.x - METEOR_MESH.x;
     const dz = feet.z - METEOR_MESH.z;
     const reach = 0.42 * (meteorHere.stone.scale.x || 1) + 0.15;
@@ -6335,6 +6847,10 @@ function stepWalker(dt) {
   syncHoverItems();
   sampleCarriedItems();
   updateMeteorAndDecipher();
+  const nowWorld = sealNowSeconds();
+  const dtWorld = lastVitalWorldSec == null ? 0 : Math.max(0, Math.min(2, nowWorld - lastVitalWorldSec));
+  lastVitalWorldSec = nowWorld;
+  updateVitalsAndRadiation(dtWorld);
   syncWalkerCamera();
   sampleSealWalker(false);
   if (realMode) refreshStateButtons();

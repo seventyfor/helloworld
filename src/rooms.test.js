@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { keepLargestCorridorMatch, labelCounterparts, overlappingRooms, transferTarget } from './rooms.js';
+import { keepLargestCorridorMatch, labelCounterparts, mapPairedPosition, overlappingRooms, transferTarget } from './rooms.js';
 
 test('each corridor keeps only the region it overlaps the most', () => {
   const { rows } = keepLargestCorridorMatch([
@@ -61,4 +61,17 @@ test('room 2 west and east are separate cells', () => {
     { floor: 1, room: 7 },
   );
   assert.deepEqual(transferTarget(rows, 1, '2右', false), { floor: 1, room: '2右' });
+});
+
+test('paired transfer keeps the relative coordinates inside the matched cell', () => {
+  // Layout coords: room 4 is x 0..5, room 5 is x 5..10 (north strip).
+  const same = mapPairedPosition(2.2, 12.1, 4, 4, 2);
+  assert.ok(same);
+  assert.ok(Math.abs(same.x - 2.2) < 1e-9);
+  assert.ok(Math.abs(same.z - 12.1) < 1e-9);
+  assert.equal(same.y, 5);
+  const shifted = mapPairedPosition(2.5, 12.5, 4, 5, 2);
+  assert.ok(shifted);
+  assert.ok(Math.abs(shifted.x - 7.5) < 1e-9);
+  assert.ok(Math.abs(shifted.z - 12.5) < 1e-9);
 });
