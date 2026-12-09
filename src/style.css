@@ -460,7 +460,8 @@ body.walking #scalebar { bottom: 210px; }
 
 #bindBox,
 #codePad,
-#barrierAimPanel {
+#barrierAimPanel,
+#docViewPanel {
   position: absolute;
   z-index: 9;
   left: 50%;
@@ -474,7 +475,8 @@ body.walking #scalebar { bottom: 210px; }
 }
 
 #bindBox,
-#barrierAimPanel {
+#barrierAimPanel,
+#docViewPanel {
   padding: 14px;
   background: rgba(12, 18, 24, 0.94);
   border: 1px solid rgba(190, 170, 120, 0.55);
@@ -482,11 +484,23 @@ body.walking #scalebar { bottom: 210px; }
 
 #bindBox[hidden],
 #codePad[hidden],
-#barrierAimPanel[hidden] { display: none !important; }
+#barrierAimPanel[hidden],
+#docViewPanel[hidden] { display: none !important; }
 
 #bindBox p,
 #codePad p,
-#barrierAimPanel p { margin: 0 0 8px; }
+#barrierAimPanel p,
+#docViewPanel p { margin: 0 0 8px; }
+
+#docViewScreen {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 8px 0 10px;
+  border-radius: 8px;
+  border: 1px solid #1f5a40;
+  background: #07140f;
+}
 
 #bindList {
   display: flex;

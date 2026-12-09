@@ -214,7 +214,7 @@
             <p id="termDocStatus"></p>
             <canvas id="termDocScreen" width="320" height="200" aria-label="破译成果屏幕"></canvas>
             <p id="termDocNote"></p>
-            <button type="button" id="termUpload" hidden>上传破译成果</button>
+            <button type="button" id="termUpload" hidden>上传背包文档</button>
           </div>
           <form id="termAppNukeView" class="term-panel" hidden>
             <button type="button" class="term-back" data-term-back>← 返回桌面</button>
@@ -226,6 +226,14 @@
             <p id="termNukeNote"></p>
           </form>
         </div>
+      </div>
+      <div id="docViewPanel" hidden>
+        <header class="pack-head">
+          <h2>查看破译文档</h2>
+          <button type="button" id="docViewClose">关闭</button>
+        </header>
+        <canvas id="docViewScreen" width="320" height="200" aria-label="背包破译文档"></canvas>
+        <p id="docViewNote" class="pack-hint">这是背包里的本地文档。到终端「破译成果」上传后，文档会从背包消失并同步到终端网。</p>
       </div>
       <div id="rightStack">
         <div id="sealClock" hidden>
