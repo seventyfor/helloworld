@@ -51,10 +51,18 @@ export function canToggleDoor(id, open, ctx) {
   if (id === '1-3') return { ok: false, message: door13Open(ctx.seconds) ? '1-3 要等零点后才会自动关闭' : '1-3 等陨石下次 08:00:01 的信号才会打开' };
   if (id === '1-5' && open && !ctx.metalOn15) return { ok: false, message: '1-5 悬浮台上没有金属物品，防盗锁已锁上' };
   if (id === '1-6') {
-    if (ctx.used16 && !ctx.open) {
-      return { ok: false, message: ctx.side === 'in' ? '1-6 已锁死，从内侧无法打开' : '1-6 只能开启一次，已经锁死' };
+    // After the 10-minute window, the door is permanently locked on both sides.
+    if (ctx.used16) {
+      return {
+        ok: false,
+        message: ctx.side === 'in' ? '1-6 已锁死，从内侧无法打开' : '1-6 只能开启一次，已经锁死',
+      };
     }
-    if (open && ctx.used16) return { ok: false, message: '1-6 只能开启一次' };
+    if (open && ctx.open16At == null) {
+      return { ok: true, message: '1-6 打开了。十分钟内可再开关；之后会自动关闭并锁死，内侧无法打开', use16: true };
+    }
+    // Still inside the first-open window: allow open/close from either side.
+    return { ok: true, message: open ? '1-6 已打开' : '1-6 已关闭' };
   }
   if (id === '3-2' && open) {
     if (ctx.keyGone || !ctx.holdingKey) return { ok: false, message: '3-2 内外都要钥匙，钥匙用过一次就会消失' };
@@ -65,7 +73,6 @@ export function canToggleDoor(id, open, ctx) {
     const doll = DOLLS.find((item) => item.id === owner);
     return { ok: false, message: `${id} 只认 ${doll.name}，其他人打不开` };
   }
-  if (id === '1-6' && open) return { ok: true, message: '1-6 打开了。十分钟后关闭并锁死，内侧再也打不开', use16: true };
   return { ok: true, message: '' };
 }
 

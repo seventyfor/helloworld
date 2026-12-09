@@ -25,6 +25,9 @@ test('floor doors follow who may open them', () => {
   assert.equal(key.consumeKey, true);
   assert.equal(canToggleDoor('3-2', true, { holdingKey: false, keyGone: true }).ok, false);
   assert.equal(canToggleDoor('1-6', true, { used16: true, open: false, side: 'in' }).message.includes('内侧'), true);
+  assert.equal(canToggleDoor('1-6', true, { used16: false, open16At: null, side: 'in' }).ok, true);
+  assert.equal(canToggleDoor('1-6', false, { used16: false, open16At: 100, open: true, side: 'in' }).ok, true);
+  assert.equal(canToggleDoor('1-6', true, { used16: false, open16At: 100, open: false, side: 'in' }).ok, true);
 });
 
 test('men and Fina have short hair, Cecilia and Echo have long hair', () => {

@@ -1317,15 +1317,22 @@ function setDoorOpen(door, open) {
   return true;
 }
 
+function door16Locked(seconds = sealNowSeconds()) {
+  if (doorState.open16At == null) return false;
+  return seconds - doorState.open16At >= 10 * 60;
+}
+
 function doorContext(door) {
+  const seconds = sealNowSeconds();
   return {
-    seconds: sealNowSeconds(),
+    seconds,
     doll: currentDoll,
     side: walker && walkerCellLabel() === door.id ? 'in' : 'out',
     metalOn15: metalNearPad('1-5'),
     keyGone: doorState.keyGone,
     holdingKey: !!keyItem.carried && !doorState.keyGone,
-    used16: doorState.used16 || doorState.open16At != null,
+    // 1-6 only counts as permanently used/locked after the 10-minute window.
+    used16: doorState.used16 || door16Locked(seconds),
     open: door.open,
     open16At: doorState.open16At,
     open32At: doorState.open32At,
@@ -1370,7 +1377,7 @@ function tryPlayerDoor(door) {
     return;
   }
   if (decision.consumeKey) consumeKey();
-  if (decision.use16) doorState.open16At = sealNowSeconds();
+  if (decision.use16 && doorState.open16At == null) doorState.open16At = sealNowSeconds();
   if (door.id === '3-2' && decision.consumeKey) doorState.open32At = sealNowSeconds();
   setDoorOpen(door, !door.open);
   setStatus(decision.message || `${door.id} 房门已${door.open ? '打开' : '关闭'}`);
@@ -1379,6 +1386,7 @@ function tryPlayerDoor(door) {
 function applyDoorPolicy() {
   if (!reality) return;
   const seconds = sealNowSeconds();
+  if (door16Locked(seconds)) doorState.used16 = true;
   doorState.forcing = true;
   for (const door of reality.doors) {
     if (seal.phase && door.building?.kind === 'anchor') continue;
@@ -1954,15 +1962,33 @@ function pickPointer(event) {
   // Held barrier sits on the camera; prefer it over distant room clutter.
   const heldBarrierHit = hits.find((h) => h.object.userData.type === 'held-barrier' && h.distance <= 0.8);
   if (heldBarrierHit) chosen = heldBarrierHit;
-  // Near-click film recover: prefer the black membrane when the player is close to its surface.
-  const filmHit = hits.find((h) => h.object.userData.type === 'barrier-film' && h.distance <= 1.35);
-  if (!heldBarrierHit && filmHit && (!chosen || chosen.distance >= filmHit.distance - 0.05)) {
-    chosen = filmHit;
+  // Near-click film recover: only steal the click when the player is actually near the film surface.
+  // Otherwise a large nuke wrap would block door clicks inside 1-6.
+  let filmChosen = false;
+  if (!heldBarrierHit && walker) {
+    const filmHit = hits.find((h) => h.object.userData.type === 'barrier-film');
+    if (filmHit) {
+      const barrier = filmHit.object.userData.barrier;
+      if (barrier?.film && barrier.form === 'film') {
+        const center = new THREE.Vector3();
+        barrier.film.getWorldPosition(center);
+        const hand = new THREE.Vector3(
+          walker.pos.x,
+          walker.pos.y + 0.9,
+          walker.pos.z,
+        ).applyMatrix4(walker.building.root.matrixWorld);
+        const nearSurface = Math.abs(hand.distanceTo(center) - barrier.radius) <= 0.45;
+        if (nearSurface && (!chosen || filmHit.distance <= (chosen.distance || 0) + 0.12)) {
+          chosen = filmHit;
+          filmChosen = true;
+        }
+      }
+    }
   }
   // Terminals are fixtures, not room clutter. Prefer a nearby terminal even if the
   // room ray exits a little early after a teleport or when standing by the wall.
   const termHit = hits.find((h) => h.object.userData.type === 'terminal' && h.distance <= 3.4);
-  if (!heldBarrierHit && !filmHit && termHit && (!chosen || chosen.object.userData.type !== 'terminal')) {
+  if (!heldBarrierHit && !filmChosen && termHit && (!chosen || chosen.object.userData.type !== 'terminal')) {
     if (!chosen || termHit.distance <= (chosen.distance || 0) + 0.55) chosen = termHit;
   }
   if (event.shiftKey && anchor) {
@@ -3724,8 +3750,25 @@ function makeBarrierRecord() {
 }
 
 function showBarrierForm(barrier) {
-  barrier.mesh.visible = barrier.form === 'ball' && !barrier.carried;
+  const showBall = barrier.form === 'ball' && !barrier.carried;
+  barrier.mesh.visible = showBall;
   barrier.film.visible = barrier.form === 'film';
+  // Barrier balls may be created off-tree (e.g. the nuke wrap). Force child
+  // visibility here so a recovered ball is actually visible in real mode.
+  barrier.mesh.traverse((obj) => {
+    if (!obj.isMesh) return;
+    if (obj.userData?.type === 'barrier') {
+      obj.visible = showBall;
+      return;
+    }
+    if (obj.userData?.kind === 'solid') {
+      obj.visible = showBall && !!realMode;
+      return;
+    }
+    if (obj.userData?.kind === 'wire') {
+      obj.visible = showBall && !realMode;
+    }
+  });
 }
 
 function coatHost(barrier, host, quiet) {
@@ -3923,13 +3966,16 @@ function recoverBarrier(barrier) {
   const hand = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z).applyMatrix4(walker.building.root.matrixWorld);
   const dist = hand.distanceTo(center);
   // Close-range click only. Do not auto-peel when walking through the film.
-  if (Math.abs(dist - barrier.radius) > 0.35) {
+  if (Math.abs(dist - barrier.radius) > 0.45) {
     setStatus('要走近并点到黑膜表面，屏障才会收回成小球');
     return;
   }
   const hostId = barrier.host;
   const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
   const forward = lookLocal(walker.yaw, 0);
+  const dropX = walker.pos.x + forward.x * 0.55;
+  const dropZ = walker.pos.z + forward.z * 0.55;
+  const dropY = floor * FLOOR_H + 0.08;
   barrier.form = 'ball';
   barrier.host = null;
   barrier.trapped = false;
@@ -3937,24 +3983,25 @@ function recoverBarrier(barrier) {
   barrier.radius = 0.06;
   barrier.film.visible = false;
   if (barrier.film.parent) barrier.film.parent.remove(barrier.film);
+  // Detach ball mesh from whatever host it was parked on, then place on the floor.
+  if (barrier.mesh.parent) barrier.mesh.parent.remove(barrier.mesh);
   walker.building.floorGroups[floor].add(barrier.mesh);
-  barrier.mesh.position.set(
-    walker.pos.x + forward.x * 0.55,
-    floor * FLOOR_H + 0.08,
-    walker.pos.z + forward.z * 0.55,
-  );
+  barrier.mesh.position.set(dropX, dropY, dropZ);
+  barrier.mesh.scale.set(1, 1, 1);
   showBarrierForm(barrier);
   for (const inner of barriers) {
     if (!inner.trapped || inner.host !== hostId) continue;
     inner.trapped = false;
     inner.host = null;
     inner.carried = false;
+    if (inner.mesh.parent) inner.mesh.parent.remove(inner.mesh);
     walker.building.floorGroups[floor].add(inner.mesh);
     inner.mesh.position.set(
       walker.pos.x + forward.x * 0.85,
       floor * FLOOR_H + 0.08,
       walker.pos.z + forward.z * 0.85,
     );
+    inner.mesh.scale.set(1, 1, 1);
     showBarrierForm(inner);
   }
   sampleBarriers();
