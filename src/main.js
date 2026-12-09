@@ -23,6 +23,10 @@ import {
   meteorStoneGeometry, nukeContact, strongRadiation,
 } from './worldprops.js';
 import {
+  buildMatchDeck, ensureHourCodes, flipMatchCard, matchLevelById, resolveMatchPair,
+  rewardSecondsForLevel,
+} from './match.js';
+import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
@@ -3475,7 +3479,15 @@ const section = {
 };
 const SOLID_NAME = { seal: '印章', key: '钥匙', pot: '透析壶', nuke: '核弹' };
 const docItem = { carried: false, held: null, heldMesh: null };
-const docNet = { draft: false, uploaded: false, recordSeconds: 0 };
+const docNet = { draft: false, uploaded: false, recordSeconds: 0, codes: [], uploadedCodes: [] };
+const matchGame = {
+  open: false,
+  size: 0,
+  levelId: null,
+  cards: [],
+  lock: false,
+  resolveTimer: 0,
+};
 const terminalRecords = [];
 let activeTerminal = null;
 let heldBarrier = null;
@@ -3679,6 +3691,8 @@ initItemSolids();
 docNet.uploaded = false;
 docNet.draft = false;
 docNet.recordSeconds = 0;
+docNet.codes = [];
+docNet.uploadedCodes = [];
 
 function makeNukeModel(forWorld) {
   const group = new THREE.Group();
@@ -4147,7 +4161,7 @@ function playerShielded() {
   });
 }
 
-function paintTerminalRecord(canvas, seconds, synced) {
+function paintTerminalRecord(canvas, seconds, synced, codes = []) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#07140f';
@@ -4166,10 +4180,11 @@ function paintTerminalRecord(canvas, seconds, synced) {
     return;
   }
   ctx.fillStyle = '#8fd9b0';
-  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 18, 88);
+  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 18, 78);
+  ctx.fillText(`整点成果  ${codes.length} 串`, 18, 108);
 }
 
-function paintPaperDoc(canvas, seconds) {
+function paintPaperDoc(canvas, seconds, codes = []) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#f7efd8';
@@ -4182,6 +4197,23 @@ function paintPaperDoc(canvas, seconds) {
   ctx.font = '16px "Songti SC", "SimSun", serif';
   ctx.fillStyle = '#3d2a14';
   ctx.fillText(`累计破译时长：${formatDuration(seconds)}`, 24, 88);
+  ctx.fillText(`整点成果：${codes.length} 串`, 24, 118);
+}
+
+function fillHexCodes(el, codes) {
+  if (!el) return;
+  if (!codes?.length) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = codes.map((code, i) => `${i + 1}. ${code}`).join('\n');
+}
+
+function syncDecipherCodes() {
+  docNet.codes = ensureHourCodes(docNet.codes, meteor.progress);
+  return docNet.codes;
 }
 
 function setTerminalView(view) {
@@ -4225,14 +4257,15 @@ function refreshTerminalUpload() {
       : `等待上传 · 本地累计 ${formatDuration(meteor.progress)}`;
   }
   if (note) {
+    const n = syncDecipherCodes().length;
     if (docNet.uploaded) {
-      note.textContent = '记录已同步。若背包里还有新的纸质文档，可再次上传覆盖同步。';
+      note.textContent = `终端网已有 ${docNet.uploadedCodes.length} 串成果。背包若有新文档可再上传覆盖。`;
     } else if (hasPackDoc && docNet.draft) {
-      note.textContent = '检测到背包里的破译文档。点下方按钮上传后，文档会从背包消失，所有终端才能查看记录。';
+      note.textContent = `检测到背包破译文档（本地 ${n} 串整点成果）。上传后文档消失，全网可查看。`;
     } else if (docNet.draft) {
       note.textContent = '有待上传草稿，但背包里没有文档。请先把纸质文档放进背包。';
     } else if (meteor.progress > 0) {
-      note.textContent = '请先终止破译，让纸质文档进入背包，再到这里上传。';
+      note.textContent = '请先结束破译，让纸质文档进入背包，再到这里上传。';
     } else {
       note.textContent = '还没有可上传的破译文档。';
     }
@@ -4245,17 +4278,26 @@ function refreshTerminalUpload() {
 
 function refreshTerminalView() {
   const screen = document.getElementById('termDocScreen');
-  if (docNet.uploaded) docNet.recordSeconds = meteor.progress;
+  const codesEl = document.getElementById('termDocCodes');
+  if (docNet.uploaded) {
+    docNet.recordSeconds = meteor.progress;
+    syncDecipherCodes();
+  }
   const synced = !!docNet.uploaded;
   const seconds = synced ? meteor.progress : 0;
-  paintTerminalRecord(screen, seconds, synced);
+  const codes = synced ? (docNet.uploadedCodes.length ? docNet.uploadedCodes : docNet.codes) : [];
+  paintTerminalRecord(screen, seconds, synced, codes);
+  fillHexCodes(codesEl, codes);
 }
 
 function openDocView() {
   const panel = document.getElementById('docViewPanel');
   const screen = document.getElementById('docViewScreen');
+  const codesEl = document.getElementById('docViewCodes');
   if (!panel) return;
-  paintPaperDoc(screen, meteor.progress);
+  syncDecipherCodes();
+  paintPaperDoc(screen, meteor.progress, docNet.codes);
+  fillHexCodes(codesEl, docNet.codes);
   setPackOpen(false);
   panel.hidden = false;
   panel.style.display = '';
@@ -4284,19 +4326,21 @@ function uploadDecipherDoc() {
     refreshTerminalUpload();
     return false;
   }
-  if (!docNet.draft && meteor.progress <= 0) {
+  if (!docNet.draft && meteor.progress <= 0 && !docNet.codes.length) {
     setStatus('没有可上传的破译内容');
     refreshTerminalUpload();
     return false;
   }
+  syncDecipherCodes();
   docNet.draft = false;
   docNet.uploaded = true;
   docNet.recordSeconds = meteor.progress;
+  docNet.uploadedCodes = docNet.codes.slice();
   removeFromBackpack(docSlot);
   closeDocView();
   refreshTerminalUpload();
   refreshTerminalView();
-  setStatus('已上传背包文档。纸质文档已消失，所有终端可同步查看破译总时长');
+  setStatus(`已上传背包文档。纸质文档已消失，终端网同步 ${docNet.uploadedCodes.length} 串整点成果`);
   return true;
 }
 
@@ -5217,10 +5261,12 @@ function updateMeteorAndDecipher() {
   const step = decipherTick(meteor.progress, watching, now, meteor.last);
   meteor.progress = step.progress;
   meteor.last = step.last;
+  if (meteor.active || meteor.progress > 0) syncDecipherCodes();
   const label = document.getElementById('decipherTime');
   if (label) {
+    const hours = Math.floor(meteor.progress / 3600);
     label.textContent = meteor.active
-      ? `破译中 ${formatDuration(meteor.progress)}${watching ? '' : '（视线离开）'}`
+      ? `破译中 ${formatDuration(meteor.progress)} · ${hours} 串${watching ? '' : '（视线离开）'}`
       : '';
   }
   if (!document.getElementById('codePad')?.hidden) {
@@ -5791,6 +5837,7 @@ function exitWalker(silent) {
   setPackOpen(false);
   cancelBarrierAim();
   closeDocView();
+  if (matchGame.open || meteor.active) stopDecipherSession('已退出平视，破译结束');
   closeFlashMap();
   const button = document.getElementById('observerMode');
   if (button) {
@@ -6013,6 +6060,11 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'Escape' && !document.getElementById('docViewPanel')?.hidden) {
     onDocViewClose();
+    event.preventDefault();
+    return;
+  }
+  if (event.code === 'Escape' && matchGame.open) {
+    stopDecipherSession();
     event.preventDefault();
     return;
   }
@@ -6457,37 +6509,205 @@ document.getElementById('clockSkip').addEventListener('click', (event) => {
   skipSealMinutes(mins);
   setStatus(`时间已快进 ${mins} 分钟，现在 ${formatClock(sealNowSeconds())}`);
 });
+function setMatchStatus(text) {
+  const el = document.getElementById('matchStatus');
+  if (el) el.textContent = text || '';
+}
+
+function clearMatchResolveTimer() {
+  if (matchGame.resolveTimer) {
+    clearTimeout(matchGame.resolveTimer);
+    matchGame.resolveTimer = 0;
+  }
+}
+
+function closeMatchPanel() {
+  clearMatchResolveTimer();
+  matchGame.open = false;
+  matchGame.lock = false;
+  matchGame.cards = [];
+  matchGame.size = 0;
+  matchGame.levelId = null;
+  const panel = document.getElementById('matchPanel');
+  const board = document.getElementById('matchBoard');
+  const levels = document.getElementById('matchLevels');
+  const again = document.getElementById('matchAgain');
+  if (panel) {
+    panel.hidden = true;
+    panel.style.display = 'none';
+  }
+  if (board) {
+    board.hidden = true;
+    board.innerHTML = '';
+  }
+  if (levels) levels.hidden = false;
+  if (again) again.hidden = true;
+  setMatchStatus('');
+}
+
+function renderMatchBoard() {
+  const board = document.getElementById('matchBoard');
+  if (!board) return;
+  board.hidden = false;
+  board.className = `match-board size-${matchGame.size}`;
+  board.innerHTML = '';
+  matchGame.cards.forEach((card, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'match-tile';
+    if (card.flipped || card.matched) btn.classList.add(card.matched ? 'is-matched' : 'is-flipped');
+    btn.textContent = (card.flipped || card.matched) ? card.animal : '◈';
+    btn.disabled = !!card.matched || matchGame.lock;
+    btn.dataset.matchIndex = String(index);
+    board.appendChild(btn);
+  });
+}
+
+function showMatchLevelSelect() {
+  const board = document.getElementById('matchBoard');
+  const levels = document.getElementById('matchLevels');
+  const again = document.getElementById('matchAgain');
+  if (board) {
+    board.hidden = true;
+    board.innerHTML = '';
+  }
+  if (levels) levels.hidden = false;
+  if (again) again.hidden = true;
+  matchGame.cards = [];
+  matchGame.size = 0;
+  matchGame.levelId = null;
+  matchGame.lock = false;
+  clearMatchResolveTimer();
+  setMatchStatus(`当前累计 ${formatDuration(meteor.progress)} · 整点成果 ${syncDecipherCodes().length} 串`);
+}
+
+function openMatchPanel() {
+  const panel = document.getElementById('matchPanel');
+  if (!panel) return;
+  matchGame.open = true;
+  panel.hidden = false;
+  panel.style.display = '';
+  showMatchLevelSelect();
+}
+
+function startMatchLevel(levelId) {
+  const level = matchLevelById(levelId);
+  clearMatchResolveTimer();
+  matchGame.levelId = level.id;
+  matchGame.size = level.size;
+  matchGame.cards = buildMatchDeck(level.size);
+  matchGame.lock = false;
+  const levels = document.getElementById('matchLevels');
+  const again = document.getElementById('matchAgain');
+  if (levels) levels.hidden = true;
+  if (again) again.hidden = true;
+  renderMatchBoard();
+  setMatchStatus(`${level.label} ${level.size}×${level.size} · 通关加速 ${level.rewardMin} 分钟`);
+}
+
+function finishMatchLevel() {
+  const level = matchLevelById(matchGame.levelId);
+  const gain = rewardSecondsForLevel(level.id);
+  meteor.progress += gain;
+  const codes = syncDecipherCodes();
+  const again = document.getElementById('matchAgain');
+  if (again) again.hidden = false;
+  matchGame.lock = true;
+  renderMatchBoard();
+  setMatchStatus(`通关！+${level.rewardMin} 分钟 → ${formatDuration(meteor.progress)} · 成果 ${codes.length} 串`);
+  setStatus(`消消乐通关，破译加速 ${level.rewardMin} 分钟。当前 ${formatDuration(meteor.progress)}`);
+  if (decipherReady(meteor.progress)) {
+    setStatus(`破译已超过四小时。当前成果 ${codes.length} 串，可结束破译后上传`);
+  }
+}
+
+function onMatchTile(index) {
+  if (!matchGame.open || matchGame.lock) return;
+  const flipped = flipMatchCard(matchGame.cards, index);
+  if (!flipped.changed) return;
+  matchGame.cards = flipped.cards;
+  renderMatchBoard();
+  if (flipped.opened.length < 2) return;
+  matchGame.lock = true;
+  renderMatchBoard();
+  clearMatchResolveTimer();
+  matchGame.resolveTimer = setTimeout(() => {
+    const resolved = resolveMatchPair(matchGame.cards);
+    matchGame.cards = resolved.cards;
+    matchGame.lock = false;
+    matchGame.resolveTimer = 0;
+    renderMatchBoard();
+    if (resolved.cleared) finishMatchLevel();
+    else if (resolved.matched) setMatchStatus('配对成功，继续翻牌');
+    else setMatchStatus('不一样，已盖回');
+  }, resolvedDelayMs());
+}
+
+function resolvedDelayMs() {
+  return 480;
+}
+
+function stopDecipherSession(message) {
+  closeMatchPanel();
+  meteor.active = false;
+  meteor.last = null;
+  const button = document.getElementById('decipherSkill');
+  if (button) button.textContent = '破译陨石';
+  syncDecipherCodes();
+  if (meteor.progress > 0 || docNet.codes.length) {
+    docNet.draft = true;
+    if (findPackSlot('doc') >= 0) {
+      setItemCarried('doc', true);
+      setStatus(message || `破译已结束（${formatDuration(meteor.progress)}，${docNet.codes.length} 串）。可到终端上传或从背包查看`);
+    } else if (canPack('doc')) {
+      addToBackpack({ type: 'doc' });
+      setStatus(message || `破译已结束，文档已放入背包（${formatDuration(meteor.progress)}，${docNet.codes.length} 串）。可到终端上传`);
+    } else {
+      docItem.carried = false;
+      setStatus(message || `破译已结束（${formatDuration(meteor.progress)}）。背包满了，腾出空位后再拿文档去上传`);
+    }
+  } else {
+    setStatus(message || '破译已结束');
+  }
+}
+
 function toggleDecipher() {
   if (!walker) return;
   ensureSealClock();
-  const button = document.getElementById('decipherSkill');
-  if (meteor.active) {
-    meteor.active = false;
-    meteor.last = null;
-    if (button) button.textContent = '破译陨石';
-    if (meteor.progress > 0) {
-      docNet.draft = true;
-      if (findPackSlot('doc') < 0 && canPack('doc')) {
-        addToBackpack({ type: 'doc' });
-        setStatus(`破译已终止，文档已放入背包（${formatDuration(meteor.progress)}）。可到终端上传，或从背包查看`);
-      } else {
-        docItem.carried = false;
-        setStatus(`破译已终止，累计 ${formatDuration(meteor.progress)}。背包满了，腾出空位后再拿起文档，到终端「上传文档」同步`);
-      }
-    } else setStatus('破译已终止');
+  if (meteor.active || matchGame.open) {
+    stopDecipherSession();
     return;
   }
   if (!meteorInSight()) {
     setStatus('要先看到陨石表面，才能使用破译技能');
     return;
   }
+  closeDocView();
+  setPackOpen(false);
   meteor.active = true;
   meteor.last = null;
+  const button = document.getElementById('decipherSkill');
   if (button) button.textContent = '终止破译';
-  setStatus('开始破译。持续看到陨石才累计时间，视线离开会暂停');
+  openMatchPanel();
+  setStatus('破译消消乐已打开。选择难度翻牌加速；也可继续看陨石自然累计时间');
 }
 
 document.getElementById('decipherSkill').addEventListener('click', toggleDecipher);
+document.getElementById('matchExit').addEventListener('click', () => stopDecipherSession());
+document.getElementById('matchAgain').addEventListener('click', () => showMatchLevelSelect());
+document.getElementById('matchLevels').addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-match-level]');
+  if (!btn) return;
+  startMatchLevel(btn.dataset.matchLevel);
+});
+document.getElementById('matchBoard').addEventListener('click', (event) => {
+  const tile = event.target.closest('[data-match-index]');
+  if (!tile) return;
+  onMatchTile(Number(tile.dataset.matchIndex));
+});
+document.getElementById('matchPanel').addEventListener('pointerdown', (event) => {
+  event.stopPropagation();
+});
 document.getElementById('dollBar').addEventListener('click', (event) => {
   const btn = event.target.closest('[data-doll]');
   if (!btn) return;
