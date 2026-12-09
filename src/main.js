@@ -7703,6 +7703,12 @@ function toggleHudMenu(menuId, btnId) {
   document.getElementById(btnId)?.classList.toggle('is-open', willOpen);
 }
 
+function dollMenuIcon(doll) {
+  // Cecilia / Echo / Fina use a female glyph; the others stay masculine.
+  if (doll.id === 'cecilia' || doll.id === 'echo' || doll.id === 'fina') return '👩';
+  return '🧍';
+}
+
 function refreshCharMenu() {
   const list = document.getElementById('charMenuList');
   if (!list) return;
@@ -7712,7 +7718,7 @@ function refreshCharMenu() {
     btn.type = 'button';
     btn.dataset.doll = doll.id;
     btn.classList.toggle('active', doll.id === currentDoll);
-    btn.innerHTML = `<span class="hud-item-icon">🧍</span>${doll.name}　${doll.room}`;
+    btn.innerHTML = `<span class="hud-item-icon">${dollMenuIcon(doll)}</span>${doll.name}　${doll.room}`;
     list.appendChild(btn);
   }
 }
