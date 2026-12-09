@@ -3628,6 +3628,10 @@ const nuke = {
   lights: [],
   timer: 0,
   ctx: null,
+  sirenOn: false,
+  sirenTimer: 0,
+  sirenOsc: null,
+  sirenGain: null,
   group: null,
   carried: false,
   shellCarried: false,
@@ -4063,21 +4067,25 @@ function updateVitalsAndRadiation(dtWorld) {
 
   // Armed nuke cooks in any radiation zone for 60s, then detonates.
   if (nuke.armed && !nuke.exploded && walker.building === reality) {
-    const nukePos = nuke.group && !nuke.shellCarried
-      ? nuke.group.position
-      : (nuke.core && !nuke.carried && !nuke.seated ? nuke.core.position : null);
-    const packNuke = findPackSlot('nuke') >= 0 || findPackSlot('shell') >= 0;
-    let exposed = false;
-    if (packNuke && walker) {
-      exposed = !!radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, true);
-    } else if (nukePos) {
-      exposed = !!radiationZone(mx(nukePos.x), nukePos.z, nukePos.y, true);
-    }
-    const filmOnNuke = barriers.some((b) => b.form === 'film' && b.host === 'nuke-shell');
-    const tick = nukeRadTick(true, exposed && !filmOnNuke, nuke.radSeconds || 0, dtWorld);
+    const exposed = armedNukeInRadiation();
+    const tick = nukeRadTick(true, exposed, nuke.radSeconds || 0, dtWorld);
     nuke.radSeconds = tick.seconds;
     if (tick.blast) detonateNuke();
   }
+}
+
+function armedNukeInRadiation() {
+  if (!nuke.armed || nuke.exploded || !meteorRadiating()) return false;
+  if (barriers.some((b) => b.form === 'film' && b.host === 'nuke-shell')) return false;
+  const packNuke = findPackSlot('nuke') >= 0 || findPackSlot('shell') >= 0;
+  if (packNuke && walker) {
+    return !!radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, true);
+  }
+  const nukePos = nuke.group && !nuke.shellCarried
+    ? nuke.group.position
+    : (nuke.core && !nuke.carried && !nuke.seated ? nuke.core.position : null);
+  if (!nukePos) return false;
+  return !!radiationZone(mx(nukePos.x), nukePos.z, nukePos.y, true);
 }
 
 function detonateNuke() {
@@ -4085,6 +4093,7 @@ function detonateNuke() {
   nuke.exploded = true;
   nuke.armed = false;
   nuke.radSeconds = 0;
+  stopNukeSiren();
   // Remove from backpack.
   for (let i = backpack.slots.length - 1; i >= 0; i -= 1) {
     const entry = backpack.slots[i];
@@ -5192,8 +5201,11 @@ function submitNukeCode() {
       lamp.material.emissive.set(0x1fa85a);
     }
     const note = document.getElementById('termNukeNote');
-    if (note) note.textContent = '密钥正确，核弹已激活。';
-    setStatus('密钥正确，核弹已激活');
+    if (note) note.textContent = '密钥正确，核弹已激活。若进入辐射区将拉响全建筑防空警报。';
+    setStatus(armedNukeInRadiation()
+      ? '密钥正确，核弹已激活，且正处于辐射区：防空警报已拉响'
+      : '密钥正确，核弹已激活');
+    updateNukeSiren();
     return;
   }
   const note = document.getElementById('termNukeNote');
@@ -5246,6 +5258,65 @@ function updateNukeBroadcast() {
   const hear = !!(door && !door.open && inside);
   if (hear && !nuke.timer) playNukeBroadcast();
   if (!hear && nuke.timer) stopNukeBroadcast();
+}
+
+function stopNukeSiren() {
+  nuke.sirenOn = false;
+  if (nuke.sirenTimer) clearTimeout(nuke.sirenTimer);
+  nuke.sirenTimer = 0;
+  if (nuke.sirenOsc) {
+    try {
+      const ctx = nuke.ctx;
+      const now = ctx ? ctx.currentTime : 0;
+      if (nuke.sirenGain && ctx) {
+        nuke.sirenGain.gain.cancelScheduledValues(now);
+        nuke.sirenGain.gain.setValueAtTime(Math.max(0.0001, nuke.sirenGain.gain.value || 0.0001), now);
+        nuke.sirenGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      }
+      nuke.sirenOsc.stop(now + 0.14);
+    } catch (_) {
+      /* already stopped */
+    }
+  }
+  nuke.sirenOsc = null;
+  nuke.sirenGain = null;
+}
+
+function scheduleNukeSirenSweep() {
+  if (!nuke.sirenOn || !nuke.sirenOsc || !nuke.ctx) return;
+  const ctx = nuke.ctx;
+  const t = ctx.currentTime;
+  const osc = nuke.sirenOsc;
+  osc.frequency.cancelScheduledValues(t);
+  osc.frequency.setValueAtTime(620, t);
+  osc.frequency.linearRampToValueAtTime(980, t + 1.35);
+  osc.frequency.linearRampToValueAtTime(620, t + 2.7);
+  nuke.sirenTimer = setTimeout(scheduleNukeSirenSweep, 2700);
+}
+
+function startNukeSiren() {
+  if (nuke.sirenOn) return;
+  const ctx = audioCtx();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sawtooth';
+  gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.045, ctx.currentTime + 0.2);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  nuke.sirenOn = true;
+  nuke.sirenOsc = osc;
+  nuke.sirenGain = gain;
+  scheduleNukeSirenSweep();
+  setStatus('防空警报：激活的核弹正处于辐射区，全建筑持续示警');
+}
+
+function updateNukeSiren() {
+  // Armed nuke under radiation → air-raid siren fills the whole reality building.
+  const hear = !!(walker?.building === reality && armedNukeInRadiation());
+  if (hear) startNukeSiren();
+  else if (nuke.sirenOn) stopNukeSiren();
 }
 
 function shiftBoundItems(toKind) {
@@ -6158,6 +6229,7 @@ function updateSealHud() {
   placeReplayItems();
   applyAnnihilation();
   updateNukeBroadcast();
+  updateNukeSiren();
   if (!on) return;
   ensureSealClock();
   const now = sealNowSeconds();
