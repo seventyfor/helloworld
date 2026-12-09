@@ -2446,34 +2446,31 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   group.add(warn);
   group.userData.warn = warn;
   // Horizontal HP bar above the head, rounded on both ends.
+  // Dark track + bright green fill so depletion is obvious.
   const hpW = 0.30;
   const hpH = 0.048;
   const hpD = 0.048;
+  const fillW = hpW - 0.024;
   const healthRoot = new THREE.Group();
   healthRoot.position.set(0, 1.18, 0);
   healthRoot.userData.healthBar = true;
   const healthBg = new THREE.Mesh(
     new RoundedBoxGeometry(hpW, hpH, hpD, 3, hpH * 0.48),
-    new THREE.MeshBasicMaterial({ color: 0x14351f }),
+    new THREE.MeshBasicMaterial({ color: 0x1a1e22 }),
   );
   healthBg.raycast = () => {};
   healthBg.userData.healthBar = true;
   healthRoot.add(healthBg);
-  const fillPivot = new THREE.Group();
-  fillPivot.position.set(-hpW * 0.5 + 0.012, 0, 0);
-  const fillW = hpW - 0.024;
   const healthFill = new THREE.Mesh(
     new RoundedBoxGeometry(fillW, hpH - 0.014, hpD - 0.014, 3, (hpH - 0.014) * 0.48),
     new THREE.MeshBasicMaterial({ color: 0x3dff7a }),
   );
-  healthFill.position.set(fillW * 0.5, 0, 0);
+  healthFill.position.set(0, 0, 0.001);
   healthFill.raycast = () => {};
   healthFill.userData.healthBar = true;
-  fillPivot.add(healthFill);
-  healthRoot.add(fillPivot);
+  healthRoot.add(healthFill);
   group.add(healthRoot);
   group.userData.healthFill = healthFill;
-  group.userData.healthFillPivot = fillPivot;
   group.userData.healthBg = healthBg;
   group.userData.healthRoot = healthRoot;
   group.userData.healthFillWidth = fillW;
@@ -3956,6 +3953,10 @@ function exitSleepPod(message) {
 
 function deliverDyingToOwnPod() {
   if (!walker || walker.building !== reality) return;
+  const vitals = vitalsOf();
+  vitals.health = 0;
+  vitals.dying = true;
+  syncHealthBar();
   if (walker.podIndex >= 0) return;
   const index = ownPodIndex();
   const pod = podRecords[index];
@@ -3972,7 +3973,8 @@ function deliverDyingToOwnPod() {
   walker.pose = 'stand';
   walker.eye = EYE_HEIGHT;
   setWalkerView('first');
-  setStatus('濒死：已到自己的休眠仓旁。点仓内躺入并关上仓盖，修复 8 小时');
+  syncHealthBar();
+  setStatus('濒死：血量已归零，已到自己的休眠仓旁。点仓内躺入并关上仓盖，修复 8 小时');
 }
 
 function meteorRadiating() {
@@ -3990,16 +3992,26 @@ function podSealedForWalker() {
 function syncHealthBar() {
   const data = walker?.group?.userData;
   const fill = data?.healthFill;
-  const pivot = data?.healthFillPivot;
-  if (!fill || !pivot) return;
+  const bg = data?.healthBg;
+  const fillW = data?.healthFillWidth || 0.276;
+  if (!fill) return;
   const vitals = vitalsOf();
-  const h = Math.max(0.001, Math.min(1, vitals.health));
-  pivot.scale.set(h, 1, 1);
-  pivot.updateMatrix();
-  fill.updateMatrix();
-  // Stay green; only darken when nearly empty / dying.
-  fill.material.color.set(vitals.health > 0.12 ? 0x3dff7a : 0x2fbf5a);
+  const health = vitals.dying ? 0 : Math.max(0, Math.min(1, vitals.health));
+  if (health <= 0.0005) {
+    fill.visible = false;
+    fill.scale.set(1, 1, 1);
+    fill.position.x = 0;
+    if (bg) bg.material.color.set(0x3a1518);
+  } else {
+    fill.visible = true;
+    // Geometry is centered; scale on X and shift so it stays left-aligned.
+    fill.scale.set(health, 1, 1);
+    fill.position.x = (health - 1) * fillW * 0.5;
+    fill.material.color.set(0x3dff7a);
+    if (bg) bg.material.color.set(0x1a1e22);
+  }
   fill.material.needsUpdate = true;
+  if (bg) bg.material.needsUpdate = true;
 }
 
 function updateVitalsAndRadiation(dtWorld) {
