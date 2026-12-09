@@ -3077,7 +3077,8 @@ function placeWorldProps() {
   reality.floorGroups[1].add(pot);
   potItem.mesh = pot;
 
-  for (let floor = 0; floor < FLOORS; floor += 1) {
+  // Terminals are only on floors 2 and 3. Floor 1 has none.
+  for (const floor of [1, 2]) {
     for (const cell of cells()) {
       if (typeof cell.id === 'string' && ['I', 'II', 'III', 'IV'].includes(cell.id)) continue;
       const cx = (mx(cell.x0) + mx(cell.x1)) / 2;
@@ -3473,7 +3474,7 @@ function uploadDecipherDoc() {
   syncHeldDoc(!!(realMode && walker));
   syncTerminalScreens();
   refreshTerminalPad();
-  setStatus('破译文档已上传到终端网。一至三楼任一房间的终端都能查看');
+  setStatus('破译文档已上传到终端网。二楼或三楼任一房间的终端都能查看');
   return true;
 }
 
@@ -5499,7 +5500,7 @@ function toggleDecipher() {
     if (meteor.progress > 0) {
       docNet.draft = true;
       docItem.carried = true;
-      setStatus(`破译已终止，累计 ${formatDuration(meteor.progress)}。点任一楼层任一台终端上传，之后到处都能查看`);
+      setStatus(`破译已终止，累计 ${formatDuration(meteor.progress)}。到二楼或三楼任一台终端上传，之后这些终端都能查看`);
     } else setStatus('破译已终止');
     return;
   }
