@@ -527,20 +527,6 @@ body.walking #scalebar { bottom: 210px; }
   color: #f3e2c0;
 }
 
-.paper-head button,
-.paper-close,
-.paper-close-btn {
-  position: relative;
-  z-index: 2;
-  min-height: 36px;
-  padding: 4px 14px;
-  background: #6b4a2a;
-  border: 1px solid #a07848;
-  color: #fff4e0;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
 .paper-sheet {
   padding: 10px;
   border-radius: 4px;
@@ -562,9 +548,34 @@ body.walking #scalebar { bottom: 210px; }
   pointer-events: none;
 }
 
-.paper-close {
-  width: 100%;
-  margin-top: 10px;
+.paper-footer,
+.term-panel-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.paper-close-btn,
+.term-back-corner {
+  position: relative;
+  z-index: 2;
+  min-width: 88px;
+  min-height: 36px;
+  padding: 4px 14px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.paper-close-btn {
+  background: #6b4a2a;
+  border: 1px solid #a07848;
+  color: #fff4e0;
+}
+
+.term-back-corner {
+  background: #1f4a36;
+  border: 1px solid rgba(90, 180, 140, 0.55);
+  color: #d8ffe8;
 }
 
 .term-panel-actions {
@@ -794,7 +805,6 @@ body.walking #scalebar { bottom: 210px; }
   color: #9fe7c0;
 }
 
-#termDocStatus,
 #termUploadStatus {
   color: #8fd9b0 !important;
   font-size: 12px;
@@ -804,7 +814,7 @@ body.walking #scalebar { bottom: 210px; }
   display: block;
   width: 100%;
   height: auto;
-  margin: 0 0 8px;
+  margin: 0;
   border-radius: 6px;
   border: 1px solid #1f5a40;
   background: #07140f;
@@ -812,12 +822,20 @@ body.walking #scalebar { bottom: 210px; }
   image-rendering: pixelated;
 }
 
-#termDocNote,
 #termUploadNote,
 #termNukeNote {
   margin: 0 0 8px !important;
   font-size: 12px;
   color: #8fb9a4;
+}
+
+#termAppViewView {
+  display: flex;
+  flex-direction: column;
+}
+
+#termAppViewView .term-panel-footer {
+  margin-top: auto;
 }
 
 #termUpload {

@@ -224,13 +224,10 @@
             <button type="button" id="termUpload" hidden>上传背包文档</button>
           </div>
           <div id="termAppViewView" class="term-panel" hidden>
-            <div class="term-panel-actions">
-              <button type="button" class="term-back" data-term-back>← 返回桌面</button>
-              <button type="button" id="termViewClose" class="term-close">关闭</button>
-            </div>
-            <p id="termDocStatus"></p>
             <canvas id="termDocScreen" width="320" height="200" aria-label="破译记录屏幕"></canvas>
-            <p id="termDocNote"></p>
+            <div class="term-panel-footer">
+              <button type="button" id="termViewBack" class="term-back-corner" data-term-back>返回</button>
+            </div>
           </div>
           <form id="termAppNukeView" class="term-panel" hidden>
             <div class="term-panel-actions">
@@ -250,13 +247,13 @@
         <div class="doc-view-card">
           <header class="paper-head">
             <h2>纸质破译文档</h2>
-            <button type="button" id="docViewClose" class="paper-close-btn">关闭</button>
           </header>
           <div class="paper-sheet">
-            <canvas id="docViewScreen" width="320" height="160" aria-label="背包破译文档"></canvas>
+            <canvas id="docViewScreen" width="320" height="140" aria-label="背包破译文档"></canvas>
           </div>
-          <p id="docViewNote" class="pack-hint">状态：未上传</p>
-          <button type="button" id="docViewCloseBottom" class="paper-close">关闭</button>
+          <div class="paper-footer">
+            <button type="button" id="docViewClose" class="paper-close-btn">关闭</button>
+          </div>
         </div>
       </div>
       <div id="rightStack">

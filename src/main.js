@@ -4150,7 +4150,6 @@ function playerShielded() {
 function paintTerminalRecord(canvas, seconds, synced) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const done = decipherReady(seconds);
   ctx.fillStyle = '#07140f';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = 'rgba(40, 180, 100, 0.08)';
@@ -4164,16 +4163,10 @@ function paintTerminalRecord(canvas, seconds, synced) {
   if (!synced) {
     ctx.fillStyle = '#ffb45a';
     ctx.fillText('尚未上传，终端网无记录', 18, 88);
-    ctx.fillStyle = '#8fd9b0';
-    ctx.fillText('请先用「上传文档」同步', 18, 124);
     return;
   }
   ctx.fillStyle = '#8fd9b0';
-  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 18, 82);
-  ctx.fillStyle = done ? '#7dffb0' : '#ffb45a';
-  ctx.fillText(done ? '状态  已超过四小时' : '状态  未满四小时', 18, 118);
-  ctx.fillStyle = '#8fd9b0';
-  ctx.fillText('同步  全部终端可读', 18, 154);
+  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 18, 88);
 }
 
 function paintPaperDoc(canvas, seconds) {
@@ -4189,8 +4182,6 @@ function paintPaperDoc(canvas, seconds) {
   ctx.font = '16px "Songti SC", "SimSun", serif';
   ctx.fillStyle = '#3d2a14';
   ctx.fillText(`累计破译时长：${formatDuration(seconds)}`, 24, 88);
-  ctx.fillStyle = '#7a5a30';
-  ctx.fillText(docNet.uploaded ? '状态：已上传终端网' : '状态：未上传', 24, 128);
 }
 
 function setTerminalView(view) {
@@ -4253,34 +4244,18 @@ function refreshTerminalUpload() {
 }
 
 function refreshTerminalView() {
-  const status = document.getElementById('termDocStatus');
-  const note = document.getElementById('termDocNote');
   const screen = document.getElementById('termDocScreen');
   if (docNet.uploaded) docNet.recordSeconds = meteor.progress;
   const synced = !!docNet.uploaded;
   const seconds = synced ? meteor.progress : 0;
-  if (status) {
-    status.textContent = synced
-      ? '终端网已同步 · 任一终端可查看'
-      : '终端网尚无记录 · 请先上传背包文档';
-  }
   paintTerminalRecord(screen, seconds, synced);
-  if (note) {
-    note.textContent = synced
-      ? `破译总时长：${formatDuration(seconds)}。点「关闭」可退出查看界面。`
-      : '上传成功前，查看应用不会显示破译时长。点「关闭」可退出。';
-  }
 }
 
 function openDocView() {
   const panel = document.getElementById('docViewPanel');
   const screen = document.getElementById('docViewScreen');
-  const note = document.getElementById('docViewNote');
   if (!panel) return;
   paintPaperDoc(screen, meteor.progress);
-  if (note) {
-    note.textContent = docNet.uploaded ? '状态：已上传终端网' : '状态：未上传';
-  }
   setPackOpen(false);
   panel.hidden = false;
   panel.style.display = '';
@@ -5215,7 +5190,6 @@ function meteorInSight() {
 }
 
 function paintDecipherSheet(mesh, seconds) {
-  const done = decipherReady(seconds);
   const tex = canvasTex((ctx) => {
     ctx.fillStyle = '#f4efe2';
     ctx.fillRect(0, 0, 64, 64);
@@ -5224,8 +5198,6 @@ function paintDecipherSheet(mesh, seconds) {
     ctx.fillText('破译记录', 4, 12);
     ctx.font = '8px sans-serif';
     ctx.fillText(formatDuration(seconds), 4, 28);
-    ctx.fillStyle = done ? '#1f7a3a' : '#8a3b2a';
-    ctx.fillText(done ? '已超过四小时' : '未满四小时', 4, 44);
   });
   mesh.material.map = tex;
   mesh.material.needsUpdate = true;
@@ -6451,7 +6423,7 @@ document.querySelectorAll('[data-term-back]').forEach((btn) => {
 document.getElementById('codeClose').addEventListener('click', () => {
   closeTerminalPad();
 });
-['termUploadClose', 'termViewClose', 'termNukeClose'].forEach((id) => {
+['termUploadClose', 'termNukeClose'].forEach((id) => {
   document.getElementById(id)?.addEventListener('click', () => {
     closeTerminalPad();
   });
@@ -6461,7 +6433,7 @@ docViewPanelEl?.addEventListener('pointerdown', (event) => {
   event.stopPropagation();
 });
 docViewPanelEl?.addEventListener('click', (event) => {
-  const closeBtn = event.target.closest('#docViewClose, #docViewCloseBottom');
+  const closeBtn = event.target.closest('#docViewClose');
   if (closeBtn) {
     onDocViewClose(event);
     return;
