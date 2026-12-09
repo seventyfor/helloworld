@@ -2448,14 +2448,14 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   // Horizontal HP bar above the head: canvas texture so width changes are always visible.
   const hpCanvas = document.createElement('canvas');
   hpCanvas.width = 256;
-  hpCanvas.height = 48;
+  hpCanvas.height = 24;
   const hpTexture = new THREE.CanvasTexture(hpCanvas);
   hpTexture.colorSpace = THREE.SRGBColorSpace;
   const healthRoot = new THREE.Group();
   healthRoot.position.set(0, 1.2, 0);
   healthRoot.userData.healthBar = true;
   const healthMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.38, 0.07),
+    new THREE.PlaneGeometry(0.38, 0.035),
     new THREE.MeshBasicMaterial({
       map: hpTexture,
       transparent: true,
@@ -4013,14 +4013,15 @@ function syncHealthBar() {
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  paintRoundRect(ctx, 2, 2, w - 4, h - 4, h * 0.5 - 2);
+  // Track uses a milder corner radius (not a full pill).
+  paintRoundRect(ctx, 2, 2, w - 4, h - 4, Math.min(5, h * 0.28));
   ctx.fillStyle = health <= 0.0005 ? '#4a1818' : '#14181c';
   ctx.fill();
-  const innerW = w - 12;
-  const innerH = h - 12;
+  const innerW = w - 10;
+  const innerH = h - 8;
   const fillW = innerW * health;
   if (fillW > 0.5) {
-    paintRoundRect(ctx, 6, 6, fillW, innerH, innerH * 0.5);
+    paintRoundRect(ctx, 5, 4, fillW, innerH, Math.min(4, innerH * 0.28));
     ctx.fillStyle = '#3dff7a';
     ctx.fill();
   }
