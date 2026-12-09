@@ -1347,9 +1347,9 @@ function metalNearPad(label) {
   if (!pad) return false;
   const near = (mesh, skip) => {
     if (!mesh || skip || mesh.visible === false) return false;
-    const dx = mesh.position.x - pad.x;
-    const dz = mesh.position.z - pad.z;
-    return dx * dx + dz * dz <= HOVER_RADIUS * HOVER_RADIUS && mesh.position.y < 5;
+    const dx = Math.abs(mesh.position.x - pad.x);
+    const dz = Math.abs(mesh.position.z - pad.z);
+    return dx <= HOVER_RADIUS + 1e-8 && dz <= HOVER_RADIUS + 1e-8 && mesh.position.y < 5;
   };
   if (near(seal.token, seal.carried)) return true;
   if (near(keyItem.mesh, keyItem.carried || doorState.keyGone)) return true;
@@ -3477,8 +3477,9 @@ function placeWorldProps() {
 
   for (const label of ['1-1', '1-4', '1-5']) {
     const spot = hoverPoint(label);
+    const side = HOVER_RADIUS * 2;
     const pad = new THREE.Mesh(
-      new THREE.CircleGeometry(HOVER_RADIUS, 40),
+      new THREE.PlaneGeometry(side, side),
       new THREE.MeshLambertMaterial({ color: 0xf4f7fb, side: THREE.DoubleSide }),
     );
     pad.rotation.x = -Math.PI / 2;
@@ -5012,43 +5013,9 @@ function syncHeldKey(show) {
 }
 
 function syncHoverItems() {
+  // Backpack items never ride the hover pads. Only free items on the ground do.
   if (!walker || walker.building !== reality) return;
-  const pad = hoverPadAt(walker.pos.x, walker.pos.z, walker.pos.y);
-  const release = (mesh, name) => {
-    if (!mesh) return;
-    reality.floorGroups[0].add(mesh);
-    mesh.visible = true;
-    mesh.position.set(pad.x, pad.y, pad.z);
-    setStatus(`${name}进入白圈，停在悬浮台上方`);
-  };
-  if (seal.carried && pad && seal.parked !== pad.label) {
-    seal.carried = false;
-    seal.parked = pad.label;
-    release(seal.token, '印章');
-  }
-  if (keyItem.carried && pad && keyItem.parked !== pad.label) {
-    keyItem.carried = false;
-    keyItem.parked = pad.label;
-    release(keyItem.mesh, '钥匙');
-  }
-  if (potItem.carried && pad && potItem.parked !== pad.label) {
-    potItem.carried = false;
-    potItem.parked = pad.label;
-    release(potItem.mesh, '透析壶');
-  }
-  if (nuke.carried && pad && nuke.parked !== pad.label && nuke.core) {
-    nuke.carried = false;
-    nuke.seated = false;
-    nuke.hovering = pad.label;
-    nuke.parked = pad.label;
-    release(nuke.core, '核弹');
-  }
-  if (!pad) {
-    if (seal.carried) seal.parked = null;
-    if (keyItem.carried) keyItem.parked = null;
-    if (potItem.carried) potItem.parked = null;
-    if (nuke.carried) nuke.parked = null;
-  }
+  parkNukeIfHover();
 }
 
 function meteorSurfacePoints(stone, count = 10) {
@@ -5738,22 +5705,25 @@ function placeCarriedNuke() {
 }
 
 function parkLooseMetal(id, mesh) {
-  if (!mesh?.visible || itemCarried(id) || walker?.building !== reality) return;
+  // Only ground items float. Anything carried / in the backpack is ignored.
+  if (!mesh?.visible || itemCarried(id) || findPackSlot(id) >= 0 || walker?.building !== reality) return;
+  if (id === 'nuke' && nuke.carried) return;
+  if (id === 'nuke-core' && nuke.carried) return;
   const pad = hoverPadAt(mesh.position.x, mesh.position.z, mesh.position.y);
   if (!pad) {
-    if (id === 'nuke') nuke.hovering = null;
+    if (id === 'nuke' || id === 'nuke-core') nuke.hovering = null;
     return;
   }
   const entered = Math.hypot(mesh.position.x - pad.x, mesh.position.z - pad.z) > 0.03
     || Math.abs(mesh.position.y - pad.y) > 0.03;
   if (mesh.parent !== reality.floorGroups[0]) reality.floorGroups[0].add(mesh);
   mesh.position.set(pad.x, pad.y, pad.z);
-  if (id === 'nuke') {
-    if (nuke.hovering !== pad.label) setStatus('核弹进入白圈，停在悬浮台上方');
+  if (id === 'nuke' || id === 'nuke-core') {
+    if (nuke.hovering !== pad.label) setStatus('核弹进入白方台，停在悬浮台上方');
     nuke.hovering = pad.label;
   } else if (entered) {
-    const names = { seal: '印章', key: '钥匙', pot: '透析壶', 'nuke-core': '核弹' };
-    setStatus(`${names[id]}进入白圈，停在悬浮台上方`);
+    const names = { seal: '印章', key: '钥匙', pot: '透析壶' };
+    setStatus(`${names[id]}进入白方台，停在悬浮台上方`);
   }
 }
 

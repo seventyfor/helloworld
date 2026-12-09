@@ -84,25 +84,26 @@ export function strongRadiation(layoutX, layoutZ, y) {
   return room === 'I' || room === 'II' || room === 'III' || room === 'IV';
 }
 
+// Hover height sits below the doll head (~0.9) so floating metal stays under eye level.
 export const HOVER_POINTS = {
-  '1-1': { x: 17.5, z: 2.5, y: 1.55 },
-  '1-4': { x: 17.5, z: 12.5, y: 1.55 },
-  '1-5': { x: 12.5, z: 12.5, y: 1.55 },
+  '1-1': { x: 17.5, z: 2.5, y: 0.72 },
+  '1-4': { x: 17.5, z: 12.5, y: 0.72 },
+  '1-5': { x: 12.5, z: 12.5, y: 0.72 },
 };
 
-// Outer edge of the white circle drawn on each hover pad.
+// Half-extent of the white square hover pad (full side = 2.1 m).
 export const HOVER_RADIUS = 1.05;
 
 export function hoverPoint(label) {
   return HOVER_POINTS[label] || null;
 }
 
-export function hoverPadAt(x, z, y, radius = HOVER_RADIUS) {
+export function hoverPadAt(x, z, y, half = HOVER_RADIUS) {
   if (y < -0.2 || y >= 5) return null;
   for (const [label, spot] of Object.entries(HOVER_POINTS)) {
-    const dx = x - spot.x;
-    const dz = z - spot.z;
-    if (dx * dx + dz * dz <= radius * radius + 1e-8) return { label, ...spot };
+    const dx = Math.abs(x - spot.x);
+    const dz = Math.abs(z - spot.z);
+    if (dx <= half + 1e-8 && dz <= half + 1e-8) return { label, ...spot };
   }
   return null;
 }

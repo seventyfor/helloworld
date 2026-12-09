@@ -95,15 +95,17 @@ test('the nuke shell is hollow and only the core is solid', () => {
 
 test('hover pads sit in the middle of rooms 1-1, 1-4 and 1-5', () => {
   assert.equal(hoverPoint('1-2左'), null);
-  assert.deepEqual(hoverPoint('1-4'), { x: 17.5, z: 12.5, y: 1.55 });
+  assert.deepEqual(hoverPoint('1-4'), { x: 17.5, z: 12.5, y: 0.72 });
   assert.equal(hoverPoint('1-1').x, 17.5);
   assert.equal(hoverPoint('1-5').z, 12.5);
+  assert.ok(hoverPoint('1-5').y < 0.9, 'hover height stays below the doll head');
 });
 
-test('metal hovers only inside the white circle, not elsewhere in the room', () => {
+test('metal hovers only inside the white square, not elsewhere in the room', () => {
   const pad = hoverPoint('1-4');
   assert.equal(hoverPadAt(pad.x, pad.z, 0).label, '1-4');
-  assert.equal(hoverPadAt(pad.x + 1.04, pad.z, 1.2).label, '1-4');
+  assert.equal(hoverPadAt(pad.x + 1.04, pad.z, 0.7).label, '1-4');
+  assert.equal(hoverPadAt(pad.x + 1.04, pad.z + 1.04, 0).label, '1-4');
   assert.equal(hoverPadAt(pad.x + 1.2, pad.z, 0), null);
   assert.equal(hoverPadAt(pad.x, pad.z, 6), null);
   assert.equal(hoverPadAt(2.5, 7.5, 0), null);
