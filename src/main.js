@@ -2405,10 +2405,11 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   }
   for (const lock of longLocks) lock.visible = !!look.hairLong;
   if (nape) nape.visible = !look.hairLong;
+  // Model -X is the character's right when facing +Z in this scene; +X is the left arm.
   const armName = armNamePlate(look.name);
   armName.position.set(0, -0.2, -0.075);
   armName.rotation.y = Math.PI;
-  armL.add(armName);
+  armR.add(armName);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), faceMat);
   face.position.set(0, 0.88, 0.11);
   face.raycast = () => {};
@@ -2444,21 +2445,21 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   warn.raycast = () => {};
   group.add(warn);
   group.userData.warn = warn;
-  // HP strip printed on the back of the left arm (same face as the name plate).
+  // HP strip on the back of the left arm (+X / armR in model space).
   const healthBg = new THREE.Mesh(
     new THREE.BoxGeometry(0.04, 0.22, 0.01),
     new THREE.MeshBasicMaterial({ color: 0x1a1f24 }),
   );
-  healthBg.position.set(0.01, -0.2, -0.09);
+  healthBg.position.set(-0.01, -0.2, -0.09);
   healthBg.raycast = () => {};
-  armL.add(healthBg);
+  armR.add(healthBg);
   const healthFill = new THREE.Mesh(
     new THREE.BoxGeometry(0.028, 0.2, 0.012),
     new THREE.MeshBasicMaterial({ color: 0x3dcf7a }),
   );
-  healthFill.position.set(0.01, -0.2, -0.098);
+  healthFill.position.set(-0.01, -0.2, -0.098);
   healthFill.raycast = () => {};
-  armL.add(healthFill);
+  armR.add(healthFill);
   group.userData.healthFill = healthFill;
   group.userData.healthBg = healthBg;
   group.userData.pivots = { legL, legR, armL, armR };
