@@ -2444,21 +2444,23 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   warn.raycast = () => {};
   group.add(warn);
   group.userData.warn = warn;
+  // HP strip printed on the back of the left arm (same face as the name plate).
   const healthBg = new THREE.Mesh(
-    new THREE.BoxGeometry(0.035, 0.22, 0.012),
+    new THREE.BoxGeometry(0.04, 0.22, 0.01),
     new THREE.MeshBasicMaterial({ color: 0x1a1f24 }),
   );
-  healthBg.position.set(0.02, -0.2, 0.085);
+  healthBg.position.set(0.01, -0.2, -0.09);
   healthBg.raycast = () => {};
   armL.add(healthBg);
   const healthFill = new THREE.Mesh(
-    new THREE.BoxGeometry(0.025, 0.2, 0.014),
+    new THREE.BoxGeometry(0.028, 0.2, 0.012),
     new THREE.MeshBasicMaterial({ color: 0x3dcf7a }),
   );
-  healthFill.position.set(0.02, -0.2, 0.095);
+  healthFill.position.set(0.01, -0.2, -0.098);
   healthFill.raycast = () => {};
   armL.add(healthFill);
   group.userData.healthFill = healthFill;
+  group.userData.healthBg = healthBg;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = {
     shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
@@ -3910,20 +3912,12 @@ function podSealedForWalker() {
 
 function syncHealthBar() {
   const fill = walker?.group?.userData?.healthFill;
+  if (!fill) return;
   const vitals = vitalsOf();
-  if (fill) {
-    const h = Math.max(0.001, vitals.health);
-    fill.scale.y = h;
-    fill.position.y = -0.1 + 0.1 * h;
-    fill.material.color.set(vitals.health > 0.35 ? 0x3dcf7a : vitals.health > 0.12 ? 0xe0b23a : 0xe04545);
-  }
-  const hud = document.getElementById('healthHud');
-  if (hud) {
-    hud.hidden = !walker;
-    const bar = document.getElementById('healthHudFill');
-    if (bar) bar.style.transform = `scaleY(${Math.max(0, vitals.health)})`;
-    hud.classList.toggle('is-dying', !!vitals.dying || !!vitals.incapacitated);
-  }
+  const h = Math.max(0.001, vitals.health);
+  fill.scale.y = h;
+  fill.position.y = -0.1 + 0.1 * h;
+  fill.material.color.set(vitals.health > 0.35 ? 0x3dcf7a : vitals.health > 0.12 ? 0xe0b23a : 0xe04545);
 }
 
 function updateVitalsAndRadiation(dtWorld) {

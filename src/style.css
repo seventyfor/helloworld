@@ -1156,49 +1156,6 @@ body.walking #scalebar { bottom: 210px; }
 
 #radBadge[hidden] { display: none !important; }
 
-#healthHud {
-  position: absolute;
-  z-index: 8;
-  top: 48px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-
-#healthHud[hidden] { display: none !important; }
-
-#healthHudTrack {
-  width: 10px;
-  height: 72px;
-  border-radius: 6px;
-  background: rgba(18, 22, 28, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  overflow: hidden;
-  display: flex;
-  align-items: flex-end;
-}
-
-#healthHudFill {
-  width: 100%;
-  height: 100%;
-  transform-origin: bottom center;
-  background: linear-gradient(180deg, #6dff9d, #2f9e5a);
-}
-
-#healthHud.is-dying #healthHudFill {
-  background: linear-gradient(180deg, #ff8a8a, #b02020);
-}
-
-#healthHudLabel {
-  font-size: 11px;
-  font-weight: 700;
-  color: #d7e2ec;
-  letter-spacing: 0.08em;
-}
-
 .rad-mark {
   font-size: 28px;
   line-height: 1;
