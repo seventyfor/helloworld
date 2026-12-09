@@ -2186,7 +2186,7 @@ function activatePick(result) {
       return;
     }
     if (type === 'shell') {
-      setNukeSplit(!nuke.split);
+      takeShell();
       return;
     }
     if (type === 'nuke') {
@@ -2220,7 +2220,13 @@ function activatePick(result) {
       return;
     }
     if (type === 'barrier-film') {
-      recoverBarrier(chosen.object.userData.barrier, chosen.point || null);
+      const barrier = chosen.object.userData.barrier;
+      // Film is also a portable object: prefer packing it; otherwise recover to the floor.
+      if (barrier && canPack('barrier') && findPackSlot('barrier', barrier) < 0) {
+        takeBarrier(barrier, chosen.point || null);
+      } else {
+        recoverBarrier(barrier, chosen.point || null);
+      }
       return;
     }
     if (type === 'marker') {
@@ -2524,13 +2530,14 @@ function captureSealSnapshot() {
   };
 }
 
-const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke'];
+const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke', 'shell'];
 const BACKPACK_SLOTS = 6;
 const PACK_META = {
   seal: { name: '印章', icon: '🔏' },
   key: { name: '钥匙', icon: '🔑' },
   pot: { name: '透析壶', icon: '🫖' },
   nuke: { name: '核弹', icon: '💣' },
+  shell: { name: '金属外壳', icon: '🛡️' },
   barrier: { name: '屏障小球', icon: '⚫' },
   doc: { name: '破译文档', icon: '📄' },
 };
@@ -2611,6 +2618,7 @@ function setItemCarried(type, on, barrier = null) {
   else if (type === 'key') keyItem.carried = on;
   else if (type === 'pot') potItem.carried = on;
   else if (type === 'nuke') nuke.carried = on;
+  else if (type === 'shell') nuke.shellCarried = on;
   else if (type === 'doc') docItem.carried = on;
   else if (type === 'barrier' && barrier) barrier.carried = on;
 }
@@ -2664,13 +2672,20 @@ function syncBackpackUi() {
   const useBtn = document.getElementById('packUse');
   const dropBtn = document.getElementById('packDrop');
   if (useBtn) {
-    const usable = entry && (entry.type === 'barrier' || entry.type === 'seal' || entry.type === 'doc' || entry.type === 'key');
+    const usable = entry && (
+      entry.type === 'barrier'
+      || entry.type === 'seal'
+      || entry.type === 'doc'
+      || entry.type === 'key'
+      || entry.type === 'shell'
+    );
     useBtn.disabled = !usable;
     useBtn.textContent = entry?.type === 'barrier' ? '使用屏障'
       : entry?.type === 'seal' ? '打开印章'
         : entry?.type === 'doc' ? '查看文档'
           : entry?.type === 'key' ? '使用钥匙'
-            : '使用';
+            : entry?.type === 'shell' ? '拆合外壳'
+              : '使用';
   }
   if (dropBtn) dropBtn.disabled = !entry;
   const status = document.getElementById('packStatus');
@@ -2712,6 +2727,11 @@ function dropPackEntry(index) {
     cancelBarrierAim();
     return true;
   }
+  if (entry.type === 'shell') {
+    removeFromBackpack(index, { keepCarried: true });
+    dropShell();
+    return true;
+  }
   if (entry.type === 'doc') {
     removeFromBackpack(index);
     setStatus('破译文档已放下。请再拾起放入背包后，才能在终端上传');
@@ -2745,6 +2765,11 @@ function usePackEntry(index) {
   }
   if (entry.type === 'barrier') {
     beginBarrierAim(entry.barrier, index);
+    return;
+  }
+  if (entry.type === 'shell') {
+    setNukeSplit(!nuke.split);
+    setStatus(nuke.split ? '金属外壳已拆成两半（仍在背包中）' : '金属外壳已合上（仍在背包中）');
   }
 }
 
@@ -2846,12 +2871,22 @@ function applyBarrierAim(hostId) {
   syncBackpackUi();
 }
 
+function entryIsBound(entry) {
+  if (!entry) return false;
+  const list = seal.boundEntries || [];
+  if (!list.length && (seal.boundIds || []).includes(entry.type)) return true;
+  return list.some((bound) => {
+    if (bound.type !== entry.type) return false;
+    if (entry.type === 'barrier') return bound.barrier === entry.barrier;
+    return true;
+  });
+}
+
 function dropUnboundPackItems() {
-  const bound = new Set(seal.boundIds || []);
   for (let i = backpack.slots.length - 1; i >= 0; i -= 1) {
     const entry = backpack.slots[i];
     if (!entry) continue;
-    if (bound.has(entry.type)) continue;
+    if (entryIsBound(entry)) continue;
     dropPackEntry(i);
   }
 }
@@ -2860,21 +2895,29 @@ function itemMesh(id) {
   if (id === 'seal') return seal.token;
   if (id === 'key') return keyItem.mesh;
   if (id === 'nuke') return nuke.core;
-  return potItem.mesh;
+  if (id === 'shell') return nuke.group;
+  if (id === 'pot') return potItem.mesh;
+  return null;
 }
 
 function handMesh(id) {
   if (id === 'seal') return seal.hand;
   if (id === 'key') return keyItem.hand;
   if (id === 'nuke') return nuke.core;
-  return potItem.hand;
+  if (id === 'shell') return nuke.group;
+  if (id === 'pot') return potItem.hand;
+  return null;
 }
 
 function itemCarried(id) {
   if (id === 'seal') return seal.carried;
   if (id === 'key') return keyItem.carried;
   if (id === 'nuke') return nuke.carried;
-  return potItem.carried;
+  if (id === 'shell') return !!nuke.shellCarried;
+  if (id === 'pot') return potItem.carried;
+  if (id === 'barrier') return barriers.some((barrier) => barrier.carried);
+  if (id === 'doc') return !!docItem.carried;
+  return false;
 }
 
 function itemRecordPose(id) {
@@ -2909,7 +2952,17 @@ function itemPoses() {
 }
 
 function shellPose() {
-  if (!nuke.group || !meshInBuilding(nuke.group, reality)) return null;
+  if (!nuke.group) return null;
+  if (nuke.shellCarried) {
+    if (walker?.building !== reality) return null;
+    return {
+      x: walker.pos.x,
+      y: walker.pos.y + 0.6,
+      z: walker.pos.z,
+      split: !!nuke.split,
+    };
+  }
+  if (!meshInBuilding(nuke.group, reality)) return null;
   return {
     x: nuke.group.position.x,
     y: nuke.group.position.y,
@@ -3186,27 +3239,29 @@ function offerItemBinding() {
   const list = document.getElementById('bindList');
   if (list) {
     list.replaceChildren();
-    const seen = new Set();
+    let count = 0;
     backpack.slots.forEach((slot, index) => {
-      if (!slot || seen.has(slot.type)) return;
-      seen.add(slot.type);
+      if (!slot) return;
       const meta = PACK_META[slot.type] || { name: slot.type, icon: '?' };
       const label = document.createElement('label');
       const input = document.createElement('input');
       input.type = 'checkbox';
+      input.dataset.bindIndex = String(index);
       input.dataset.bindType = slot.type;
       input.checked = true;
-      label.append(input, document.createTextNode(` ${meta.icon} 绑定${meta.name}`));
+      const extra = slot.type === 'barrier' && slot.barrier?.form === 'film' ? '（黑膜）' : '';
+      label.append(input, document.createTextNode(` ${meta.icon} 绑定${meta.name}${extra}`));
       list.appendChild(label);
+      count += 1;
     });
-    if (!seen.size) {
+    if (!count) {
       const empty = document.createElement('p');
       empty.textContent = '背包是空的，没有可绑定的物品。';
       list.appendChild(empty);
     }
   }
   if (box) box.hidden = false;
-  setSealNotice('只能绑定背包里的物品。没绑定的进入锚入期会丢在原地', false);
+  setSealNotice('只能绑定背包里的物品（含屏障小球/黑膜、外壳等）。没绑定的进入锚入期会丢在原地', false);
 }
 
 function confirmItemBinding(skip) {
@@ -3214,13 +3269,22 @@ function confirmItemBinding(skip) {
   if (box) box.hidden = true;
   if (skip) {
     seal.boundIds = [];
+    seal.boundEntries = [];
   } else {
     const ids = [];
-    document.querySelectorAll('#bindList input[data-bind-type]:checked').forEach((input) => {
-      const type = input.dataset.bindType;
-      if (type && findPackSlot(type) >= 0) ids.push(type);
+    const entries = [];
+    document.querySelectorAll('#bindList input[data-bind-index]:checked').forEach((input) => {
+      const index = Number(input.dataset.bindIndex);
+      const entry = backpack.slots[index];
+      if (!entry) return;
+      ids.push(entry.type);
+      entries.push({
+        type: entry.type,
+        barrier: entry.type === 'barrier' ? entry.barrier : null,
+      });
     });
     seal.boundIds = ids;
+    seal.boundEntries = entries;
   }
   triggerReturnMark();
 }
@@ -3325,6 +3389,7 @@ function advanceSealPhase() {
     applyAnnihilation(true);
     shiftBoundItems('real');
     seal.boundIds = [];
+    seal.boundEntries = [];
     seal.phase = null;
     seal.live = null;
     seal.triggerAt = 0;
@@ -3471,6 +3536,7 @@ const nuke = {
   ctx: null,
   group: null,
   carried: false,
+  shellCarried: false,
   hovering: null,
   parked: null,
 };
@@ -4044,8 +4110,8 @@ function tryAimBarrierThrow(_chosen, _floorHit) {
   return false;
 }
 
-function takeBarrier(barrier) {
-  if (!barrier || barrier.form !== 'ball') return;
+function takeBarrier(barrier, hitPoint = null) {
+  if (!barrier) return;
   if (barrier.trapped) {
     setStatus('这颗屏障小球被外层黑膜盖住了');
     return;
@@ -4061,12 +4127,114 @@ function takeBarrier(barrier) {
       : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
     return;
   }
+  if (barrier.form === 'film') {
+    if (!walker || !barrier.film) return;
+    const center = new THREE.Vector3();
+    barrier.film.getWorldPosition(center);
+    const hand = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z)
+      .applyMatrix4(walker.building.root.matrixWorld);
+    const dist = hand.distanceTo(center);
+    const nearHit = hitPoint ? hand.distanceTo(hitPoint) <= 1.45 : false;
+    const nearSurface = Math.abs(dist - barrier.radius) <= 0.55;
+    const nearShell = dist <= barrier.radius + 0.95 && dist >= Math.max(0.05, barrier.radius - 0.95);
+    if (!(nearHit || nearSurface || nearShell)) {
+      setStatus('要走近并点到黑膜表面，才能收起并放入背包');
+      return;
+    }
+    const hostId = barrier.host;
+    const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+    const forward = lookLocal(walker.yaw, 0);
+    barrier.form = 'ball';
+    barrier.host = null;
+    barrier.trapped = false;
+    barrier.radius = 0.06;
+    barrier.film.visible = false;
+    if (barrier.film.parent) barrier.film.parent.remove(barrier.film);
+    if (barrier.mesh.parent) barrier.mesh.parent.remove(barrier.mesh);
+    walker.building.floorGroups[floor].add(barrier.mesh);
+    barrier.mesh.position.set(
+      walker.pos.x + forward.x * 0.55,
+      floor * FLOOR_H + 0.08,
+      walker.pos.z + forward.z * 0.55,
+    );
+    barrier.mesh.scale.set(1, 1, 1);
+    for (const inner of barriers) {
+      if (!inner.trapped || inner.host !== hostId) continue;
+      inner.trapped = false;
+      inner.host = null;
+      inner.carried = false;
+      if (inner.mesh.parent) inner.mesh.parent.remove(inner.mesh);
+      walker.building.floorGroups[floor].add(inner.mesh);
+      inner.mesh.position.set(
+        walker.pos.x + forward.x * 0.85,
+        floor * FLOOR_H + 0.08,
+        walker.pos.z + forward.z * 0.85,
+      );
+      inner.mesh.scale.set(1, 1, 1);
+      showBarrierForm(inner);
+    }
+  } else if (barrier.form !== 'ball') {
+    return;
+  }
   if (!addToBackpack({ type: 'barrier', barrier })) return;
   barrier.mesh.visible = false;
+  showBarrierForm(barrier);
   sampleBarriers();
   syncHeldBarrier(false);
-  setStatus('屏障小球已放入背包。打开背包选中它，点「使用屏障」再选目标套膜');
+  setStatus('屏障已放入背包。打开背包选中它，点「使用屏障」再选目标套膜');
   setPackOpen(true);
+}
+
+function takeShell() {
+  if (!nuke.group || !walker) return;
+  if (nuke.shellCarried || findPackSlot('shell') >= 0) {
+    setStatus('金属外壳已在背包里');
+    setPackOpen(true);
+    return;
+  }
+  if (!canPack('shell')) {
+    setStatus(packCount() >= BACKPACK_SLOTS
+      ? '背包已满（最多 6 格）'
+      : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+    return;
+  }
+  if (!addToBackpack({ type: 'shell' })) return;
+  nuke.shellCarried = true;
+  nuke.group.visible = false;
+  // Outer barrier films on the shell stay logically attached; hide with the shell.
+  for (const barrier of barriers) {
+    if (barrier.form === 'film' && barrier.host === 'nuke-shell' && barrier.film) {
+      barrier.film.visible = false;
+    }
+  }
+  sampleShell();
+  setStatus('金属外壳已放入背包。可点「使用」拆合外壳，或「放到地上」');
+  setPackOpen(true);
+}
+
+function dropShell() {
+  if (!walker || !nuke.group || !nuke.shellCarried) return;
+  const forward = lookLocal(walker.yaw, 0);
+  const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const placed = slide(
+    walker.pos.x,
+    walker.pos.z,
+    forward.x * 0.9,
+    forward.z * 0.9,
+    floor,
+    walker.building.doors,
+  );
+  walker.building.floorGroups[floor].add(nuke.group);
+  nuke.group.position.set(placed.x, floor * FLOOR_H + NUKE_SHELL_R, placed.z);
+  nuke.group.visible = true;
+  nuke.shellCarried = false;
+  for (const barrier of barriers) {
+    if (barrier.form === 'film' && barrier.host === 'nuke-shell' && barrier.film) {
+      barrier.film.visible = true;
+    }
+  }
+  sampleShell();
+  setStatus('金属外壳已放到地上');
 }
 
 function dropBarrier(barrier) {
@@ -4166,70 +4334,19 @@ function playerShielded() {
   });
 }
 
-function paintTerminalRecord(canvas, seconds, synced, codes = []) {
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#07140f';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(40, 180, 100, 0.08)';
-  for (let y = 0; y < canvas.height; y += 4) ctx.fillRect(0, y, canvas.width, 1);
-  ctx.strokeStyle = '#1f5a40';
-  ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
-  ctx.fillStyle = '#39e27a';
-  ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillText('终端网 · 破译记录', 14, 28);
-  ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  if (!synced) {
-    ctx.fillStyle = '#ffb45a';
-    ctx.fillText('尚未上传，终端网无记录', 14, 64);
-    return;
-  }
-  ctx.fillStyle = '#8fd9b0';
-  ctx.fillText(`破译总时长  ${formatDuration(seconds)}`, 14, 58);
-  ctx.fillText('十六进制成果见下方全文', 14, 84);
-  if (codes[0]) {
-    ctx.fillStyle = '#b8f5d0';
-    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillText(codes[0], 14, 112);
-  }
-}
-
-function paintPaperDoc(canvas, seconds, codes = []) {
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#f7efd8';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = '#8a6a3a';
-  ctx.strokeRect(6, 6, canvas.width - 12, canvas.height - 12);
-  ctx.fillStyle = '#5a3a1c';
-  ctx.font = '700 18px "Songti SC", "SimSun", serif';
-  ctx.fillText('破译手记', 16, 32);
-  ctx.font = '13px "Songti SC", "SimSun", serif';
-  ctx.fillStyle = '#3d2a14';
-  ctx.fillText(`累计破译时长：${formatDuration(seconds)}`, 16, 58);
-  ctx.fillText('十六进制成果见下方全文', 16, 80);
-  if (codes[0]) {
-    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillStyle = '#5a3a1c';
-    ctx.fillText(codes[0], 16, 104);
-  }
-}
-
 function hexCodesPlainText(codes) {
   return (codes || []).join('\n');
 }
 
 function setHexCopyEnabled(enabled) {
-  for (const id of ['docViewCopy', 'docViewCopyFooter', 'termDocCopy', 'termDocCopyFooter']) {
+  for (const id of ['docViewCopy', 'termDocCopy']) {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = !enabled;
   }
 }
 
-function fillHexCodes(el, codes, wrapId = null) {
-  const wrap = wrapId ? document.getElementById(wrapId) : el?.closest?.('.hex-codes-wrap');
+function fillHexCodes(el, codes) {
   if (!el) return;
-  if (wrap) wrap.hidden = false;
   if (!codes?.length) {
     el.textContent = '暂无成果（破译满整点后才会出现十六进制）';
     el.dataset.hexPlain = '';
@@ -4347,7 +4464,7 @@ function refreshTerminalUpload() {
 }
 
 function refreshTerminalView() {
-  const screen = document.getElementById('termDocScreen');
+  const meta = document.getElementById('termDocMeta');
   const codesEl = document.getElementById('termDocCodes');
   if (docNet.uploaded) {
     docNet.recordSeconds = meteor.progress;
@@ -4356,22 +4473,26 @@ function refreshTerminalView() {
   const synced = !!docNet.uploaded;
   const seconds = synced ? meteor.progress : 0;
   const codes = synced ? (docNet.uploadedCodes.length ? docNet.uploadedCodes : docNet.codes) : [];
-  paintTerminalRecord(screen, seconds, synced, codes);
-  fillHexCodes(codesEl, codes, 'termDocCodesWrap');
+  if (meta) {
+    meta.textContent = synced
+      ? `破译总时长：${formatDuration(seconds)}`
+      : '尚未上传，终端网无记录';
+  }
+  fillHexCodes(codesEl, codes);
 }
 
 function openDocView() {
   const panel = document.getElementById('docViewPanel');
-  const screen = document.getElementById('docViewScreen');
+  const meta = document.getElementById('docViewMeta');
   const codesEl = document.getElementById('docViewCodes');
   if (!panel) return;
   syncDecipherCodes();
-  paintPaperDoc(screen, meteor.progress, docNet.codes);
-  fillHexCodes(codesEl, docNet.codes, 'docViewCodesWrap');
+  if (meta) meta.textContent = `累计破译时长：${formatDuration(meteor.progress)}`;
+  fillHexCodes(codesEl, docNet.codes);
   setPackOpen(false);
   panel.hidden = false;
   panel.style.removeProperty('display');
-  setStatus('正在查看纸质破译文档');
+  setStatus('正在查看破译手记');
 }
 
 function closeDocView() {
@@ -4503,13 +4624,57 @@ function updateNukeBroadcast() {
 }
 
 function shiftBoundItems(toKind) {
-  const ids = seal.boundIds || [];
-  if (!ids.length || !reality || !anchor) return;
+  const entries = seal.boundEntries?.length
+    ? seal.boundEntries
+    : (seal.boundIds || []).map((type) => ({ type, barrier: null }));
+  if (!entries.length || !reality || !anchor) return;
   updatePairs();
-  for (const id of ids) {
-    if (itemCarried(id)) continue;
-    moveFreeItem(id, toKind);
+  const seen = new Set();
+  for (const entry of entries) {
+    const key = entry.type === 'barrier' ? `barrier:${barriers.indexOf(entry.barrier)}` : entry.type;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (entry.type === 'barrier') {
+      const barrier = entry.barrier || barriers.find((item) => item.carried);
+      if (!barrier) continue;
+      if (barrier.carried) continue;
+      moveFreeBarrier(barrier, toKind);
+      continue;
+    }
+    if (itemCarried(entry.type)) continue;
+    moveFreeItem(entry.type, toKind);
   }
+}
+
+function moveFreeBarrier(barrier, toKind) {
+  if (!barrier?.mesh || !reality || !anchor) return;
+  const from = meshInBuilding(barrier.mesh, anchor) ? anchor : reality;
+  const to = toKind === 'anchor' ? anchor : reality;
+  if (from === to) return;
+  const layoutX = mx(barrier.mesh.position.x);
+  const label = areaLabel(layoutX, barrier.mesh.position.z, barrier.mesh.position.y + 0.05);
+  const parsed = parseAreaLabel(label);
+  const cell = regionAt(layoutX, barrier.mesh.position.z);
+  if (!parsed || !cell) return;
+  const target = transferTarget(pairRows, parsed.floor, parsed.room, from === anchor);
+  const spot = target ? spotInSpace(target.floor, target.room) : null;
+  if (!spot) {
+    setStatus('屏障对应到建筑外，留在原地');
+    return;
+  }
+  const cx = (cell.x0 + cell.x1) / 2;
+  const cz = (cell.z0 + cell.z1) / 2;
+  const floorY = (parsed.floor - 1) * FLOOR_H;
+  const destX = mx(spot.x + (layoutX - cx));
+  const destZ = spot.z + (barrier.mesh.position.z - cz);
+  const destY = (target.floor - 1) * FLOOR_H + (barrier.mesh.position.y - floorY);
+  if (barrier.form === 'film' && barrier.film) {
+    // Film stays on its host; only free balls are re-parented across buildings.
+    return;
+  }
+  to.floorGroups[target.floor - 1].add(barrier.mesh);
+  barrier.mesh.position.set(destX, destY, destZ);
+  barrier.mesh.visible = true;
 }
 
 function moveFreeItem(id, toKind) {
@@ -5063,8 +5228,12 @@ function attachHoldPick(group, id, size = 0.14) {
 
 function takeNuke() {
   if (nuke.carried || findPackSlot('nuke') >= 0 || !nuke.core) return;
-  if (!nuke.split || !nuke.seated) {
-    setStatus('外壳和支架是一体的，核弹只是被撑在里面。先点击外壳拆成两半，再取出核弹');
+  if (nuke.shellCarried && !nuke.split) {
+    setStatus('金属外壳还在背包里。先对其点「拆合外壳」，再取出核弹');
+    return;
+  }
+  if (!nuke.split || (!nuke.seated && !nuke.shellCarried)) {
+    setStatus('外壳和支架是一体的，核弹只是被撑在里面。先把外壳拆成两半，再取出核弹');
     return;
   }
   if (!canPack('nuke')) {
@@ -5078,7 +5247,9 @@ function takeNuke() {
   nuke.hovering = null;
   nuke.parked = walker ? walkerCellLabel() : '1-6';
   if (nuke.core) nuke.core.visible = false;
-  setStatus('核弹已放入背包。金属外壳和支架留在原地，也可被屏障套膜');
+  setStatus(nuke.shellCarried
+    ? '核弹已放入背包。金属外壳仍在背包里'
+    : '核弹已放入背包。金属外壳和支架留在原地，也可被屏障套膜');
   setPackOpen(true);
 }
 
@@ -6207,7 +6378,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
       }
     }
     else if (type === 'hatch') setStatus(chosen.object.userData.door.hatchOpen ? '小窗已拉开，点击关上' : '小窗，点击拉开。和脑袋一样高，可以看外面');
-    else if (type === 'shell') setStatus(nuke.split ? '点击把金属外壳合上' : '点击把金属外壳拆成两半');
+    else if (type === 'shell') setStatus(nuke.shellCarried ? '金属外壳已在背包里' : '点击拾取金属外壳（背包里可拆合）');
     else if (type === 'nuke') setStatus(nuke.carried ? '核弹已在背包里' : '取出核弹并放入背包');
     else if (type === 'key') {
       setStatus(keyItem.carried
@@ -6845,9 +7016,7 @@ function bindHexCopyButton(id, sourceId) {
   });
 }
 bindHexCopyButton('docViewCopy', 'docViewCodes');
-bindHexCopyButton('docViewCopyFooter', 'docViewCodes');
 bindHexCopyButton('termDocCopy', 'termDocCodes');
-bindHexCopyButton('termDocCopyFooter', 'termDocCodes');
 document.getElementById('meteorPhraseClose').addEventListener('click', () => closeMeteorPhrasePanel());
 document.getElementById('meteorPhraseForm').addEventListener('submit', (event) => {
   event.preventDefault();

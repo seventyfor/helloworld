@@ -175,8 +175,8 @@
       </div>
       <div id="radBadge" hidden>☢ 强辐射</div>
       <form id="bindBox" hidden>
-        <p>只能绑定背包里的物品。绑定后才会跟人偶一起进入锚入期；没绑定的会丢在原地。</p>
-        <p>背包最多 6 格。一起带进去的物体之间不会湮灭，也不会合成一块。</p>
+        <p>只能绑定背包里的物品（屏障小球/黑膜、金属外壳、核弹等都算）。绑定后才会跟人偶一起进入锚入期；没绑定的会丢在原地。</p>
+        <p>背包最多 6 格，总重量不能超过体重。一起带进去的物体之间不会湮灭，也不会合成一块。</p>
         <div id="bindList"></div>
         <div class="row">
           <button type="button" id="bindConfirm">绑定并触发</button>
@@ -223,18 +223,17 @@
             <p id="termUploadNote"></p>
             <button type="button" id="termUpload" hidden>上传背包文档</button>
           </div>
-          <div id="termAppViewView" class="term-panel" hidden>
-            <canvas id="termDocScreen" width="320" height="120" aria-label="破译记录屏幕"></canvas>
-            <div id="termDocCodesWrap" class="hex-codes-wrap">
-              <div class="hex-codes-bar">
-                <span>十六进制成果</span>
+          <div id="termAppViewView" class="term-panel term-view-panel" hidden>
+            <div class="record-popup screen-style">
+              <header class="record-head">
+                <h3>终端网 · 破译记录</h3>
                 <button type="button" id="termDocCopy" class="hex-copy-btn">一键复制</button>
-              </div>
+              </header>
+              <p id="termDocMeta" class="record-meta">尚未上传</p>
               <pre id="termDocCodes" class="hex-codes term-hex">暂无成果</pre>
-            </div>
-            <div class="term-panel-footer term-panel-footer-split">
-              <button type="button" id="termDocCopyFooter" class="hex-copy-btn">一键复制</button>
-              <button type="button" id="termViewBack" class="term-back-corner" data-term-back>返回</button>
+              <div class="record-actions">
+                <button type="button" id="termViewBack" class="term-back-corner" data-term-back>返回</button>
+              </div>
             </div>
           </div>
           <form id="termAppNukeView" class="term-panel" hidden>
@@ -252,22 +251,14 @@
         </div>
       </div>
       <div id="docViewPanel" hidden>
-        <div class="doc-view-card">
-          <header class="paper-head">
-            <h2>纸质破译文档</h2>
+        <div class="record-popup paper-style">
+          <header class="record-head">
+            <h3>破译手记</h3>
+            <button type="button" id="docViewCopy" class="hex-copy-btn">一键复制</button>
           </header>
-          <div class="paper-sheet">
-            <canvas id="docViewScreen" width="220" height="72" aria-label="背包破译文档"></canvas>
-          </div>
-          <div id="docViewCodesWrap" class="hex-codes-wrap">
-            <div class="hex-codes-bar">
-              <span>十六进制成果</span>
-              <button type="button" id="docViewCopy" class="hex-copy-btn">一键复制</button>
-            </div>
-            <pre id="docViewCodes" class="hex-codes">暂无成果</pre>
-          </div>
-          <div class="paper-footer paper-footer-split">
-            <button type="button" id="docViewCopyFooter" class="hex-copy-btn">一键复制</button>
+          <p id="docViewMeta" class="record-meta">累计破译时长：0小时00分00秒</p>
+          <pre id="docViewCodes" class="hex-codes">暂无成果</pre>
+          <div class="record-actions">
             <button type="button" id="docViewClose" class="paper-close-btn">关闭</button>
           </div>
         </div>
