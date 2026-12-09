@@ -4219,19 +4219,26 @@ function hexCodesPlainText(codes) {
   return (codes || []).join('\n');
 }
 
+function setHexCopyEnabled(enabled) {
+  for (const id of ['docViewCopy', 'docViewCopyFooter', 'termDocCopy', 'termDocCopyFooter']) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = !enabled;
+  }
+}
+
 function fillHexCodes(el, codes, wrapId = null) {
   const wrap = wrapId ? document.getElementById(wrapId) : el?.closest?.('.hex-codes-wrap');
   if (!el) return;
+  if (wrap) wrap.hidden = false;
   if (!codes?.length) {
-    el.textContent = '';
-    if (wrap) wrap.hidden = true;
-    else el.hidden = true;
+    el.textContent = '暂无成果（破译满整点后才会出现十六进制）';
+    el.dataset.hexPlain = '';
+    setHexCopyEnabled(false);
     return;
   }
-  if (wrap) wrap.hidden = false;
-  else el.hidden = false;
   el.textContent = codes.map((code, i) => `#${i + 1}\n${code}`).join('\n\n');
   el.dataset.hexPlain = hexCodesPlainText(codes);
+  setHexCopyEnabled(true);
 }
 
 async function copyHexCodesFrom(el, button) {
@@ -6830,14 +6837,17 @@ document.getElementById('matchBoard').addEventListener('click', (event) => {
 document.getElementById('matchPanel').addEventListener('pointerdown', (event) => {
   event.stopPropagation();
 });
-document.getElementById('docViewCopy')?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  copyHexCodesFrom(document.getElementById('docViewCodes'), event.currentTarget);
-});
-document.getElementById('termDocCopy')?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  copyHexCodesFrom(document.getElementById('termDocCodes'), event.currentTarget);
-});
+function bindHexCopyButton(id, sourceId) {
+  document.getElementById(id)?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    copyHexCodesFrom(document.getElementById(sourceId), event.currentTarget);
+  });
+}
+bindHexCopyButton('docViewCopy', 'docViewCodes');
+bindHexCopyButton('docViewCopyFooter', 'docViewCodes');
+bindHexCopyButton('termDocCopy', 'termDocCodes');
+bindHexCopyButton('termDocCopyFooter', 'termDocCodes');
 document.getElementById('meteorPhraseClose').addEventListener('click', () => closeMeteorPhrasePanel());
 document.getElementById('meteorPhraseForm').addEventListener('submit', (event) => {
   event.preventDefault();

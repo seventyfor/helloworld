@@ -224,15 +224,16 @@
             <button type="button" id="termUpload" hidden>上传背包文档</button>
           </div>
           <div id="termAppViewView" class="term-panel" hidden>
-            <canvas id="termDocScreen" width="320" height="140" aria-label="破译记录屏幕"></canvas>
-            <div id="termDocCodesWrap" class="hex-codes-wrap" hidden>
+            <canvas id="termDocScreen" width="320" height="120" aria-label="破译记录屏幕"></canvas>
+            <div id="termDocCodesWrap" class="hex-codes-wrap">
               <div class="hex-codes-bar">
                 <span>十六进制成果</span>
                 <button type="button" id="termDocCopy" class="hex-copy-btn">一键复制</button>
               </div>
-              <pre id="termDocCodes" class="hex-codes term-hex"></pre>
+              <pre id="termDocCodes" class="hex-codes term-hex">暂无成果</pre>
             </div>
-            <div class="term-panel-footer">
+            <div class="term-panel-footer term-panel-footer-split">
+              <button type="button" id="termDocCopyFooter" class="hex-copy-btn">一键复制</button>
               <button type="button" id="termViewBack" class="term-back-corner" data-term-back>返回</button>
             </div>
           </div>
@@ -256,16 +257,17 @@
             <h2>纸质破译文档</h2>
           </header>
           <div class="paper-sheet">
-            <canvas id="docViewScreen" width="260" height="110" aria-label="背包破译文档"></canvas>
+            <canvas id="docViewScreen" width="260" height="90" aria-label="背包破译文档"></canvas>
           </div>
-          <div id="docViewCodesWrap" class="hex-codes-wrap" hidden>
+          <div id="docViewCodesWrap" class="hex-codes-wrap">
             <div class="hex-codes-bar">
               <span>十六进制成果</span>
               <button type="button" id="docViewCopy" class="hex-copy-btn">一键复制</button>
             </div>
-            <pre id="docViewCodes" class="hex-codes"></pre>
+            <pre id="docViewCodes" class="hex-codes">暂无成果</pre>
           </div>
-          <div class="paper-footer">
+          <div class="paper-footer paper-footer-split">
+            <button type="button" id="docViewCopyFooter" class="hex-copy-btn">一键复制</button>
             <button type="button" id="docViewClose" class="paper-close-btn">关闭</button>
           </div>
         </div>
