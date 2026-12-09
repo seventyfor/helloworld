@@ -1191,6 +1191,16 @@ function removeAnchor() {
   const doomed = anchor;
   dropTerminalPicks(doomed);
   dropBuildingPicks(doomed);
+  for (let i = pickList.length - 1; i >= 0; i -= 1) {
+    let node = pickList[i];
+    while (node) {
+      if (node === doomed.root) {
+        pickList.splice(i, 1);
+        break;
+      }
+      node = node.parent;
+    }
+  }
   for (const item of doomed.labels) item.obj.element.remove();
   scene.remove(doomed.root);
   const idx = buildings.indexOf(doomed);
@@ -1934,6 +1944,7 @@ function pickPointer(event) {
     return true;
   });
   const roomHit = roomAlongRay(raycaster.ray);
+  const floorHit = floorAlongRay(raycaster.ray);
   let chosen = null;
   if (roomHit) {
     chosen = hits.find((h) => h.distance <= roomHit.exit + 0.15) || null;
@@ -1943,9 +1954,19 @@ function pickPointer(event) {
   // Held barrier sits on the camera; prefer it over distant room clutter.
   const heldBarrierHit = hits.find((h) => h.object.userData.type === 'held-barrier' && h.distance <= 0.8);
   if (heldBarrierHit) chosen = heldBarrierHit;
+  const aimingBarrier = !heldBarrierHit && barriers.some((item) => item.carried) && walker?.view === 'first';
+  // While aiming a throw, prefer coatable objects in view.
+  if (aimingBarrier) {
+    const aimHit = hits.find((h) => {
+      const type = h.object.userData.type;
+      return type === 'shell' || type === 'nuke' || type === 'key' || type === 'pot'
+        || type === 'seal' || type === 'meteor' || type === 'barrier-film';
+    });
+    if (aimHit && (!chosen || aimHit.distance <= (chosen.distance || 0) + 0.35)) chosen = aimHit;
+  }
   // Near-click film recover: prefer the black membrane when the player is close to its surface.
   const filmHit = hits.find((h) => h.object.userData.type === 'barrier-film' && h.distance <= 1.35);
-  if (!heldBarrierHit && filmHit && (!chosen || chosen.distance >= filmHit.distance - 0.05)) {
+  if (!heldBarrierHit && !aimingBarrier && filmHit && (!chosen || chosen.distance >= filmHit.distance - 0.05)) {
     chosen = filmHit;
   }
   // Terminals are fixtures, not room clutter. Prefer a nearby terminal even if the
@@ -1969,11 +1990,12 @@ function pickPointer(event) {
     if (arrowHit && Math.abs(arrowHit.distance - chosen.distance) < 0.55) chosen = arrowHit;
     else if (wheelHit && Math.abs(wheelHit.distance - chosen.distance) < 0.55) chosen = wheelHit;
   }
-  return { chosen, roomHit };
+  return { chosen, roomHit, floorHit };
 }
 
 function activatePick(result) {
-  const { chosen, roomHit } = result;
+  const { chosen, roomHit, floorHit } = result;
+  if (tryAimBarrierThrow(chosen, floorHit)) return;
   if (chosen) {
     const { type } = chosen.object.userData;
     if (type === 'held') {
@@ -1981,7 +2003,11 @@ function activatePick(result) {
       return;
     }
     if (type === 'held-barrier') {
-      dropBarrier(chosen.object.userData.barrier);
+      setStatus('先点地上的屏障小球拾取，再点物体或地面扔出去');
+      return;
+    }
+    if (type === 'meteor') {
+      setStatus('陨石。拿着屏障小球时，点它可以贴上黑膜');
       return;
     }
     if (type === 'seal') {
@@ -3036,9 +3062,15 @@ function placeMeteor(building) {
   markSolid(stone);
   const root = new THREE.Group();
   root.add(stone);
+  const meteorPick = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), pickMat);
+  meteorPick.position.y = 0.55;
+  meteorPick.userData = { type: 'meteor', building };
+  markVisual(meteorPick);
+  root.add(meteorPick);
+  pickList.push(meteorPick);
   root.position.set(METEOR_MESH.x, METEOR_MESH.floorY, METEOR_MESH.z);
   building.floorGroups[2].add(root);
-  meteor.stones.push({ stone, building });
+  meteor.stones.push({ stone, building, pick: meteorPick });
   if (building === reality) meteor.stone = stone;
 }
 
@@ -3283,13 +3315,32 @@ function placeNuke() {
 }
 
 function barrierHosts() {
+  const building = walker?.building || reality;
   const list = [];
-  if (nuke.group) list.push({ id: 'nuke-shell', group: nuke.group, radius: NUKE_SHELL_R + 0.08, localY: 0 });
-  if (meteor.stone) list.push({ id: 'meteor', group: meteor.stone, radius: 0.78, localY: 0.61 });
-  if (seal.token && !seal.carried) list.push({ id: 'seal', group: seal.token, radius: 0.22, localY: 0 });
-  if (keyItem.mesh && !keyItem.carried && !doorState.keyGone) list.push({ id: 'key', group: keyItem.mesh, radius: 0.16, localY: 0 });
-  if (potItem.mesh && !potItem.carried) list.push({ id: 'pot', group: potItem.mesh, radius: 0.22, localY: 0 });
-  if (nuke.core && !nuke.carried && !nuke.seated) list.push({ id: 'nuke-core', group: nuke.core, radius: 0.18, localY: 0 });
+  if (building === reality && nuke.group) {
+    list.push({ id: 'nuke-shell', group: nuke.group, radius: NUKE_SHELL_R + 0.08, localY: 0 });
+  }
+  const meteorEntry = meteor.stones.find((entry) => entry.building === building);
+  if (meteorEntry?.stone) {
+    const group = meteorEntry.stone.parent || meteorEntry.stone;
+    const scale = meteorEntry.stone.scale?.x || 1;
+    list.push({
+      id: 'meteor',
+      group,
+      radius: Math.max(0.55, 0.78 * scale),
+      localY: 0.61 * (meteorEntry.stone.scale?.y || scale),
+    });
+  }
+  if (building === reality) {
+    if (seal.token && !seal.carried) list.push({ id: 'seal', group: seal.token, radius: 0.22, localY: 0 });
+    if (keyItem.mesh && !keyItem.carried && !doorState.keyGone) {
+      list.push({ id: 'key', group: keyItem.mesh, radius: 0.16, localY: 0 });
+    }
+    if (potItem.mesh && !potItem.carried) list.push({ id: 'pot', group: potItem.mesh, radius: 0.22, localY: 0 });
+    if (nuke.core && !nuke.carried && !nuke.seated) {
+      list.push({ id: 'nuke-core', group: nuke.core, radius: 0.18, localY: 0 });
+    }
+  }
   return list;
 }
 
@@ -3354,20 +3405,156 @@ function coatHost(barrier, host, quiet) {
   sampleBarriers();
 }
 
-function nearestHost(x, y, z) {
-  let best = null;
-  let bestDist = 1.15;
-  for (const host of barrierHosts()) {
-    const dx = host.group.position.x - x;
-    const dy = host.group.position.y + (host.localY || 0) - y;
-    const dz = host.group.position.z - z;
-    const dist = Math.hypot(dx, dy, dz);
-    if (dist < bestDist) {
-      best = host;
-      bestDist = dist;
+function hostWorldPoint(host) {
+  const point = new THREE.Vector3(0, host.localY || 0, 0);
+  host.group.updateWorldMatrix(true, false);
+  host.group.localToWorld(point);
+  return point;
+}
+
+function clearThrowPath(worldPoint, ignoreHostId = null) {
+  if (!walker?.building) return false;
+  const root = walker.building.root;
+  root.updateWorldMatrix(true, false);
+  const eye = new THREE.Vector3(
+    walker.pos.x,
+    walker.pos.y + (walker.eye ?? EYE_HEIGHT),
+    walker.pos.z,
+  ).applyMatrix4(root.matrixWorld);
+  if (barrierBlocksPoint(eye, worldPoint, ignoreHostId)) return false;
+  const dir = worldPoint.clone().sub(eye);
+  const dist = dir.length();
+  if (dist < 0.2) return true;
+  if (dist > 22) return false;
+  raycaster.set(eye, dir.multiplyScalar(1 / dist));
+  raycaster.far = Math.max(0.05, dist - 0.08);
+  const blockers = sightMeshes.filter((mesh) => {
+    if (!isShown(mesh)) return false;
+    // The film on the target itself should not block throwing onto that object.
+    if (ignoreHostId) {
+      const owner = barriers.find((item) => item.film === mesh || item.filmPick === mesh);
+      if (owner?.host === ignoreHostId) return false;
     }
+    return true;
+  });
+  const hit = raycaster.intersectObjects(blockers, false)[0];
+  raycaster.far = Infinity;
+  return !hit;
+}
+
+function resolveBarrierHost(chosen) {
+  if (!chosen) return null;
+  const type = chosen.object.userData.type;
+  let id = null;
+  if (type === 'shell') id = 'nuke-shell';
+  else if (type === 'nuke') id = 'nuke-core';
+  else if (type === 'key') id = 'key';
+  else if (type === 'pot') id = 'pot';
+  else if (type === 'seal') id = 'seal';
+  else if (type === 'meteor') id = 'meteor';
+  else if (type === 'barrier-film') id = chosen.object.userData.barrier?.host || null;
+  if (!id) return null;
+  return barrierHosts().find((host) => host.id === id) || null;
+}
+
+function floorAlongRay(ray) {
+  if (!walker?.building) return null;
+  const root = walker.building.root;
+  root.updateWorldMatrix(true, false);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const origin = ray.origin.clone().applyMatrix4(inv);
+  const tip = ray.origin.clone().add(ray.direction).applyMatrix4(inv);
+  const dir = tip.sub(origin);
+  if (dir.lengthSq() < 1e-10) return null;
+  dir.normalize();
+  let best = null;
+  for (let floor = 0; floor < FLOORS; floor += 1) {
+    if (!visibleFloors.has(floor)) continue;
+    const planeY = floor * FLOOR_H;
+    if (Math.abs(dir.y) < 1e-8) continue;
+    const t = (planeY - origin.y) / dir.y;
+    if (t < 0.25 || t > 28) continue;
+    const x = origin.x + dir.x * t;
+    const z = origin.z + dir.z * t;
+    const layoutX = mx(x);
+    const inside = cells().some((cell) => (
+      layoutX >= cell.x0 - 1e-4 && layoutX <= cell.x1 + 1e-4
+      && z >= cell.z0 - 1e-4 && z <= cell.z1 + 1e-4
+    ));
+    if (!inside) continue;
+    if (!best || t < best.t) best = { floor, x, z, y: planeY + 0.08, t };
   }
   return best;
+}
+
+function landBarrierBall(barrier, x, y, z, floor) {
+  barrier.carried = false;
+  barrier.form = 'ball';
+  barrier.host = null;
+  barrier.trapped = false;
+  barrier.radius = 0.06;
+  if (barrier.film?.parent) barrier.film.parent.remove(barrier.film);
+  if (barrier.film) barrier.film.visible = false;
+  syncHeldBarrier(true);
+  walker.building.floorGroups[floor].add(barrier.mesh);
+  barrier.mesh.position.set(x, y, z);
+  showBarrierForm(barrier);
+  sampleBarriers();
+}
+
+function throwBarrierAtHost(barrier, host) {
+  const target = hostWorldPoint(host);
+  if (!clearThrowPath(target, host.id)) {
+    setStatus('中间有遮挡，屏障小球扔不过去');
+    return false;
+  }
+  barrier.carried = false;
+  syncHeldBarrier(true);
+  coatHost(barrier, host, false);
+  sampleBarriers();
+  return true;
+}
+
+function throwBarrierToGround(barrier, floorHit) {
+  const local = new THREE.Vector3(floorHit.x, floorHit.y, floorHit.z);
+  const world = local.clone().applyMatrix4(walker.building.root.matrixWorld);
+  if (!clearThrowPath(world)) {
+    setStatus('中间有遮挡，屏障小球扔不过去');
+    return false;
+  }
+  landBarrierBall(barrier, floorHit.x, floorHit.y, floorHit.z, floorHit.floor);
+  setStatus('屏障小球已落到地面');
+  return true;
+}
+
+function tryAimBarrierThrow(chosen, floorHit) {
+  const barrier = barriers.find((item) => item.carried);
+  if (!barrier || !walker || walker.view !== 'first') return false;
+  if (chosen?.object.userData.type === 'held-barrier') {
+    setStatus('再点视野里的物体或地面扔出屏障小球');
+    return true;
+  }
+  if (chosen?.object.userData.type === 'barrier') {
+    setStatus('手里已经有一颗屏障小球，先点物体或地面扔出去');
+    return true;
+  }
+  const host = resolveBarrierHost(chosen);
+  const hostDist = chosen && host ? chosen.distance : Infinity;
+  const floorDist = floorHit ? floorHit.t : Infinity;
+  if (host && hostDist <= floorDist + 0.05) {
+    throwBarrierAtHost(barrier, host);
+    return true;
+  }
+  if (floorHit) {
+    throwBarrierToGround(barrier, floorHit);
+    return true;
+  }
+  if (host) {
+    throwBarrierAtHost(barrier, host);
+    return true;
+  }
+  setStatus('请点视野里的物体表面，或点地面让小球落地');
+  return true;
 }
 
 function takeBarrier(barrier) {
@@ -3377,7 +3564,7 @@ function takeBarrier(barrier) {
     return;
   }
   if (barrier.carried) {
-    dropBarrier(barrier);
+    setStatus('再点视野里的物体或地面扔出屏障小球');
     return;
   }
   if (!canCarry(carriedIds(), 'barrier')) {
@@ -3390,11 +3577,14 @@ function takeBarrier(barrier) {
       return;
     }
   }
+  if (walker && walker.view !== 'first') {
+    setWalkerView('first');
+  }
   barrier.carried = true;
   barrier.mesh.visible = false;
   sampleBarriers();
   syncHeldBarrier(true);
-  setStatus('已拿起屏障小球（0.5 千克）。再点手里的小球扔到面前；靠近物体会贴成黑膜');
+  setStatus('已拿起屏障小球（0.5 千克）。再点视野里的物体贴成黑膜，点地面则落地');
 }
 
 function dropBarrier(barrier) {
@@ -3404,22 +3594,8 @@ function dropBarrier(barrier) {
   const x = walker.pos.x + forward.x * 0.75;
   const z = walker.pos.z + forward.z * 0.75;
   const y = floor * FLOOR_H + 0.08;
-  barrier.carried = false;
-  syncHeldBarrier(true);
-  const host = nearestHost(x, y, z);
-  if (host) {
-    coatHost(barrier, host, false);
-    sampleBarriers();
-    return;
-  }
-  barrier.form = 'ball';
-  barrier.host = null;
-  barrier.trapped = false;
-  walker.building.floorGroups[floor].add(barrier.mesh);
-  barrier.mesh.position.set(x, y, z);
-  showBarrierForm(barrier);
-  sampleBarriers();
-  setStatus('屏障小球已扔到面前');
+  landBarrierBall(barrier, x, y, z, floor);
+  setStatus('屏障小球已放到面前地上');
 }
 
 function recoverBarrier(barrier) {
@@ -3477,9 +3653,10 @@ function placeBarriers() {
   coatHost(wrap, barrierHosts().find((host) => host.id === 'nuke-shell'), true);
 }
 
-function barrierBlocksPoint(eye, point) {
+function barrierBlocksPoint(eye, point, ignoreHostId = null) {
   for (const barrier of barriers) {
     if (barrier.form !== 'film' || !barrier.film) continue;
+    if (ignoreHostId && barrier.host === ignoreHostId) continue;
     const center = new THREE.Vector3();
     barrier.film.getWorldPosition(center);
     if (segmentHitsSphere(eye.x, eye.y, eye.z, point.x, point.y, point.z, center.x, center.y, center.z, barrier.radius * 0.98)) {
@@ -5347,20 +5524,29 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     return;
   }
   if (event.buttons) return;
-  const { chosen, roomHit } = pickPointer(event);
+  const { chosen, roomHit, floorHit } = pickPointer(event);
+  const aiming = barriers.some((item) => item.carried) && walker?.view === 'first';
   if (chosen) {
     const { type, door } = chosen.object.userData;
     renderer.domElement.style.cursor = 'pointer';
     if (type === 'held') setStatus('点击放到面前的地上');
-    else if (type === 'seal') setStatus('1-4 的印章，点击拾取');
+    else if (type === 'seal') setStatus(aiming ? '点印章：无遮挡时屏障会贴成黑膜' : '1-4 的印章，点击拾取');
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：拾取 1-4 的印章后，点这里选择印记');
     else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
     else if (type === 'hatch') setStatus(chosen.object.userData.door.hatchOpen ? '小窗已拉开，点击关上' : '小窗，点击拉开。和脑袋一样高，可以看外面');
-    else if (type === 'shell') setStatus(nuke.split ? '点击把金属外壳合上' : '点击把金属外壳拆成两半');
-    else if (type === 'nuke') setStatus(nuke.carried ? '点击放到面前' : '取出里面的核弹');
-    else if (type === 'key') setStatus('钥匙，点击拾取');
-    else if (type === 'pot') setStatus('透析壶，点击拾取');
+    else if (type === 'shell') {
+      setStatus(aiming
+        ? '点金属外壳：无遮挡时屏障会贴成黑膜'
+        : (nuke.split ? '点击把金属外壳合上' : '点击把金属外壳拆成两半'));
+    }
+    else if (type === 'nuke') {
+      setStatus(aiming
+        ? '点核弹：无遮挡时屏障会贴成黑膜'
+        : (nuke.carried ? '点击放到面前' : '取出里面的核弹'));
+    }
+    else if (type === 'key') setStatus(aiming ? '点钥匙：无遮挡时屏障会贴成黑膜' : '钥匙，点击拾取');
+    else if (type === 'pot') setStatus(aiming ? '点透析壶：无遮挡时屏障会贴成黑膜' : '透析壶，点击拾取');
     else if (type === 'terminal') {
       const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
       const onAnchor = term?.building?.kind === 'anchor'
@@ -5370,10 +5556,24 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         ? '锚定世界的终端：可见，但不能操作'
         : '终端机：点击打开电脑桌面');
     }
-    else if (type === 'barrier') setStatus('屏障小球，点击拾取；拿在手里后再点一次扔出去');
-    else if (type === 'held-barrier') setStatus('点击把手里的屏障小球扔到面前');
-    else if (type === 'barrier-film') setStatus('走近并点击黑膜表面，才能收回成小球');
+    else if (type === 'barrier') setStatus('屏障小球，点击拾取；再点物体贴黑膜，或点地面落地');
+    else if (type === 'held-barrier') setStatus('已拿起。再点视野里的物体或地面扔出去');
+    else if (type === 'meteor') {
+      setStatus(aiming
+        ? '点陨石：无遮挡时屏障会贴成黑膜'
+        : '陨石。先拾取屏障小球，再点它可以贴膜');
+    }
+    else if (type === 'barrier-film') {
+      setStatus(aiming
+        ? '点已有黑膜的物体：外层屏障会再包一层'
+        : '走近并点击黑膜表面，才能收回成小球');
+    }
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
+    return;
+  }
+  if (aiming && floorHit) {
+    renderer.domElement.style.cursor = 'pointer';
+    setStatus('点地面：屏障小球会直接落地，不形成黑膜');
     return;
   }
   if (roomHit && markMode !== 'off') {
