@@ -4043,7 +4043,8 @@ function updateVitalsAndRadiation(dtWorld) {
   Object.assign(vitals, tickRadiationExposure(vitals, zone, sealed ? 0 : dtWorld, sealed));
   if (!beforeDying && vitals.dying) deliverDyingToOwnPod();
   const own = ownPodIndex();
-  if (walker.podIndex === own && walker.podIndex >= 0) {
+  // Healing only while lying in the own pod with the lid closed.
+  if (walker.podIndex === own && walker.podIndex >= 0 && podSealedForWalker()) {
     Object.assign(vitals, tickPodHeal(vitals, dtWorld, true));
     if (beforeDying && !vitals.dying) setStatus('休眠修复完成，健康已恢复至 100%');
   }
