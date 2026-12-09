@@ -898,7 +898,23 @@ body.day .seal-caption { color: #1a3344; text-shadow: none; }
 
 #walkHud button { pointer-events: auto; min-height: 34px; }
 
-#enterBuilding { width: 100%; }
+#anchorHudTools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#anchorHudTools .row {
+  display: flex;
+  gap: 6px;
+}
+
+#anchorHudTools .row button {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 6px 4px;
+}
 
 #anchorHudTools[hidden] { display: none !important; }
 

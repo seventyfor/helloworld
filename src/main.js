@@ -76,6 +76,7 @@ const scene = new THREE.Scene();
 function mx(x) { return BUILD_L - x; }
 
 const camera = new THREE.PerspectiveCamera(ORBIT_FOV, 1, 0.08, 300);
+scene.add(camera);
 camera.position.set(-8, 17, -12);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -165,6 +166,8 @@ const buildings = [];
 let active = null;
 let reality = null;
 let anchor = null;
+// 'copy' = sidebar duplicate; 'seal' = return-mark world. Only copy shows the walk HUD tools.
+let anchorSource = null;
 
 function beginBuilding(kind, color) {
   ensurePacks();
@@ -1167,18 +1170,33 @@ function dropBuildingPicks(b) {
   }
 }
 
+function dropTerminalPicks(building) {
+  const drop = new Set(
+    terminalRecords.filter((term) => term.building === building).map((term) => term.pick),
+  );
+  for (let i = pickList.length - 1; i >= 0; i -= 1) {
+    if (drop.has(pickList[i])) pickList.splice(i, 1);
+  }
+  for (let i = terminalRecords.length - 1; i >= 0; i -= 1) {
+    if (terminalRecords[i].building === building) terminalRecords.splice(i, 1);
+  }
+}
+
 function removeAnchor() {
   if (!anchor) return;
   if (seal.phase) {
     setStatus('要结束锚定，请用印章回到现实');
     return;
   }
-  dropBuildingPicks(anchor);
-  for (const item of anchor.labels) item.obj.element.remove();
-  scene.remove(anchor.root);
-  const idx = buildings.indexOf(anchor);
+  const doomed = anchor;
+  dropTerminalPicks(doomed);
+  dropBuildingPicks(doomed);
+  for (const item of doomed.labels) item.obj.element.remove();
+  scene.remove(doomed.root);
+  const idx = buildings.indexOf(doomed);
   if (idx >= 0) buildings.splice(idx, 1);
   anchor = null;
+  anchorSource = null;
   if (walker?.building?.kind === 'anchor') exitWalker(true);
   reality.root.position.set(0, 0, 0);
   reality.root.quaternion.identity();
@@ -1192,11 +1210,11 @@ function removeAnchor() {
   if (closeAll) closeAll.disabled = true;
   const anchorDoors = document.getElementById('anchorDoorList');
   if (anchorDoors) anchorDoors.replaceChildren();
-  meteor.stones = meteor.stones.filter((entry) => entry.building !== anchor);
+  meteor.stones = meteor.stones.filter((entry) => entry.building !== doomed);
   for (let i = sightMeshes.length - 1; i >= 0; i -= 1) {
     let node = sightMeshes[i];
     while (node) {
-      if (node === anchor.root) {
+      if (node === doomed.root) {
         sightMeshes.splice(i, 1);
         break;
       }
@@ -1216,7 +1234,7 @@ function removeAnchor() {
   setStatus('已移除锚定建筑，现实建筑回到原位');
 }
 
-function makeAnchor() {
+function makeAnchor(source = 'copy') {
   if (seal.phase) {
     setStatus('回归印记的时期还没结束，不能另行复制');
     return;
@@ -1229,6 +1247,7 @@ function makeAnchor() {
   buildDoorsAndLabels(false);
   anchor = active;
   active = saved;
+  anchorSource = source === 'seal' ? 'seal' : 'copy';
   mountDoorButtons(anchor, document.getElementById('anchorDoorList'));
   aligning = true;
   for (const src of reality.doors) {
@@ -1244,6 +1263,7 @@ function makeAnchor() {
   }
   aligning = false;
   placeMeteor(anchor);
+  placeTerminals(anchor);
   anchor.root.position.copy(reality.root.position);
   anchor.root.quaternion.copy(reality.root.quaternion);
   anchor.root.updateMatrixWorld(true);
@@ -1255,7 +1275,9 @@ function makeAnchor() {
   document.getElementById('closeAllAnchor').disabled = false;
   refreshStateButtons();
   syncAnchorHudTools();
-  setStatus('已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
+  setStatus(anchorSource === 'seal'
+    ? '回归印记已生成锚定世界'
+    : '已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
 }
 
 function anchorReplayLocked(door) {
@@ -1918,10 +1940,18 @@ function pickPointer(event) {
   } else if (hits.length) {
     chosen = hits[0];
   }
+  // Held barrier sits on the camera; prefer it over distant room clutter.
+  const heldBarrierHit = hits.find((h) => h.object.userData.type === 'held-barrier' && h.distance <= 0.8);
+  if (heldBarrierHit) chosen = heldBarrierHit;
+  // Near-click film recover: prefer the black membrane when the player is close to its surface.
+  const filmHit = hits.find((h) => h.object.userData.type === 'barrier-film' && h.distance <= 1.35);
+  if (!heldBarrierHit && filmHit && (!chosen || chosen.distance >= filmHit.distance - 0.05)) {
+    chosen = filmHit;
+  }
   // Terminals are fixtures, not room clutter. Prefer a nearby terminal even if the
   // room ray exits a little early after a teleport or when standing by the wall.
   const termHit = hits.find((h) => h.object.userData.type === 'terminal' && h.distance <= 3.4);
-  if (termHit && (!chosen || chosen.object.userData.type !== 'terminal')) {
+  if (!heldBarrierHit && !filmHit && termHit && (!chosen || chosen.object.userData.type !== 'terminal')) {
     if (!chosen || termHit.distance <= (chosen.distance || 0) + 0.55) chosen = termHit;
   }
   if (event.shiftKey && anchor) {
@@ -2735,7 +2765,7 @@ function triggerReturnMark() {
     triggerAt: now,
   };
   seal.triggerAt = now;
-  makeAnchor();
+  makeAnchor('seal');
   seal.phase = 'prep-in';
   seal.returnMarked = false;
   seal.returnBind = null;
@@ -3085,6 +3115,11 @@ function placeWorldProps() {
   reality.floorGroups[1].add(pot);
   potItem.mesh = pot;
 
+  placeTerminals(reality);
+}
+
+function placeTerminals(building) {
+  if (!building) return;
   // Terminals are only on floors 2 and 3. Floor 1 has none.
   for (const floor of [1, 2]) {
     for (const cell of cells()) {
@@ -3111,15 +3146,15 @@ function placeWorldProps() {
       term.add(desk, screen);
       const termPick = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.5), pickMat);
       termPick.position.y = 0.55;
-      termPick.userData = { type: 'terminal', floor: floor + 1 };
+      termPick.userData = { type: 'terminal', floor: floor + 1, building };
       // Keep terminal hits pickable even when that floor's decoration is filtered out.
       termPick.userData.kind = 'pick';
       markVisual(termPick);
       term.add(termPick);
       pickList.push(termPick);
       term.position.set(cx, floor * FLOOR_H, cz);
-      reality.floorGroups[floor].add(term);
-      terminalRecords.push({ group: term, pick: termPick, floor, cell: cell.id });
+      building.floorGroups[floor].add(term);
+      terminalRecords.push({ group: term, pick: termPick, floor, cell: cell.id, building });
     }
   }
 }
@@ -3351,7 +3386,7 @@ function takeBarrier(barrier) {
   barrier.carried = true;
   barrier.mesh.visible = false;
   sampleBarriers();
-  syncHeldBarrier(!!(realMode && walker));
+  syncHeldBarrier(true);
   setStatus('已拿起屏障小球（0.5 千克）。再点手里的小球扔到面前；靠近物体会贴成黑膜');
 }
 
@@ -3363,7 +3398,7 @@ function dropBarrier(barrier) {
   const z = walker.pos.z + forward.z * 0.75;
   const y = floor * FLOOR_H + 0.08;
   barrier.carried = false;
-  syncHeldBarrier(!!(realMode && walker));
+  syncHeldBarrier(true);
   const host = nearestHost(x, y, z);
   if (host) {
     coatHost(barrier, host, false);
@@ -3384,33 +3419,45 @@ function recoverBarrier(barrier) {
   if (!barrier || barrier.form !== 'film' || !walker || !barrier.film) return;
   const center = new THREE.Vector3();
   barrier.film.getWorldPosition(center);
-  const body = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z).applyMatrix4(walker.building.root.matrixWorld);
-  const dist = body.distanceTo(center);
-  if (Math.abs(dist - barrier.radius) > 0.5) {
-    setStatus('要碰到黑膜表面，屏障才会收回成小球');
+  const hand = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z).applyMatrix4(walker.building.root.matrixWorld);
+  const dist = hand.distanceTo(center);
+  // Close-range click only. Do not auto-peel when walking through the film.
+  if (Math.abs(dist - barrier.radius) > 0.35) {
+    setStatus('要走近并点到黑膜表面，屏障才会收回成小球');
     return;
   }
   const hostId = barrier.host;
   const floor = Math.max(0, Math.min(2, Math.floor((walker.pos.y + 0.05) / FLOOR_H)));
+  const forward = lookLocal(walker.yaw, 0);
   barrier.form = 'ball';
   barrier.host = null;
   barrier.trapped = false;
+  barrier.carried = false;
   barrier.radius = 0.06;
   barrier.film.visible = false;
   if (barrier.film.parent) barrier.film.parent.remove(barrier.film);
   walker.building.floorGroups[floor].add(barrier.mesh);
-  barrier.mesh.position.set(walker.pos.x + 0.45, floor * FLOOR_H + 0.08, walker.pos.z);
+  barrier.mesh.position.set(
+    walker.pos.x + forward.x * 0.55,
+    floor * FLOOR_H + 0.08,
+    walker.pos.z + forward.z * 0.55,
+  );
   showBarrierForm(barrier);
   for (const inner of barriers) {
     if (!inner.trapped || inner.host !== hostId) continue;
     inner.trapped = false;
     inner.host = null;
+    inner.carried = false;
     walker.building.floorGroups[floor].add(inner.mesh);
-    inner.mesh.position.set(walker.pos.x + 0.75, floor * FLOOR_H + 0.08, walker.pos.z);
+    inner.mesh.position.set(
+      walker.pos.x + forward.x * 0.85,
+      floor * FLOOR_H + 0.08,
+      walker.pos.z + forward.z * 0.85,
+    );
     showBarrierForm(inner);
   }
   sampleBarriers();
-  setStatus('黑膜已收回成屏障小球');
+  setStatus('黑膜已收回成屏障小球，落在地上，可以再拿再扔');
 }
 
 function placeBarriers() {
@@ -4319,15 +4366,16 @@ function syncHeldBarrier(show) {
   const carried = barriers.find((barrier) => barrier.carried);
   if (!heldBarrier) {
     const group = new THREE.Group();
+    // Unlit material so the held ball stays visible even without scene lights on the camera.
     const ball = new THREE.Mesh(
-      new THREE.SphereGeometry(0.045, 14, 10),
-      new THREE.MeshLambertMaterial({ color: 0x0a0a0a }),
+      new THREE.SphereGeometry(0.05, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0x111111 }),
     );
     ball.raycast = () => {};
-    const pick = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), pickMat);
+    const pick = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), pickMat);
     pick.userData = { type: 'held-barrier', barrier: null };
     group.add(ball, pick);
-    group.position.set(0.14, -0.08, -0.22);
+    group.position.set(0.16, -0.1, -0.28);
     pickList.push(pick);
     heldBarrier = { group, pick };
   }
@@ -4335,6 +4383,7 @@ function syncHeldBarrier(show) {
   const want = !!(show && carried && walker && walker.view === 'first');
   if (want && heldBarrier.group.parent !== camera) camera.add(heldBarrier.group);
   else if (!want && heldBarrier.group.parent) heldBarrier.group.parent.remove(heldBarrier.group);
+  if (heldBarrier.group) heldBarrier.group.visible = want;
 }
 
 function syncHeldKey(show) {
@@ -4556,19 +4605,26 @@ function updateSealHud() {
 
 function syncAnchorHudTools() {
   const tools = document.getElementById('anchorHudTools');
-  if (tools) tools.hidden = !anchor;
+  // Seal-created anchors hide these copy-only visibility/enter tools.
+  if (tools) tools.hidden = !(anchor && anchorSource === 'copy');
   const panel = document.getElementById('pairPanel');
   if (panel) panel.hidden = !anchor;
   refreshEnterButton();
 }
 
 function refreshEnterButton() {
-  const btn = document.getElementById('enterBuilding');
-  if (!btn) return;
   const inAnchor = walker?.building?.kind === 'anchor';
-  btn.textContent = inAnchor ? '进入现实' : '进入锚定';
-  btn.classList.toggle('active', !!inAnchor);
-  btn.disabled = !!seal.phase || !anchor;
+  const locked = !!seal.phase || !anchor;
+  const enterReal = document.getElementById('enterReal');
+  const enterAnchor = document.getElementById('enterAnchor');
+  if (enterReal) {
+    enterReal.disabled = locked || !walker || !inAnchor;
+    enterReal.classList.toggle('active', !!walker && !inAnchor);
+  }
+  if (enterAnchor) {
+    enterAnchor.disabled = locked || !walker || inAnchor;
+    enterAnchor.classList.toggle('active', !!inAnchor);
+  }
 }
 
 function lookUpLocal(yaw, pitch) {
@@ -4931,14 +4987,14 @@ function applyShownBuildings() {
   if (reality) reality.root.visible = showReal;
   if (anchor) anchor.root.visible = showAnchor;
   const realBtn = document.getElementById('showReal');
-  const anchorBtn = document.getElementById('showAnchor');
+  const hideAnchorBtn = document.getElementById('hideAnchor');
   if (realBtn) {
     realBtn.classList.toggle('active', showReal);
     realBtn.textContent = showReal ? '隐藏现实' : '显示现实';
   }
-  if (anchorBtn) {
-    anchorBtn.classList.toggle('active', showAnchor && !!anchor);
-    anchorBtn.textContent = showAnchor ? '隐藏锚定' : '显示锚定';
+  if (hideAnchorBtn) {
+    hideAnchorBtn.classList.toggle('active', showAnchor && !!anchor);
+    hideAnchorBtn.textContent = showAnchor ? '隐藏锚定' : '显示锚定';
   }
   syncAnchorHudTools();
 }
@@ -5205,17 +5261,6 @@ function stepWalker(dt) {
       feet.z = METEOR_MESH.z + (dz / dist) * reach;
     }
   }
-  for (const barrier of barriers) {
-    if (barrier.form === 'film') {
-      const center = new THREE.Vector3();
-      barrier.film.getWorldPosition(center);
-      const body = new THREE.Vector3(feet.x, feet.y + 0.9, feet.z).applyMatrix4(walker.building.root.matrixWorld);
-      if (Math.abs(body.distanceTo(center) - barrier.radius) < 0.28) {
-        recoverBarrier(barrier);
-        break;
-      }
-    }
-  }
   syncHoverItems();
   sampleCarriedItems();
   updateMeteorAndDecipher();
@@ -5311,6 +5356,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'terminal') setStatus('终端机：点击打开电脑桌面');
     else if (type === 'barrier') setStatus('屏障小球，点击拾取；拿在手里后再点一次扔出去');
     else if (type === 'held-barrier') setStatus('点击把手里的屏障小球扔到面前');
+    else if (type === 'barrier-film') setStatus('走近并点击黑膜表面，才能收回成小球');
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
     return;
   }
@@ -5477,37 +5523,64 @@ document.getElementById('showReal').addEventListener('click', () => {
     setStatus('这个时期的建筑显示由印章控制');
     return;
   }
+  if (anchorSource !== 'copy') {
+    setStatus('只有侧边栏复制出的锚定世界才能用这些按钮');
+    return;
+  }
   showReal = !showReal;
   applyShownBuildings();
   setStatus(showReal ? '现实建筑已显示' : '现实建筑已隐藏，重叠处保持当前建筑风格');
 });
-document.getElementById('showAnchor').addEventListener('click', () => {
+document.getElementById('hideAnchor').addEventListener('click', () => {
   if (seal.phase) {
     setStatus('这个时期的建筑显示由印章控制');
     return;
   }
-  if (!anchor) {
-    setStatus('请先复制锚定建筑，才能显示或隐藏它');
+  if (!anchor || anchorSource !== 'copy') {
+    setStatus('只有侧边栏复制出的锚定世界才能用这些按钮');
     return;
   }
   showAnchor = !showAnchor;
   applyShownBuildings();
   setStatus(showAnchor ? '锚定建筑已显示' : '锚定建筑已隐藏，重叠处保持当前建筑风格');
 });
-document.getElementById('enterBuilding').addEventListener('click', () => {
+document.getElementById('enterReal').addEventListener('click', () => {
   if (!walker) {
     setStatus('请先进入平视');
     return;
   }
-  if (!anchor) {
-    setStatus('请先复制锚定建筑');
+  if (!anchor || anchorSource !== 'copy') {
+    setStatus('只有侧边栏复制出的锚定世界才能用这些按钮');
     return;
   }
   if (seal.phase) {
     setStatus('时期由印章按顺序切换，不能从这里跳转');
     return;
   }
-  switchWalkerBuilding(walker.building?.kind === 'anchor' ? 'real' : 'anchor');
+  if (walker.building?.kind === 'real') {
+    setStatus('已经在现实建筑里');
+    return;
+  }
+  switchWalkerBuilding('real');
+});
+document.getElementById('enterAnchor').addEventListener('click', () => {
+  if (!walker) {
+    setStatus('请先进入平视');
+    return;
+  }
+  if (!anchor || anchorSource !== 'copy') {
+    setStatus('只有侧边栏复制出的锚定世界才能用这些按钮');
+    return;
+  }
+  if (seal.phase) {
+    setStatus('时期由印章按顺序切换，不能从这里跳转');
+    return;
+  }
+  if (walker.building?.kind === 'anchor') {
+    setStatus('已经在锚定建筑里');
+    return;
+  }
+  switchWalkerBuilding('anchor');
 });
 document.getElementById('viewToggle').addEventListener('click', () => {
   if (!walker) return;
