@@ -131,7 +131,7 @@ export function bodyStoppedByNuke(contact, moved, need) {
 }
 
 export const BODY_KG = 90;
-export const ITEM_KG = { seal: 0.1, key: 0.2, pot: 1, nuke: NUKE_KG, barrier: 0.5 };
+export const ITEM_KG = { seal: 0.1, key: 0.2, pot: 1, nuke: NUKE_KG, barrier: 0.5, doc: 0.05 };
 
 // Annihilation is only a real object cut by an anchor-world object.
 // Objects brought in together never carve each other and never become one solid.

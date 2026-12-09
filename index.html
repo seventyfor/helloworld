@@ -175,17 +175,22 @@
       </div>
       <div id="radBadge" hidden>☢ 强辐射</div>
       <form id="bindBox" hidden>
-        <p>绑定只决定这件物品是否与人偶同时进入、同时离开锚定世界。从现实世界一起带进去的物体之间不会湮灭，也不会合成一块。</p>
-        <p>体重 90 千克，印章 0.1 千克，钥匙 0.2 千克，透析壶 1 千克，核弹弹芯 0.3 千克。</p>
-        <label id="bindSealRow"><input type="checkbox" id="bindSeal" /> 绑定印章</label>
-        <label id="bindKeyRow"><input type="checkbox" id="bindKey" /> 绑定钥匙</label>
-        <label id="bindPotRow"><input type="checkbox" id="bindPot" /> 绑定透析壶</label>
-        <label id="bindNukeRow"><input type="checkbox" id="bindNuke" /> 绑定核弹</label>
+        <p>只能绑定背包里的物品。绑定后才会跟人偶一起进入锚入期；没绑定的会丢在原地。</p>
+        <p>背包最多 6 格。一起带进去的物体之间不会湮灭，也不会合成一块。</p>
+        <div id="bindList"></div>
         <div class="row">
           <button type="button" id="bindConfirm">绑定并触发</button>
           <button type="button" id="bindSkip">不绑定，直接触发</button>
         </div>
       </form>
+      <div id="barrierAimPanel" hidden>
+        <header class="pack-head">
+          <h2>选择套膜目标</h2>
+          <button type="button" id="barrierAimCancel">取消</button>
+        </header>
+        <p class="pack-hint">仅列出当前视野内、中间没有遮挡的物体。点一项即可把屏障小球套上去。</p>
+        <div id="barrierAimList"></div>
+      </div>
       <div id="codePad" hidden>
         <div class="term-monitor">
           <header class="term-bar">
@@ -322,6 +327,24 @@
             </span>
             <span class="skill-name" id="viewToggleLabel">第一人称</span>
           </button>
+          <button type="button" id="packBtn" class="skill-btn pack-btn" title="打开背包">
+            <span class="skill-glyph">🎒</span>
+            <span class="skill-name">背包</span>
+            <span id="packCount" class="pack-count">0</span>
+          </button>
+        </div>
+        <div id="packPanel" hidden>
+          <header class="pack-head">
+            <h2>随身背包</h2>
+            <button type="button" id="packClose">收起</button>
+          </header>
+          <p class="pack-hint">最多 6 格。拖到画面可放下；印章随身即可用，屏障小球需点「使用」。</p>
+          <div id="packGrid" class="pack-grid"></div>
+          <div class="pack-actions">
+            <button type="button" id="packUse" disabled>使用</button>
+            <button type="button" id="packDrop" disabled>放到地上</button>
+          </div>
+          <p id="packStatus" class="pack-status"></p>
         </div>
         <div id="anchorHudTools" hidden>
           <div class="row">
