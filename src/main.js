@@ -2530,7 +2530,8 @@ function captureSealSnapshot() {
   };
 }
 
-const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke', 'shell'];
+// Solid/carvable metal only. Shell is packable but hollow — keep it out of volumeLists.
+const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke'];
 const BACKPACK_SLOTS = 6;
 const PACK_META = {
   seal: { name: '印章', icon: '🔏' },
@@ -5039,6 +5040,7 @@ function initItemSolids() {
 function registerVolume(id, group) {
   const mesh = group?.userData?.volumeMesh;
   if (!mesh) return;
+  if (!volumeLists[id]) volumeLists[id] = [];
   if (!volumeLists[id].includes(mesh)) {
     mesh.material = mesh.material.clone();
     mesh.material.side = THREE.DoubleSide;
@@ -5073,7 +5075,7 @@ function syncSection() {
   section.plane.normal.set(0, -1, 0);
   section.plane.constant = section.y;
   for (const id of CARRIED_IDS) {
-    for (const mesh of volumeLists[id]) syncSectionMaterial(mesh);
+    for (const mesh of (volumeLists[id] || [])) syncSectionMaterial(mesh);
     clearEchoClip(echoItems[id]);
   }
   renderer.localClippingEnabled = true;
@@ -5136,7 +5138,7 @@ function adoptSolid(id, geometry, cutterId) {
   const prev = solidState[id]?.geometry;
   geometry.computeBoundingBox();
   solidState[id] = { geometry, generation: (solidState[id]?.generation || 0) + 1 };
-  for (const mesh of volumeLists[id]) {
+  for (const mesh of (volumeLists[id] || [])) {
     mesh.geometry = geometry;
     const group = mesh.parent;
     if (!group) continue;
