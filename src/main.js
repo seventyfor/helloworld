@@ -1985,8 +1985,10 @@ function pickPointer(event) {
           walker.pos.y + 0.9,
           walker.pos.z,
         ).applyMatrix4(walker.building.root.matrixWorld);
-        const nearSurface = Math.abs(hand.distanceTo(center) - barrier.radius) <= 0.45;
-        if (nearSurface && (!chosen || filmHit.distance <= (chosen.distance || 0) + 0.12)) {
+        const dist = hand.distanceTo(center);
+        const nearSurface = Math.abs(dist - barrier.radius) <= 0.55
+          || (dist <= barrier.radius + 0.95 && dist >= Math.max(0.05, barrier.radius - 0.95));
+        if (nearSurface && (!chosen || filmHit.distance <= (chosen.distance || 0) + 0.2)) {
           chosen = filmHit;
           filmChosen = true;
         }
@@ -2147,7 +2149,7 @@ function activatePick(result) {
       return;
     }
     if (type === 'barrier-film') {
-      recoverBarrier(chosen.object.userData.barrier);
+      recoverBarrier(chosen.object.userData.barrier, chosen.point || null);
       return;
     }
     if (type === 'marker') {
@@ -3327,6 +3329,15 @@ function syncHeldStamp(show) {
 
 const SEAL_HOME = { x: 17.5, z: 12.5 };
 const SEAL_SHOW_SCALE = 3;
+// World-space half-thickness when the stamp lies on its side (long axis horizontal).
+const SEAL_GROUND_HALF = 0.034 * 0.5 * SEAL_SHOW_SCALE;
+
+function poseSealToken(mesh, x, supportY, z, { hover = false } = {}) {
+  if (!mesh) return;
+  // Lie flat: long axis along +X, resting on a face so it does not clip the floor.
+  mesh.rotation.set(0, 0, Math.PI / 2);
+  mesh.position.set(x, hover ? supportY : supportY + SEAL_GROUND_HALF + 0.002, z);
+}
 
 function placeRoomSeal() {
   const group = buildInkSeal();
@@ -3336,14 +3347,15 @@ function placeRoomSeal() {
       markSolid(obj);
     }
   });
-  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.22), pickMat);
-  pick.position.y = 0.02;
+  const pick = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.28), pickMat);
+  pick.position.set(0, 0, 0);
   pick.userData = { type: 'seal' };
   markVisual(pick);
   group.add(pick);
   pickList.push(pick);
   group.scale.setScalar(SEAL_SHOW_SCALE);
-  group.position.set(SEAL_HOME.x, 1.55, SEAL_HOME.z);
+  const spot = hoverPoint('1-4') || { x: SEAL_HOME.x, y: 0.72, z: SEAL_HOME.z };
+  poseSealToken(group, spot.x, spot.y, spot.z, { hover: true });
   reality.floorGroups[0].add(group);
   seal.token = group;
 }
@@ -3975,14 +3987,17 @@ function dropBarrier(barrier) {
   setStatus('屏障小球已放到面前地上');
 }
 
-function recoverBarrier(barrier) {
+function recoverBarrier(barrier, hitPoint = null) {
   if (!barrier || barrier.form !== 'film' || !walker || !barrier.film) return;
   const center = new THREE.Vector3();
   barrier.film.getWorldPosition(center);
   const hand = new THREE.Vector3(walker.pos.x, walker.pos.y + 0.9, walker.pos.z).applyMatrix4(walker.building.root.matrixWorld);
   const dist = hand.distanceTo(center);
-  // Close-range click only. Do not auto-peel when walking through the film.
-  if (Math.abs(dist - barrier.radius) > 0.45) {
+  // Prefer the clicked surface point so a film that clips into floor/walls stays recoverable.
+  const nearHit = hitPoint ? hand.distanceTo(hitPoint) <= 1.45 : false;
+  const nearSurface = Math.abs(dist - barrier.radius) <= 0.55;
+  const nearShell = dist <= barrier.radius + 0.95 && dist >= Math.max(0.05, barrier.radius - 0.95);
+  if (!(nearHit || nearSurface || nearShell)) {
     setStatus('要走近并点到黑膜表面，屏障才会收回成小球');
     return;
   }
@@ -4870,19 +4885,23 @@ function dropHeldItem(id) {
     floor,
     walker.building.doors,
   );
-  const lift = id === 'pot' ? 0.15 : id === 'seal' ? 0.04 : 0.02;
+  const lift = id === 'pot' ? 0.15 : 0.02;
   walker.building.floorGroups[floor].add(mesh);
-  mesh.position.set(placed.x, floor * FLOOR_H + lift, placed.z);
-  mesh.visible = true;
   if (id === 'seal') {
+    poseSealToken(mesh, placed.x, floor * FLOOR_H, placed.z, { hover: false });
+    mesh.visible = true;
     seal.carried = false;
     seal.parked = walkerCellLabel();
-  } else if (id === 'key') {
-    keyItem.carried = false;
-    keyItem.parked = walkerCellLabel();
   } else {
-    potItem.carried = false;
-    potItem.parked = walkerCellLabel();
+    mesh.position.set(placed.x, floor * FLOOR_H + lift, placed.z);
+    mesh.visible = true;
+    if (id === 'key') {
+      keyItem.carried = false;
+      keyItem.parked = walkerCellLabel();
+    } else {
+      potItem.carried = false;
+      potItem.parked = walkerCellLabel();
+    }
   }
   const name = id === 'seal' ? '印章' : id === 'key' ? '钥匙' : '透析壶';
   setStatus(`${name}已放在面前的地上`);
@@ -5717,7 +5736,11 @@ function parkLooseMetal(id, mesh) {
   const entered = Math.hypot(mesh.position.x - pad.x, mesh.position.z - pad.z) > 0.03
     || Math.abs(mesh.position.y - pad.y) > 0.03;
   if (mesh.parent !== reality.floorGroups[0]) reality.floorGroups[0].add(mesh);
-  mesh.position.set(pad.x, pad.y, pad.z);
+  if (id === 'seal') {
+    poseSealToken(mesh, pad.x, pad.y, pad.z, { hover: true });
+  } else {
+    mesh.position.set(pad.x, pad.y, pad.z);
+  }
   if (id === 'nuke' || id === 'nuke-core') {
     if (nuke.hovering !== pad.label) setStatus('核弹进入白方台，停在悬浮台上方');
     nuke.hovering = pad.label;
