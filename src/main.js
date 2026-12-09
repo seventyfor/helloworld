@@ -2519,6 +2519,13 @@ function setSealClockTo(total) {
 function skipSealMinutes(mins) {
   ensureSealClock();
   seal.clockOffset += mins * 60;
+  // Apply the jumped world time to radiation / heal immediately (not just the next frame).
+  if (walker && realMode) {
+    const nowWorld = sealNowSeconds();
+    const dtWorld = lastVitalWorldSec == null ? mins * 60 : Math.max(0, nowWorld - lastVitalWorldSec);
+    lastVitalWorldSec = nowWorld;
+    updateVitalsAndRadiation(dtWorld);
+  }
 }
 
 function recordSeal(event) {
@@ -6841,8 +6848,9 @@ function stepWalker(dt) {
   syncHoverItems();
   sampleCarriedItems();
   updateMeteorAndDecipher();
+  // Use the full world-clock delta so +60m / match skips also advance radiation exposure.
   const nowWorld = sealNowSeconds();
-  const dtWorld = lastVitalWorldSec == null ? 0 : Math.max(0, Math.min(2, nowWorld - lastVitalWorldSec));
+  const dtWorld = lastVitalWorldSec == null ? 0 : Math.max(0, nowWorld - lastVitalWorldSec);
   lastVitalWorldSec = nowWorld;
   updateVitalsAndRadiation(dtWorld);
   syncWalkerCamera();
