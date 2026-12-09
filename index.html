@@ -247,15 +247,17 @@
         </div>
       </div>
       <div id="docViewPanel" hidden>
-        <header class="paper-head">
-          <h2>纸质破译文档</h2>
-          <button type="button" id="docViewClose">关闭</button>
-        </header>
-        <div class="paper-sheet">
-          <canvas id="docViewScreen" width="320" height="220" aria-label="背包破译文档"></canvas>
+        <div class="doc-view-card">
+          <header class="paper-head">
+            <h2>纸质破译文档</h2>
+            <button type="button" id="docViewClose" class="paper-close-btn">关闭</button>
+          </header>
+          <div class="paper-sheet">
+            <canvas id="docViewScreen" width="320" height="160" aria-label="背包破译文档"></canvas>
+          </div>
+          <p id="docViewNote" class="pack-hint">状态：未上传</p>
+          <button type="button" id="docViewCloseBottom" class="paper-close">关闭</button>
         </div>
-        <p id="docViewNote" class="pack-hint">这是背包里的纸质记录。到终端点「上传文档」后，纸质文档会消失，所有终端才能同步查看。</p>
-        <button type="button" id="docViewCloseBottom" class="paper-close">关闭文档</button>
       </div>
       <div id="rightStack">
         <div id="sealClock" hidden>

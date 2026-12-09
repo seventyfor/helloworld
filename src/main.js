@@ -4179,7 +4179,6 @@ function paintTerminalRecord(canvas, seconds, synced) {
 function paintPaperDoc(canvas, seconds) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const done = decipherReady(seconds);
   ctx.fillStyle = '#f7efd8';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = '#8a6a3a';
@@ -4190,11 +4189,8 @@ function paintPaperDoc(canvas, seconds) {
   ctx.font = '16px "Songti SC", "SimSun", serif';
   ctx.fillStyle = '#3d2a14';
   ctx.fillText(`累计破译时长：${formatDuration(seconds)}`, 24, 88);
-  ctx.fillText(done ? '备注：已满四小时，可视为破译完成。' : '备注：尚未满四小时，请继续观测陨石。', 24, 122);
   ctx.fillStyle = '#7a5a30';
-  ctx.fillText(docNet.uploaded ? '状态：已上传终端网，纸质件应已交存。' : '状态：未上传。请到终端使用「上传文档」。', 24, 156);
-  ctx.font = '13px "Songti SC", "SimSun", serif';
-  ctx.fillText('（纸质界面，与终端屏幕不同）', 24, 190);
+  ctx.fillText(docNet.uploaded ? '状态：已上传终端网' : '状态：未上传', 24, 128);
 }
 
 function setTerminalView(view) {
@@ -4283,21 +4279,24 @@ function openDocView() {
   if (!panel) return;
   paintPaperDoc(screen, meteor.progress);
   if (note) {
-    note.textContent = docNet.uploaded
-      ? '纸质件内容如上。终端侧请用「查看记录」阅读同步数据。'
-      : '这是背包里的纸质破译记录。到终端点「上传文档」后纸质件消失，全网才能同步查看。';
+    note.textContent = docNet.uploaded ? '状态：已上传终端网' : '状态：未上传';
   }
   setPackOpen(false);
   panel.hidden = false;
+  panel.style.display = '';
   setStatus('正在查看纸质破译文档');
 }
 
 function closeDocView() {
   const panel = document.getElementById('docViewPanel');
-  if (panel) panel.hidden = true;
+  if (!panel) return;
+  panel.hidden = true;
+  panel.style.display = 'none';
 }
 
-function onDocViewClose() {
+function onDocViewClose(event) {
+  event?.preventDefault?.();
+  event?.stopPropagation?.();
   closeDocView();
   setPackOpen(true);
   setStatus('已关闭纸质文档');
@@ -6457,8 +6456,18 @@ document.getElementById('codeClose').addEventListener('click', () => {
     closeTerminalPad();
   });
 });
-document.getElementById('docViewClose').addEventListener('click', onDocViewClose);
-document.getElementById('docViewCloseBottom').addEventListener('click', onDocViewClose);
+const docViewPanelEl = document.getElementById('docViewPanel');
+docViewPanelEl?.addEventListener('pointerdown', (event) => {
+  event.stopPropagation();
+});
+docViewPanelEl?.addEventListener('click', (event) => {
+  const closeBtn = event.target.closest('#docViewClose, #docViewCloseBottom');
+  if (closeBtn) {
+    onDocViewClose(event);
+    return;
+  }
+  if (event.target === docViewPanelEl) onDocViewClose(event);
+});
 document.getElementById('sealCancel').addEventListener('click', closeSealMenu);
 document.getElementById('clockSet').addEventListener('submit', (event) => {
   event.preventDefault();
