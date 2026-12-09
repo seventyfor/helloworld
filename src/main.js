@@ -2445,35 +2445,33 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   warn.raycast = () => {};
   group.add(warn);
   group.userData.warn = warn;
-  // Horizontal HP bar above the head, rounded on both ends.
-  // Dark track + bright green fill so depletion is obvious.
-  const hpW = 0.30;
-  const hpH = 0.048;
-  const hpD = 0.048;
-  const fillW = hpW - 0.024;
+  // Horizontal HP bar above the head: canvas texture so width changes are always visible.
+  const hpCanvas = document.createElement('canvas');
+  hpCanvas.width = 256;
+  hpCanvas.height = 48;
+  const hpTexture = new THREE.CanvasTexture(hpCanvas);
+  hpTexture.colorSpace = THREE.SRGBColorSpace;
   const healthRoot = new THREE.Group();
-  healthRoot.position.set(0, 1.18, 0);
+  healthRoot.position.set(0, 1.2, 0);
   healthRoot.userData.healthBar = true;
-  const healthBg = new THREE.Mesh(
-    new RoundedBoxGeometry(hpW, hpH, hpD, 3, hpH * 0.48),
-    new THREE.MeshBasicMaterial({ color: 0x1a1e22 }),
+  const healthMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.38, 0.07),
+    new THREE.MeshBasicMaterial({
+      map: hpTexture,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
   );
-  healthBg.raycast = () => {};
-  healthBg.userData.healthBar = true;
-  healthRoot.add(healthBg);
-  const healthFill = new THREE.Mesh(
-    new RoundedBoxGeometry(fillW, hpH - 0.014, hpD - 0.014, 3, (hpH - 0.014) * 0.48),
-    new THREE.MeshBasicMaterial({ color: 0x3dff7a }),
-  );
-  healthFill.position.set(0, 0, 0.001);
-  healthFill.raycast = () => {};
-  healthFill.userData.healthBar = true;
-  healthRoot.add(healthFill);
+  healthMesh.raycast = () => {};
+  healthMesh.userData.healthBar = true;
+  healthRoot.add(healthMesh);
   group.add(healthRoot);
-  group.userData.healthFill = healthFill;
-  group.userData.healthBg = healthBg;
   group.userData.healthRoot = healthRoot;
-  group.userData.healthFillWidth = fillW;
+  group.userData.healthMesh = healthMesh;
+  group.userData.healthCanvas = hpCanvas;
+  group.userData.healthTexture = hpTexture;
+  group.userData.healthDrawn = -1;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = {
     shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
@@ -3989,29 +3987,45 @@ function podSealedForWalker() {
   return !!(pod && !pod.userData.open);
 }
 
+function paintRoundRect(ctx, x, y, w, h, r) {
+  const radius = Math.max(0, Math.min(r, h * 0.5, w * 0.5));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
 function syncHealthBar() {
   const data = walker?.group?.userData;
-  const fill = data?.healthFill;
-  const bg = data?.healthBg;
-  const fillW = data?.healthFillWidth || 0.276;
-  if (!fill) return;
+  const canvas = data?.healthCanvas;
+  const texture = data?.healthTexture;
+  const mesh = data?.healthMesh;
+  if (!canvas || !texture || !mesh) return;
   const vitals = vitalsOf();
   const health = vitals.dying ? 0 : Math.max(0, Math.min(1, vitals.health));
-  if (health <= 0.0005) {
-    fill.visible = false;
-    fill.scale.set(1, 1, 1);
-    fill.position.x = 0;
-    if (bg) bg.material.color.set(0x3a1518);
-  } else {
-    fill.visible = true;
-    // Geometry is centered; scale on X and shift so it stays left-aligned.
-    fill.scale.set(health, 1, 1);
-    fill.position.x = (health - 1) * fillW * 0.5;
-    fill.material.color.set(0x3dff7a);
-    if (bg) bg.material.color.set(0x1a1e22);
+  const key = `${vitals.dying ? 1 : 0}:${health.toFixed(4)}`;
+  if (data.healthDrawn === key) return;
+  data.healthDrawn = key;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  paintRoundRect(ctx, 2, 2, w - 4, h - 4, h * 0.5 - 2);
+  ctx.fillStyle = health <= 0.0005 ? '#4a1818' : '#14181c';
+  ctx.fill();
+  const innerW = w - 12;
+  const innerH = h - 12;
+  const fillW = innerW * health;
+  if (fillW > 0.5) {
+    paintRoundRect(ctx, 6, 6, fillW, innerH, innerH * 0.5);
+    ctx.fillStyle = '#3dff7a';
+    ctx.fill();
   }
-  fill.material.needsUpdate = true;
-  if (bg) bg.material.needsUpdate = true;
+  texture.needsUpdate = true;
+  mesh.visible = true;
 }
 
 function updateVitalsAndRadiation(dtWorld) {
@@ -6247,6 +6261,13 @@ function placeWalkerGroup() {
     if (obj.userData.handItem || obj.userData.healthBar) obj.visible = true;
     else obj.visible = showBody;
   });
+  // Billboard the HP plate toward the camera (local to the doll).
+  const healthRoot = walker.group.userData.healthRoot;
+  if (healthRoot) {
+    const parentQ = new THREE.Quaternion();
+    walker.group.getWorldQuaternion(parentQ);
+    healthRoot.quaternion.copy(parentQ.invert()).multiply(camera.quaternion);
+  }
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
   applyWalkerOutfit();
