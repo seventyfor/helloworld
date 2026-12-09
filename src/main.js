@@ -2450,11 +2450,11 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   const hpH = 0.048;
   const hpD = 0.048;
   const healthRoot = new THREE.Group();
-  healthRoot.position.set(0, 1.08, 0);
+  healthRoot.position.set(0, 1.18, 0);
   healthRoot.userData.healthBar = true;
   const healthBg = new THREE.Mesh(
     new RoundedBoxGeometry(hpW, hpH, hpD, 3, hpH * 0.48),
-    new THREE.MeshBasicMaterial({ color: 0x1a1f24 }),
+    new THREE.MeshBasicMaterial({ color: 0x14351f }),
   );
   healthBg.raycast = () => {};
   healthBg.userData.healthBar = true;
@@ -2464,7 +2464,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   const fillW = hpW - 0.024;
   const healthFill = new THREE.Mesh(
     new RoundedBoxGeometry(fillW, hpH - 0.014, hpD - 0.014, 3, (hpH - 0.014) * 0.48),
-    new THREE.MeshBasicMaterial({ color: 0x3dcf7a }),
+    new THREE.MeshBasicMaterial({ color: 0x3dff7a }),
   );
   healthFill.position.set(fillW * 0.5, 0, 0);
   healthFill.raycast = () => {};
@@ -3984,7 +3984,8 @@ function syncHealthBar() {
   const vitals = vitalsOf();
   const h = Math.max(0.001, Math.min(1, vitals.health));
   pivot.scale.x = h;
-  fill.material.color.set(vitals.health > 0.35 ? 0x3dcf7a : vitals.health > 0.12 ? 0xe0b23a : 0xe04545);
+  // Stay green; only darken when nearly empty / dying.
+  fill.material.color.set(vitals.health > 0.12 ? 0x3dff7a : 0x2fbf5a);
 }
 
 function updateVitalsAndRadiation(dtWorld) {
