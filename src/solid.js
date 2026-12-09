@@ -30,6 +30,10 @@ export function subtractGeometry(targetGeometry, targetMatrix, cutterGeometry, c
   );
   const geometry = result.geometry.clone();
   geometry.applyMatrix4(targetMatrix.clone().invert());
+  // Group indexes point at materials the original mesh does not have, so the
+  // piece renders white and looks fused with whatever it overlapped.
+  geometry.clearGroups();
+  geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;

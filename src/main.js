@@ -3501,11 +3501,13 @@ function placeReplayItems() {
     if (pose.carried && seal.echo?.userData?.pivots) {
       const arm = id === 'key' ? seal.echo.userData.pivots.armL : seal.echo.userData.pivots.armR;
       if (echo.parent !== arm) arm.add(echo);
-      echo.position.set(id === 'pot' ? 0.2 : 0, -0.4, 0.06);
+      echo.position.set(id === 'pot' ? 0.28 : id === 'seal' ? -0.02 : 0, -0.4, 0.06);
       echo.rotation.set(0, 0, 0);
+      if (id === 'seal') echo.scale.setScalar(1);
     } else {
       if (echo.parent !== anchor.root) anchor.root.add(echo);
       echo.position.set(pose.x, pose.y, pose.z);
+      if (id === 'seal') echo.scale.setScalar(SEAL_SHOW_SCALE);
     }
   }
 }
@@ -3678,6 +3680,8 @@ function applyAnnihilation() {
     for (const cutterId of CARRIED_IDS) {
       const echo = echoItems[cutterId];
       if (!echoGeom[cutterId] || !echo || brought.has(echo)) continue;
+      // Items carried in together are not carved by each other's past copies.
+      if (itemCarried(id) && itemCarried(cutterId)) continue;
       const cutterOrigin = new THREE.Vector3().setFromMatrixPosition(echoMatrix[cutterId]);
       if (id === cutterId && samePlace(origin.distanceTo(cutterOrigin))) continue;
       if (!box.intersectsBox(worldBox(echoGeom[cutterId], echoMatrix[cutterId]))) continue;
@@ -3786,7 +3790,7 @@ function syncHandItems() {
       obj.raycast = () => {};
       obj.userData.handItem = true;
     });
-    seal.hand.position.set(0, -0.4, 0.05);
+    seal.hand.position.set(-0.02, -0.4, 0.05);
     attachHoldPick(seal.hand, 'seal');
     registerVolume('seal', seal.hand);
   }
@@ -3821,7 +3825,7 @@ function syncHandItems() {
       obj.raycast = () => {};
       obj.userData.handItem = true;
     });
-    potItem.hand.position.set(0.12, -0.42, 0.08);
+    potItem.hand.position.set(0.28, -0.42, 0.08);
     attachHoldPick(potItem.hand, 'pot', 0.22);
     registerVolume('pot', potItem.hand);
   }

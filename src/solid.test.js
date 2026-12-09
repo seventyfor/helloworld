@@ -20,6 +20,7 @@ test('subtraction stays in the target local space and removes only the overlap',
   assert.ok(box.min.y > -0.16 && box.max.y < 0.16);
   const before = geometryVolume(sphere);
   const after = geometryVolume(cut);
+  assert.equal(cut.groups.length, 0);
   assert.ok(after < before - 0.0004);
   assert.ok(after > before * 0.9);
 });
