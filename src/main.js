@@ -5503,10 +5503,10 @@ function updateMeteorAndDecipher() {
       : now;
     entry.stone.scale.setScalar(meteorScale(seconds));
   }
-  // Decipher duration follows real elapsed watch time, not the accelerated world clock.
+  // Decipher follows the world clock while watching. Match clears only skipSealMinutes
+  // (same as the +60/+120/+240 buttons), so one hour of world time → one hour of decipher.
   const watching = meteor.active && meteorInSight();
-  const realNow = performance.now() / 1000;
-  const step = decipherTick(meteor.progress, watching, realNow, meteor.last);
+  const step = decipherTick(meteor.progress, watching, now, meteor.last);
   meteor.progress = step.progress;
   meteor.last = step.last;
   if (meteor.active || meteor.progress > 0) syncDecipherCodes();
@@ -6902,12 +6902,13 @@ function startMatchLevel(levelId) {
   if (levels) levels.hidden = true;
   if (again) again.hidden = true;
   renderMatchBoard();
-  setMatchStatus(`${level.label} ${level.size}×${level.size} · 通关后世界时间 +${level.rewardMin} 分钟`);
+  setMatchStatus(`${level.label} ${level.size}×${level.size} · 通关等同快进 ${level.rewardMin} 分钟`);
 }
 
 function finishMatchLevel() {
   const level = matchLevelById(matchGame.levelId);
-  // Match clears only accelerate world time. Decipher duration still comes from real watch time.
+  // Same effect as the HUD +60 / +120 / +240 buttons: only the world clock jumps.
+  // Decipher progress then picks up that one jump via sealNowSeconds — no extra bonus.
   skipSealMinutes(level.rewardMin);
   const codes = syncDecipherCodes();
   const again = document.getElementById('matchAgain');
@@ -6915,8 +6916,8 @@ function finishMatchLevel() {
   matchGame.lock = true;
   renderMatchBoard();
   const latest = codes[codes.length - 1] || '';
-  setMatchStatus(`通关！世界时间 +${level.rewardMin} 分钟 · 现在 ${formatClock(sealNowSeconds())}`);
-  setStatus(`消消乐通关，世界时间已快进 ${level.rewardMin} 分钟。破译时长仍按实际观测累计：${formatDuration(meteor.progress)}`);
+  setMatchStatus(`通关！已快进 ${level.rewardMin} 分钟 · 现在 ${formatClock(sealNowSeconds())}`);
+  setStatus(`消消乐通关，效果同 +${level.rewardMin} 分。现在 ${formatClock(sealNowSeconds())}，破译累计 ${formatDuration(meteor.progress)}`);
   if (decipherReady(meteor.progress)) {
     setStatus(`破译已超过四小时。最新成果 ${latest || '（无）'}，可结束破译后上传`);
   }
@@ -6991,7 +6992,7 @@ function toggleDecipher() {
   const button = document.getElementById('decipherSkill');
   if (button) button.textContent = '终止破译';
   openMatchPanel();
-  setStatus('破译消消乐已打开。通关只加速世界时间；破译时长要看着陨石才会按实际时间累计');
+  setStatus('破译消消乐已打开。通关效果同右上角快进按钮；看着陨石时，世界时间流逝才会计入破译');
 }
 
 document.getElementById('decipherSkill').addEventListener('click', toggleDecipher);
