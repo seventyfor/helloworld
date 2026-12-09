@@ -24,10 +24,14 @@ test('floor doors follow who may open them', () => {
   const key = canToggleDoor('3-2', true, { holdingKey: true, keyGone: false });
   assert.equal(key.consumeKey, true);
   assert.equal(canToggleDoor('3-2', true, { holdingKey: false, keyGone: true }).ok, false);
-  assert.equal(canToggleDoor('1-6', true, { used16: true, open: false, side: 'in' }).message.includes('内侧'), true);
-  assert.equal(canToggleDoor('1-6', true, { used16: false, open16At: null, side: 'in' }).ok, true);
-  assert.equal(canToggleDoor('1-6', false, { used16: false, open16At: 100, open: true, side: 'in' }).ok, true);
-  assert.equal(canToggleDoor('1-6', true, { used16: false, open16At: 100, open: false, side: 'in' }).ok, true);
+  assert.equal(canToggleDoor('1-6', true, { side: 'in', dollUsed16: false, open: false }).ok, false);
+  assert.equal(canToggleDoor('1-6', true, { side: 'in', dollUsed16: false, open: false }).message.includes('内侧'), true);
+  assert.equal(canToggleDoor('1-6', true, { side: 'out', dollUsed16: false, open: false, open16At: null }).ok, true);
+  assert.equal(canToggleDoor('1-6', true, { side: 'out', dollUsed16: true, open: false }).ok, false);
+  const close16 = canToggleDoor('1-6', false, { side: 'in', open: true, dollUsed16: false });
+  assert.equal(close16.ok, true);
+  assert.equal(close16.lock16, true);
+  assert.equal(forcedOpen('1-6', { open16At: 0, seconds: 10 * 60 }), false);
 });
 
 test('men and Fina have short hair, Cecilia and Echo have long hair', () => {

@@ -38,7 +38,8 @@ export function forcedOpen(id, ctx) {
   if (ALWAYS_LOCKED.has(id)) return false;
   if (id === '1-3') return door13Open(ctx.seconds);
   if (id === '1-5' && !ctx.metalOn15) return false;
-  if (id === '1-6' && ctx.used16 && ctx.open16At != null && ctx.seconds - ctx.open16At >= DOOR_HOLD) return false;
+  // 1-6 auto-closes 10 minutes after the current doll opened it.
+  if (id === '1-6' && ctx.open16At != null && ctx.seconds - ctx.open16At >= DOOR_HOLD) return false;
   if (id === '3-2' && ctx.open32At != null && ctx.seconds - ctx.open32At >= DOOR_HOLD) return false;
   if (DOLL_DOOR[id] && ctx.open && ctx.doll !== DOLL_DOOR[id]) return false;
   return null;
@@ -51,18 +52,24 @@ export function canToggleDoor(id, open, ctx) {
   if (id === '1-3') return { ok: false, message: door13Open(ctx.seconds) ? '1-3 要等零点后才会自动关闭' : '1-3 等陨石下次 08:00:01 的信号才会打开' };
   if (id === '1-5' && open && !ctx.metalOn15) return { ok: false, message: '1-5 悬浮台上没有金属物品，防盗锁已锁上' };
   if (id === '1-6') {
-    // After the 10-minute window, the door is permanently locked on both sides.
-    if (ctx.used16) {
+    // Inside can never open. Closing from inside is allowed while it is open.
+    if (open && ctx.side === 'in') {
+      return { ok: false, message: '1-6 从内侧无法打开' };
+    }
+    if (open) {
+      if (ctx.dollUsed16) {
+        return { ok: false, message: '这个人偶已经开过 1-6，关闭后已永久锁定' };
+      }
+      if (ctx.open) return { ok: true, message: '1-6 已经开着' };
       return {
-        ok: false,
-        message: ctx.side === 'in' ? '1-6 已锁死，从内侧无法打开' : '1-6 只能开启一次，已经锁死',
+        ok: true,
+        message: '1-6 已从外侧打开。十分钟后自动关闭，或可手动关闭；关闭后该人偶永久无法再开',
+        use16: true,
       };
     }
-    if (open && ctx.open16At == null) {
-      return { ok: true, message: '1-6 打开了。十分钟内可再开关；之后会自动关闭并锁死，内侧无法打开', use16: true };
-    }
-    // Still inside the first-open window: allow open/close from either side.
-    return { ok: true, message: open ? '1-6 已打开' : '1-6 已关闭' };
+    // Closing: allowed from either side while open; locks this doll forever.
+    if (!ctx.open) return { ok: false, message: '1-6 已经关着' };
+    return { ok: true, message: '1-6 已关闭，当前人偶永久锁定', lock16: true };
   }
   if (id === '3-2' && open) {
     if (ctx.keyGone || !ctx.holdingKey) return { ok: false, message: '3-2 内外都要钥匙，钥匙用过一次就会消失' };

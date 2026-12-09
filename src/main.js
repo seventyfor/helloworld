@@ -1317,9 +1317,11 @@ function setDoorOpen(door, open) {
   return true;
 }
 
-function door16Locked(seconds = sealNowSeconds()) {
-  if (doorState.open16At == null) return false;
-  return seconds - doorState.open16At >= 10 * 60;
+function lockDoor16ForDoll(doll = doorState.open16Doll || currentDoll) {
+  if (doll) doorState.used16Dolls.add(doll);
+  doorState.open16At = null;
+  doorState.open16Doll = null;
+  doorState.used16 = doorState.used16Dolls.size > 0;
 }
 
 function doorContext(door) {
@@ -1331,8 +1333,8 @@ function doorContext(door) {
     metalOn15: metalNearPad('1-5'),
     keyGone: doorState.keyGone,
     holdingKey: !!keyItem.carried && !doorState.keyGone,
-    // 1-6 only counts as permanently used/locked after the 10-minute window.
-    used16: doorState.used16 || door16Locked(seconds),
+    used16: doorState.used16Dolls.has(currentDoll),
+    dollUsed16: doorState.used16Dolls.has(currentDoll),
     open: door.open,
     open16At: doorState.open16At,
     open32At: doorState.open32At,
@@ -1377,23 +1379,29 @@ function tryPlayerDoor(door) {
     return;
   }
   if (decision.consumeKey) consumeKey();
-  if (decision.use16 && doorState.open16At == null) doorState.open16At = sealNowSeconds();
+  if (decision.use16) {
+    doorState.open16At = sealNowSeconds();
+    doorState.open16Doll = currentDoll;
+  }
   if (door.id === '3-2' && decision.consumeKey) doorState.open32At = sealNowSeconds();
+  const closing16 = door.id === '1-6' && door.open && !!decision.lock16;
   setDoorOpen(door, !door.open);
+  if (closing16) lockDoor16ForDoll(doorState.open16Doll || currentDoll);
   setStatus(decision.message || `${door.id} 房门已${door.open ? '打开' : '关闭'}`);
 }
 
 function applyDoorPolicy() {
   if (!reality) return;
   const seconds = sealNowSeconds();
-  if (door16Locked(seconds)) doorState.used16 = true;
   doorState.forcing = true;
   for (const door of reality.doors) {
     if (seal.phase && door.building?.kind === 'anchor') continue;
     const ctx = doorContext(door);
     const forced = forcedOpen(door.id, ctx);
     if (forced == null || forced === door.open) continue;
+    const closing16 = door.id === '1-6' && door.open && forced === false;
     setDoorOpen(door, forced);
+    if (closing16) lockDoor16ForDoll(doorState.open16Doll || currentDoll);
   }
   if (anchor && !seal.phase) {
     for (const door of reality.doors) {
@@ -3349,7 +3357,14 @@ const meteor = {
   active: false,
 };
 let currentDoll = 'bolchi';
-const doorState = { used16: false, open16At: null, open32At: null, keyGone: false };
+const doorState = {
+  used16: false,
+  open16At: null,
+  open16Doll: null,
+  used16Dolls: new Set(),
+  open32At: null,
+  keyGone: false,
+};
 const barriers = [];
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
 const potItem = { carried: false, mesh: null, parked: null, hand: null };
