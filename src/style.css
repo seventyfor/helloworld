@@ -465,9 +465,15 @@ body.walking #scalebar { bottom: 210px; }
   left: 50%;
   top: 42%;
   transform: translate(-50%, -50%);
-  width: min(360px, calc(100% - 32px));
+  width: min(420px, calc(100% - 32px));
+  padding: 0;
+  border-radius: 14px;
+  background: transparent;
+  border: none;
+}
+
+#bindBox {
   padding: 14px;
-  border-radius: 12px;
   background: rgba(12, 18, 24, 0.94);
   border: 1px solid rgba(190, 170, 120, 0.55);
 }
@@ -478,49 +484,113 @@ body.walking #scalebar { bottom: 210px; }
 #bindBox p,
 #codePad p { margin: 0 0 8px; }
 
-.term-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #9fd0ea;
+.term-monitor {
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0b1218;
+  border: 2px solid #2a3d4c;
+  box-shadow:
+    0 0 0 4px #121a22,
+    0 18px 40px rgba(0, 0, 0, 0.45);
 }
 
-#termDocView {
+.term-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: linear-gradient(#243444, #182430);
+  border-bottom: 1px solid #314858;
+  color: #d7ebf8;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.term-bar button {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.term-panel {
+  padding: 14px;
+  min-height: 220px;
+  background:
+    linear-gradient(rgba(40, 90, 70, 0.08), transparent 40%),
+    #102018;
+}
+
+.term-panel[hidden] { display: none !important; }
+
+#termDesktop {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.term-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 120px;
+  padding: 16px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(90, 180, 140, 0.35);
+  background: rgba(18, 40, 32, 0.9);
+  color: #d8ffe8;
+}
+
+.term-app:hover {
+  border-color: rgba(120, 230, 170, 0.7);
+  background: rgba(24, 56, 42, 0.95);
+}
+
+.term-app-icon { font-size: 34px; line-height: 1; }
+.term-app-name { font-size: 14px; font-weight: 700; }
+.term-app-desc { font-size: 11px; color: #8fd9b0; }
+
+.term-back {
   margin-bottom: 10px;
-  padding: 10px;
-  border-radius: 8px;
-  background: rgba(36, 44, 52, 0.55);
-  color: #e7f4ff;
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+  background: transparent;
+  border-color: rgba(90, 180, 140, 0.35);
+  color: #9fe7c0;
 }
 
 #termDocStatus {
+  color: #8fd9b0 !important;
+  font-size: 12px;
+}
+
+#termDocScreen {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 0 8px;
+  border-radius: 6px;
+  border: 1px solid #1f5a40;
+  background: #07140f;
+  box-shadow: inset 0 0 24px rgba(40, 180, 100, 0.18);
+  image-rendering: pixelated;
+}
+
+#termDocNote,
+#termNukeNote {
   margin: 0 0 8px !important;
   font-size: 12px;
-  color: #9fd0ea;
-}
-
-#termDocPaper {
-  display: block;
-  width: min(220px, 100%);
-  height: auto;
-  margin: 0 auto;
-  border-radius: 4px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  background: #f4efe2;
-}
-
-#termDocNote {
-  margin: 8px 0 0 !important;
-  font-size: 12px;
-  color: var(--muted);
-  text-align: center;
+  color: #8fb9a4;
 }
 
 #termUpload {
   width: 100%;
-  margin-bottom: 10px;
   min-height: 36px;
-  background: #1d6f8a;
-  color: #f4fbff;
+  background: #1f7a4d;
+  color: #f2fff7;
+  border-color: #2f9e68;
 }
 
 #bindBox label {

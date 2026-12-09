@@ -1996,9 +1996,8 @@ function activatePick(result) {
       return;
     }
     if (type === 'terminal') {
-      const term = terminalRecords.find((item) => item.pick === chosen.object)
-        || terminalRecords.find((item) => item.page === chosen.object.userData.page);
-      openTerminalPad(true, term || null);
+      const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
+      openTerminalPad(term);
       return;
     }
     if (type === 'hatch') {
@@ -2939,10 +2938,11 @@ const section = {
 };
 const SOLID_NAME = { seal: '印章', key: '钥匙', pot: '透析壶', nuke: '核弹' };
 const docItem = { carried: false, held: null, heldMesh: null };
-const docNet = { draft: false, uploaded: false, host: null };
+const docNet = { draft: false, uploaded: false };
 const terminalRecords = [];
 let activeTerminal = null;
 let heldBarrier = null;
+let termView = 'desktop';
 
 function glyphTexture() {
   return canvasTex((ctx) => {
@@ -3108,17 +3108,10 @@ function placeWorldProps() {
       screen.rotation.x = south ? -0.25 : 0.25;
       screen.raycast = () => {};
       markSolid(screen);
-      const page = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.2, 0.26),
-        new THREE.MeshLambertMaterial({ map: paperTexture(), color: 0xf4efe2 }),
-      );
-      page.position.set(0, 0.78, south ? 0.22 : -0.22);
-      page.visible = false;
-      page.raycast = () => {};
-      term.add(desk, screen, page);
+      term.add(desk, screen);
       const termPick = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.5), pickMat);
       termPick.position.y = 0.55;
-      termPick.userData = { type: 'terminal', floor: floor + 1, page };
+      termPick.userData = { type: 'terminal', floor: floor + 1 };
       // Keep terminal hits pickable even when that floor's decoration is filtered out.
       termPick.userData.kind = 'pick';
       markVisual(termPick);
@@ -3126,7 +3119,7 @@ function placeWorldProps() {
       pickList.push(termPick);
       term.position.set(cx, floor * FLOOR_H, cz);
       reality.floorGroups[floor].add(term);
-      terminalRecords.push({ group: term, pick: termPick, page, floor, cell: cell.id });
+      terminalRecords.push({ group: term, pick: termPick, floor, cell: cell.id });
     }
   }
 }
@@ -3134,8 +3127,6 @@ placeWorldProps();
 placeNuke();
 placeBarriers();
 initItemSolids();
-clearTerminalPapers();
-docNet.host = null;
 docNet.uploaded = false;
 docNet.draft = false;
 
@@ -3455,107 +3446,100 @@ function playerShielded() {
   });
 }
 
-function clearTerminalPapers() {
-  for (const term of terminalRecords) {
-    if (!term.page) continue;
-    term.page.visible = false;
-  }
-}
-
-function syncTerminalScreens() {
-  clearTerminalPapers();
-  if (!docNet.uploaded || meteor.progress <= 0 || !docNet.host?.page) return;
-  docNet.host.page.visible = true;
-  paintDecipherSheet(docNet.host.page, meteor.progress);
-}
-
-function paintDecipherPaperCanvas(canvas, seconds) {
+function paintDecipherScreen(canvas, seconds) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const done = decipherReady(seconds);
-  ctx.fillStyle = '#f4efe2';
+  ctx.fillStyle = '#07140f';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = '#d9d0bf';
-  ctx.fillRect(18, 18, canvas.width - 36, canvas.height - 36);
-  ctx.strokeStyle = '#8a7b62';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(18, 18, canvas.width - 36, canvas.height - 36);
-  ctx.fillStyle = '#2a241c';
-  ctx.font = '700 28px sans-serif';
-  ctx.fillText('破译记录', 36, 70);
-  ctx.font = '22px sans-serif';
-  ctx.fillText(formatDuration(seconds), 36, 118);
-  ctx.fillStyle = done ? '#1f7a3a' : '#8a3b2a';
-  ctx.font = '700 22px sans-serif';
-  ctx.fillText(done ? '已超过四小时' : '未满四小时', 36, 168);
-  ctx.fillStyle = '#5a4f42';
-  ctx.font = '18px sans-serif';
-  ctx.fillText(docNet.uploaded ? '终端网已同步' : '尚未提交', 36, 214);
+  ctx.fillStyle = 'rgba(40, 180, 100, 0.08)';
+  for (let y = 0; y < canvas.height; y += 4) ctx.fillRect(0, y, canvas.width, 1);
+  ctx.strokeStyle = '#1f5a40';
+  ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
+  ctx.fillStyle = '#39e27a';
+  ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillText('DECIPHER // 破译成果', 18, 36);
+  ctx.font = '16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.fillStyle = '#8fd9b0';
+  ctx.fillText(`累计时长  ${formatDuration(seconds)}`, 18, 78);
+  ctx.fillStyle = done ? '#7dffb0' : '#ffb45a';
+  ctx.fillText(done ? '状态      已超过四小时' : '状态      未满四小时', 18, 110);
+  ctx.fillStyle = '#8fd9b0';
+  ctx.fillText(docNet.uploaded ? '同步      终端网已上传' : '同步      尚未上传', 18, 142);
+  ctx.fillText(docNet.draft ? '本地      有待上传草稿' : '本地      无草稿', 18, 174);
+}
+
+function setTerminalView(view) {
+  termView = view;
+  const desktop = document.getElementById('termDesktop');
+  const decipher = document.getElementById('termAppDecipherView');
+  const nukeView = document.getElementById('termAppNukeView');
+  const title = document.getElementById('termBarTitle');
+  if (desktop) desktop.hidden = view !== 'desktop';
+  if (decipher) decipher.hidden = view !== 'decipher';
+  if (nukeView) nukeView.hidden = view !== 'nuke';
+  if (title) {
+    title.textContent = view === 'decipher' ? '破译成果' : view === 'nuke' ? '核弹密钥' : '终端桌面';
+  }
+  if (view === 'decipher') refreshTerminalPad();
+  if (view === 'nuke') {
+    const entry = document.getElementById('codeEntry');
+    const note = document.getElementById('termNukeNote');
+    if (entry) {
+      entry.value = '';
+      entry.focus();
+    }
+    if (note) note.textContent = nuke.armed ? '核弹已激活。' : '密钥正确后核弹指示灯会变绿。';
+  }
 }
 
 function refreshTerminalPad() {
   const status = document.getElementById('termDocStatus');
   const note = document.getElementById('termDocNote');
-  const paper = document.getElementById('termDocPaper');
+  const screen = document.getElementById('termDocScreen');
   const upload = document.getElementById('termUpload');
   if (status) {
-    status.textContent = `各终端连通。现实陨石当前累计破译 ${formatDuration(meteor.progress)}${decipherReady(meteor.progress) ? '，已超过四小时' : ''}`;
+    status.textContent = `终端网连通 · 现实陨石累计 ${formatDuration(meteor.progress)}${decipherReady(meteor.progress) ? ' · 已超过四小时' : ''}`;
   }
-  paintDecipherPaperCanvas(paper, meteor.progress);
+  paintDecipherScreen(screen, meteor.progress);
   if (note) {
-    if (docNet.draft || docItem.carried) {
-      note.textContent = '本地还有草稿。点上传后，纸质文档只留在这台提交的终端上。';
-    } else if (docNet.uploaded && docNet.host) {
-      const here = activeTerminal && activeTerminal === docNet.host;
-      note.textContent = here
-        ? '这台终端保存着纸质文档。其他终端可联网查看。'
-        : '纸质文档在另一台已提交的终端上。这里是联网查看。';
-    } else if (meteor.progress > 0) {
-      note.textContent = '已有累计时长，终止破译并上传后才会留下纸质文档。';
-    } else {
-      note.textContent = '还没有破译文档。';
-    }
+    if (docNet.draft) note.textContent = '本地有待上传的破译草稿，点下方按钮同步到终端网。';
+    else if (docNet.uploaded) note.textContent = '破译成果已在终端网，任一终端打开本应用都能查看。';
+    else if (meteor.progress > 0) note.textContent = '已有累计时长。终止破译后可在此上传成果。';
+    else note.textContent = '还没有破译成果。';
   }
-  if (upload) upload.hidden = !(docNet.draft || docItem.carried);
+  if (upload) upload.hidden = !docNet.draft;
 }
 
-function uploadDecipherDoc(term = activeTerminal) {
-  if (!docNet.draft && !docItem.carried) {
-    setStatus('没有待上传的破译文档');
+function uploadDecipherDoc() {
+  if (!docNet.draft) {
+    setStatus('没有待上传的破译草稿');
     return false;
   }
-  if (!term) {
-    setStatus('请对着一台终端上传，纸质文档会留在那一台上');
-    return false;
-  }
-  clearTerminalPapers();
   docNet.draft = false;
   docNet.uploaded = true;
-  docNet.host = term;
   docItem.carried = false;
-  syncHeldDoc(!!(realMode && walker));
-  syncTerminalScreens();
   refreshTerminalPad();
-  setStatus('破译文档已提交。纸质文档只在这台终端上，其他终端可联网查看');
+  setStatus('破译成果已上传到终端网，任一终端都能查看');
   return true;
 }
 
-function openTerminalPad(autoUpload, term = null) {
+function closeTerminalPad() {
+  const pad = document.getElementById('codePad');
+  if (pad) pad.hidden = true;
+  setTerminalView('desktop');
+}
+
+function openTerminalPad(term = null) {
   if (walker && walker.building?.kind === 'anchor') {
     setStatus('终端机在现实建筑里。锚定世界里看不到终端网');
     return;
   }
   if (term) activeTerminal = term;
-  if (autoUpload && (docNet.draft || docItem.carried)) uploadDecipherDoc(activeTerminal);
-  refreshTerminalPad();
   const pad = document.getElementById('codePad');
-  const entry = document.getElementById('codeEntry');
-  if (pad && entry) {
-    entry.value = '';
-    pad.hidden = false;
-    if (!(docNet.draft || docItem.carried)) entry.focus();
-  }
-  setStatus(`终端已打开。${nuke.armed ? '核弹已激活。' : '也可输入终端密钥。'}${docNet.uploaded ? '可联网查看破译文档。' : ''}`);
+  if (pad) pad.hidden = false;
+  setTerminalView('desktop');
+  setStatus('终端已打开。可选「破译成果」或「核弹密钥」');
 }
 
 function submitNukeCode() {
@@ -3567,10 +3551,13 @@ function submitNukeCode() {
       lamp.material.color.set(0x39e27a);
       lamp.material.emissive.set(0x1fa85a);
     }
-    document.getElementById('codePad').hidden = true;
+    const note = document.getElementById('termNukeNote');
+    if (note) note.textContent = '密钥正确，核弹已激活。';
     setStatus('密钥正确，核弹已激活');
     return;
   }
+  const note = document.getElementById('termNukeNote');
+  if (note) note.textContent = '密钥不对，请重试。';
   setStatus('密钥不对');
 }
 
@@ -4488,9 +4475,7 @@ function updateMeteorAndDecipher() {
       ? `破译中 ${formatDuration(meteor.progress)}${watching ? '' : '（视线离开）'}`
       : '';
   }
-  if (docItem.heldMesh && docItem.carried) paintDecipherSheet(docItem.heldMesh, meteor.progress);
-  if (docNet.uploaded) syncTerminalScreens();
-  if (!document.getElementById('codePad')?.hidden) refreshTerminalPad();
+  if (!document.getElementById('codePad')?.hidden && termView === 'decipher') refreshTerminalPad();
 }
 
 function updateRadiationMark() {
@@ -4511,7 +4496,6 @@ function updateSealHud() {
   if (clock) clock.hidden = !on;
   if (box) box.hidden = !on;
   syncHeldStamp(on);
-  syncHeldDoc(on);
   syncHeldKey(on);
   syncHeldBarrier(on);
   updateMeteorAndDecipher();
@@ -5268,6 +5252,12 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
+  if (event.code === 'Escape' && !document.getElementById('codePad')?.hidden) {
+    if (termView !== 'desktop') setTerminalView('desktop');
+    else closeTerminalPad();
+    event.preventDefault();
+    return;
+  }
   if (!walker || !MOVE_CODES.has(event.code)) return;
   const tag = event.target && event.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
@@ -5318,7 +5308,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'nuke') setStatus(nuke.carried ? '点击放到面前' : '取出里面的核弹');
     else if (type === 'key') setStatus('钥匙，点击拾取');
     else if (type === 'pot') setStatus('透析壶，点击拾取');
-    else if (type === 'terminal') setStatus(docNet.draft || docItem.carried ? '终端机：点击把纸质文档提交到这台' : '终端机：点击查看破译文档或输入密钥');
+    else if (type === 'terminal') setStatus('终端机：点击打开电脑桌面');
     else if (type === 'barrier') setStatus('屏障小球，点击拾取；拿在手里后再点一次扔出去');
     else if (type === 'held-barrier') setStatus('点击把手里的屏障小球扔到面前');
     else setStatus(`${buildingName(chosen.object.userData.building)} ${chosen.object.userData.floor + 1}-${chosen.object.userData.room} 人偶，点击擦除`);
@@ -5554,11 +5544,20 @@ document.getElementById('triggerReturn').addEventListener('click', offerItemBind
 document.getElementById('bindConfirm').addEventListener('click', () => confirmItemBinding(false));
 document.getElementById('bindSkip').addEventListener('click', () => confirmItemBinding(true));
 document.getElementById('codeOk').addEventListener('click', submitNukeCode);
+document.getElementById('termAppNukeView').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitNukeCode();
+});
 document.getElementById('termUpload').addEventListener('click', () => {
-  uploadDecipherDoc(activeTerminal);
+  uploadDecipherDoc();
+});
+document.getElementById('termAppDecipher').addEventListener('click', () => setTerminalView('decipher'));
+document.getElementById('termAppNuke').addEventListener('click', () => setTerminalView('nuke'));
+document.querySelectorAll('[data-term-back]').forEach((btn) => {
+  btn.addEventListener('click', () => setTerminalView('desktop'));
 });
 document.getElementById('codeClose').addEventListener('click', () => {
-  document.getElementById('codePad').hidden = true;
+  closeTerminalPad();
 });
 document.getElementById('sealCancel').addEventListener('click', closeSealMenu);
 document.getElementById('clockSet').addEventListener('submit', (event) => {
@@ -5587,8 +5586,8 @@ function toggleDecipher() {
     if (button) button.textContent = '破译陨石';
     if (meteor.progress > 0) {
       docNet.draft = true;
-      docItem.carried = true;
-      setStatus(`破译已终止，累计 ${formatDuration(meteor.progress)}。到二楼或三楼任一台终端上传，之后这些终端都能查看`);
+      docItem.carried = false;
+      setStatus(`破译已终止，累计 ${formatDuration(meteor.progress)}。到终端桌面打开「破译成果」上传，之后任一终端都能查看`);
     } else setStatus('破译已终止');
     return;
   }
