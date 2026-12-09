@@ -2445,23 +2445,38 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   warn.raycast = () => {};
   group.add(warn);
   group.userData.warn = warn;
-  // HP strip on the back of the left arm (+X / armR in model space).
+  // Horizontal HP bar above the head, rounded on both ends.
+  const hpW = 0.30;
+  const hpH = 0.048;
+  const hpD = 0.048;
+  const healthRoot = new THREE.Group();
+  healthRoot.position.set(0, 1.08, 0);
+  healthRoot.userData.healthBar = true;
   const healthBg = new THREE.Mesh(
-    new THREE.BoxGeometry(0.04, 0.22, 0.01),
+    new RoundedBoxGeometry(hpW, hpH, hpD, 3, hpH * 0.48),
     new THREE.MeshBasicMaterial({ color: 0x1a1f24 }),
   );
-  healthBg.position.set(-0.01, -0.2, -0.09);
   healthBg.raycast = () => {};
-  armR.add(healthBg);
+  healthBg.userData.healthBar = true;
+  healthRoot.add(healthBg);
+  const fillPivot = new THREE.Group();
+  fillPivot.position.set(-hpW * 0.5 + 0.012, 0, 0);
+  const fillW = hpW - 0.024;
   const healthFill = new THREE.Mesh(
-    new THREE.BoxGeometry(0.028, 0.2, 0.012),
+    new RoundedBoxGeometry(fillW, hpH - 0.014, hpD - 0.014, 3, (hpH - 0.014) * 0.48),
     new THREE.MeshBasicMaterial({ color: 0x3dcf7a }),
   );
-  healthFill.position.set(-0.01, -0.2, -0.098);
+  healthFill.position.set(fillW * 0.5, 0, 0);
   healthFill.raycast = () => {};
-  armR.add(healthFill);
+  healthFill.userData.healthBar = true;
+  fillPivot.add(healthFill);
+  healthRoot.add(fillPivot);
+  group.add(healthRoot);
   group.userData.healthFill = healthFill;
+  group.userData.healthFillPivot = fillPivot;
   group.userData.healthBg = healthBg;
+  group.userData.healthRoot = healthRoot;
+  group.userData.healthFillWidth = fillW;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = {
     shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
@@ -3962,12 +3977,13 @@ function podSealedForWalker() {
 }
 
 function syncHealthBar() {
-  const fill = walker?.group?.userData?.healthFill;
-  if (!fill) return;
+  const data = walker?.group?.userData;
+  const fill = data?.healthFill;
+  const pivot = data?.healthFillPivot;
+  if (!fill || !pivot) return;
   const vitals = vitalsOf();
-  const h = Math.max(0.001, vitals.health);
-  fill.scale.y = h;
-  fill.position.y = -0.1 + 0.1 * h;
+  const h = Math.max(0.001, Math.min(1, vitals.health));
+  pivot.scale.x = h;
   fill.material.color.set(vitals.health > 0.35 ? 0x3dcf7a : vitals.health > 0.12 ? 0xe0b23a : 0xe04545);
 }
 
@@ -6200,7 +6216,9 @@ function placeWalkerGroup() {
   const showBody = walker.view === 'god';
   walker.group.visible = true;
   walker.group.traverse((obj) => {
-    if (obj.isMesh && !obj.userData.handItem) obj.visible = showBody;
+    if (!obj.isMesh) return;
+    if (obj.userData.handItem || obj.userData.healthBar) obj.visible = true;
+    else obj.visible = showBody;
   });
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
