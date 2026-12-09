@@ -40,7 +40,9 @@ export function forcedOpen(id, ctx) {
   if (id === '1-5' && !ctx.metalOn15) return false;
   // 1-6 auto-closes 10 minutes after the current doll opened it.
   if (id === '1-6' && ctx.open16At != null && ctx.seconds - ctx.open16At >= DOOR_HOLD) return false;
-  if (id === '3-2' && ctx.open32At != null && ctx.seconds - ctx.open32At >= DOOR_HOLD) return false;
+  if (id === '3-2' && (ctx.locked32 || (ctx.open32At != null && ctx.seconds - ctx.open32At >= DOOR_HOLD))) {
+    return false;
+  }
   if (DOLL_DOOR[id] && ctx.open && ctx.doll !== DOLL_DOOR[id]) return false;
   return null;
 }
@@ -71,9 +73,29 @@ export function canToggleDoor(id, open, ctx) {
     if (!ctx.open) return { ok: false, message: '1-6 已经关着' };
     return { ok: true, message: '1-6 已关闭，当前人偶永久锁定', lock16: true };
   }
-  if (id === '3-2' && open) {
-    if (ctx.keyGone || !ctx.holdingKey) return { ok: false, message: '3-2 内外都要钥匙，钥匙用过一次就会消失' };
-    return { ok: true, message: '钥匙打开了 3-2，钥匙消失了。十分钟后自动关闭', consumeKey: true };
+  if (id === '3-2') {
+    if (open) {
+      if (ctx.locked32 || (ctx.keyGone && !ctx.open)) {
+        return { ok: false, message: '3-2 已锁死，钥匙用过后不会再开' };
+      }
+      // Door click alone never unlocks. Must explicitly use the key while nearby.
+      if (!ctx.viaKeyUse) {
+        return { ok: false, message: '请靠近 3-2，在背包里点「使用钥匙」开锁（内外都需要）' };
+      }
+      if (ctx.keyGone || !ctx.holdingKey) {
+        return { ok: false, message: '3-2 需要钥匙，而且钥匙只能用一次' };
+      }
+      if (!ctx.near32) {
+        return { ok: false, message: '要走到 3-2 房门附近，才能使用钥匙' };
+      }
+      return {
+        ok: true,
+        message: '钥匙打开了 3-2（内外通用）。钥匙已销毁。十分钟后自动关闭并锁死',
+        consumeKey: true,
+      };
+    }
+    if (!ctx.open) return { ok: false, message: '3-2 已经关着' };
+    return { ok: true, message: '3-2 已关闭' };
   }
   const owner = DOLL_DOOR[id];
   if (owner && open && ctx.doll !== owner) {

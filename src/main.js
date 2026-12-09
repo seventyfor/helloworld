@@ -1338,6 +1338,9 @@ function doorContext(door) {
     open: door.open,
     open16At: doorState.open16At,
     open32At: doorState.open32At,
+    locked32: !!doorState.locked32,
+    near32: door?.id === '3-2' ? nearDoor32() : false,
+    viaKeyUse: false,
     dollInRoom: !!(walker && walkerCellLabel() === door.id),
   };
 }
@@ -1361,11 +1364,66 @@ function metalNearPad(label) {
 
 function consumeKey() {
   doorState.keyGone = true;
-  keyItem.carried = false;
+  const slot = findPackSlot('key');
+  if (slot >= 0) removeFromBackpack(slot);
+  else keyItem.carried = false;
   if (keyItem.mesh) {
     keyItem.mesh.visible = false;
     keyItem.mesh.position.set(0, -20, 0);
   }
+  if (keyItem.hand) keyItem.hand.visible = false;
+  if (keyItem.held) keyItem.held.visible = false;
+  syncBackpackUi();
+}
+
+function nearDoor32() {
+  if (!walker || walker.building !== reality) return false;
+  const door = reality.doors?.find((item) => item.id === '3-2');
+  if (!door?.pivot) return false;
+  const dx = walker.pos.x - door.pivot.position.x;
+  const dz = walker.pos.z - door.pivot.position.z;
+  const dy = (walker.pos.y + 0.9) - (door.pivot.position.y + 1.0);
+  return Math.hypot(dx, dz) <= 1.65 && Math.abs(dy) <= 2.2;
+}
+
+function tryUseKeyOn32() {
+  if (doorState.keyGone) {
+    setStatus('这把钥匙已经用掉，彻底消失了');
+    return false;
+  }
+  if (!keyItem.carried && findPackSlot('key') < 0) {
+    setStatus('背包里没有钥匙');
+    return false;
+  }
+  const door = reality?.doors?.find((item) => item.id === '3-2');
+  if (!door) {
+    setStatus('找不到 3-2 房门');
+    return false;
+  }
+  if (door.open) {
+    setStatus('3-2 已经开着');
+    return false;
+  }
+  if (doorState.locked32) {
+    setStatus('3-2 已锁死，钥匙用过后不会再开');
+    return false;
+  }
+  if (!nearDoor32()) {
+    setStatus('要走到 3-2 房门附近，再在背包里使用钥匙');
+    return false;
+  }
+  const ctx = { ...doorContext(door), viaKeyUse: true, near32: true, holdingKey: true };
+  const decision = canToggleDoor('3-2', true, ctx);
+  if (!decision.ok) {
+    setStatus(decision.message);
+    return false;
+  }
+  consumeKey();
+  doorState.open32At = sealNowSeconds();
+  setDoorOpen(door, true);
+  setPackOpen(false);
+  setStatus(decision.message);
+  return true;
 }
 
 function tryPlayerDoor(door) {
@@ -1400,8 +1458,13 @@ function applyDoorPolicy() {
     const forced = forcedOpen(door.id, ctx);
     if (forced == null || forced === door.open) continue;
     const closing16 = door.id === '1-6' && door.open && forced === false;
+    const closing32 = door.id === '3-2' && door.open && forced === false;
     setDoorOpen(door, forced);
     if (closing16) lockDoor16ForDoll(doorState.open16Doll || currentDoll);
+    if (closing32) {
+      doorState.locked32 = true;
+      doorState.open32At = doorState.open32At ?? seconds;
+    }
   }
   if (anchor && !seal.phase) {
     for (const door of reality.doors) {
@@ -2593,8 +2656,13 @@ function syncBackpackUi() {
   const useBtn = document.getElementById('packUse');
   const dropBtn = document.getElementById('packDrop');
   if (useBtn) {
-    useBtn.disabled = !(entry && (entry.type === 'barrier' || entry.type === 'seal' || entry.type === 'doc'));
-    useBtn.textContent = entry?.type === 'barrier' ? '使用屏障' : entry?.type === 'seal' ? '打开印章' : entry?.type === 'doc' ? '查看文档' : '使用';
+    const usable = entry && (entry.type === 'barrier' || entry.type === 'seal' || entry.type === 'doc' || entry.type === 'key');
+    useBtn.disabled = !usable;
+    useBtn.textContent = entry?.type === 'barrier' ? '使用屏障'
+      : entry?.type === 'seal' ? '打开印章'
+        : entry?.type === 'doc' ? '查看文档'
+          : entry?.type === 'key' ? '使用钥匙'
+            : '使用';
   }
   if (dropBtn) dropBtn.disabled = !entry;
   const status = document.getElementById('packStatus');
@@ -2661,6 +2729,10 @@ function usePackEntry(index) {
   }
   if (entry.type === 'doc') {
     openDocView();
+    return;
+  }
+  if (entry.type === 'key') {
+    tryUseKeyOn32();
     return;
   }
   if (entry.type === 'barrier') {
@@ -3375,6 +3447,7 @@ const doorState = {
   open16Doll: null,
   used16Dolls: new Set(),
   open32At: null,
+  locked32: false,
   keyGone: false,
 };
 const barriers = [];
@@ -5954,11 +6027,23 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'seal') setStatus(seal.carried ? '印章已在背包中，可直接烙印' : '1-4 的印章，点击放入背包');
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
-    else if (type === 'door') setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
+    else if (type === 'door') {
+      if (door.id === '3-2' && !door.open) {
+        setStatus(doorState.keyGone || doorState.locked32
+          ? '3-2 已锁死，钥匙用过后不会再开'
+          : '3-2 需要钥匙：靠近房门后，在背包里点「使用钥匙」');
+      } else {
+        setStatus(`${buildingName(door.building)} ${door.id} 房门，点击${door.open ? '关闭' : '向内打开'}`);
+      }
+    }
     else if (type === 'hatch') setStatus(chosen.object.userData.door.hatchOpen ? '小窗已拉开，点击关上' : '小窗，点击拉开。和脑袋一样高，可以看外面');
     else if (type === 'shell') setStatus(nuke.split ? '点击把金属外壳合上' : '点击把金属外壳拆成两半');
     else if (type === 'nuke') setStatus(nuke.carried ? '核弹已在背包里' : '取出核弹并放入背包');
-    else if (type === 'key') setStatus(keyItem.carried ? '钥匙已在背包里' : '钥匙，点击放入背包');
+    else if (type === 'key') {
+      setStatus(keyItem.carried
+        ? '钥匙已在背包里。靠近 3-2 后点「使用钥匙」开锁，用一次即销毁'
+        : '1-5 的钥匙，点击放入背包；用于开 3-2');
+    }
     else if (type === 'pot') setStatus(potItem.carried ? '透析壶已在背包里' : '透析壶，点击放入背包');
     else if (type === 'terminal') {
       const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
