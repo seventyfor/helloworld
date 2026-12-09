@@ -2528,20 +2528,31 @@ function ensureSealClock() {
 
 function setSealClockTo(total) {
   ensureSealClock();
+  const before = sealNowSeconds();
   const elapsed = (performance.now() - seal.clockStartMs) / 1000;
   seal.clockOffset = total - CLOCK_START - elapsed;
+  const after = sealNowSeconds();
+  lastVitalWorldSec = after;
+  // Only forward jumps hurt / heal with the world clock.
+  if (walker && realMode && after > before + 1e-6) {
+    updateVitalsAndRadiation(after - before);
+  }
 }
 
 function skipSealMinutes(mins) {
   ensureSealClock();
-  seal.clockOffset += mins * 60;
-  // Apply the jumped world time to radiation / heal immediately (not just the next frame).
-  if (walker && realMode) {
-    const nowWorld = sealNowSeconds();
-    const dtWorld = lastVitalWorldSec == null ? mins * 60 : Math.max(0, nowWorld - lastVitalWorldSec);
-    lastVitalWorldSec = nowWorld;
-    updateVitalsAndRadiation(dtWorld);
+  const sec = Math.max(0, Number(mins) || 0) * 60;
+  seal.clockOffset += sec;
+  // Always apply the skipped duration itself. Do not depend on lastVital deltas
+  // (those can be zero after a manual clock rewind / desync).
+  lastVitalWorldSec = sealNowSeconds();
+  if (walker && realMode && sec > 0) {
+    updateVitalsAndRadiation(sec);
   }
+}
+
+function healthPercentLabel(vitals = vitalsOf()) {
+  return `${Math.round(Math.max(0, Math.min(1, vitals.health)) * 100)}%`;
 }
 
 function recordSeal(event) {
@@ -3983,9 +3994,12 @@ function syncHealthBar() {
   if (!fill || !pivot) return;
   const vitals = vitalsOf();
   const h = Math.max(0.001, Math.min(1, vitals.health));
-  pivot.scale.x = h;
+  pivot.scale.set(h, 1, 1);
+  pivot.updateMatrix();
+  fill.updateMatrix();
   // Stay green; only darken when nearly empty / dying.
   fill.material.color.set(vitals.health > 0.12 ? 0x3dff7a : 0x2fbf5a);
+  fill.material.needsUpdate = true;
 }
 
 function updateVitalsAndRadiation(dtWorld) {
@@ -7419,8 +7433,28 @@ document.getElementById('clockSkip').addEventListener('click', (event) => {
   const btn = event.target.closest('[data-skip]');
   if (!btn) return;
   const mins = Number(btn.dataset.skip);
+  const beforeHp = walker && realMode ? vitalsOf().health : null;
   skipSealMinutes(mins);
-  setStatus(`时间已快进 ${mins} 分钟，现在 ${formatClock(sealNowSeconds())}`);
+  const now = formatClock(sealNowSeconds());
+  if (beforeHp == null || !walker) {
+    setStatus(`时间已快进 ${mins} 分钟，现在 ${now}`);
+    return;
+  }
+  const vitals = vitalsOf();
+  const sealed = podSealedForWalker() || playerShielded();
+  const radiating = meteorRadiating();
+  const zone = radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
+  if (sealed) {
+    setStatus(`时间已快进 ${mins} 分钟（当前隔绝辐射），血量 ${healthPercentLabel(vitals)} · ${now}`);
+  } else if (!zone) {
+    setStatus(`时间已快进 ${mins} 分钟（当前位置无辐射），血量 ${healthPercentLabel(vitals)} · ${now}`);
+  } else {
+    const dropped = beforeHp - vitals.health;
+    setStatus(dropped > 1e-6
+      ? `时间已快进 ${mins} 分钟，${zone === 'strong' ? '强' : '弱'}辐射使血量 ${healthPercentLabel({ health: beforeHp })} → ${healthPercentLabel(vitals)} · ${now}`
+      : `时间已快进 ${mins} 分钟，血量 ${healthPercentLabel(vitals)} · ${now}`);
+  }
+  syncHealthBar();
 });
 function setMatchStatus(text) {
   const el = document.getElementById('matchStatus');
