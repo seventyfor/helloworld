@@ -3632,6 +3632,7 @@ const nuke = {
   sirenTimer: 0,
   sirenOsc: null,
   sirenGain: null,
+  cinematic: false,
   group: null,
   carried: false,
   shellCarried: false,
@@ -4089,7 +4090,11 @@ function armedNukeInRadiation() {
 }
 
 function detonateNuke() {
-  if (nuke.exploded) return;
+  if (nuke.exploded || nuke.cinematic) return;
+  const origin = (nuke.group?.visible ? nuke.group.position.clone() : null)
+    || (nuke.core?.visible ? nuke.core.position.clone() : null)
+    || (walker ? walker.pos.clone() : new THREE.Vector3(7.5, 0.6, 12.5));
+  origin.y = Math.max(origin.y, 0.6);
   nuke.exploded = true;
   nuke.armed = false;
   nuke.radSeconds = 0;
@@ -4117,73 +4122,183 @@ function detonateNuke() {
     v.incapacitated = true;
     v.healSec = 0;
   }
-  playNukeExplosionFx();
-  deliverDyingToOwnPod();
-  setStatus('激活的核弹在辐射下爆炸。爆炸未毁坏建筑，但所有人偶失去行动能力，需回自己的休眠仓修复');
   syncBackpackUi();
+  syncHealthBar();
+  setStatus('核弹起爆——切换至爆炸画面');
+  playNukeMushroomCinematic(origin);
+}
+
+function forceIntoOwnPodSealed() {
+  if (!walker) return;
+  if (walker.building !== reality && reality) walker.building = reality;
+  const vitals = vitalsOf();
+  vitals.health = 0;
+  vitals.dying = true;
+  vitals.incapacitated = true;
+  const index = ownPodIndex();
+  const pod = podRecords[index];
+  if (!pod) {
+    deliverDyingToOwnPod();
+    return;
+  }
+  walker.podIndex = index;
+  walker.pose = 'pod';
+  walker.yaw = pod.rotation.y + Math.PI;
+  walker.pitch = 1.05;
+  walker.eye = 0.18;
+  walker.orbitYaw = pod.rotation.y;
+  walker.orbitPitch = -0.55;
+  lockWalkerInPod();
+  setPodOpen(pod, false);
+  setWalkerView('first');
   syncHealthBar();
 }
 
-function playNukeExplosionFx() {
-  const origin = nuke.group?.position?.clone?.()
-    || nuke.core?.position?.clone?.()
-    || (walker ? walker.pos.clone() : new THREE.Vector3(7.5, 0.6, 12.5));
-  origin.y = Math.max(origin.y, 0.6);
-  const light = new THREE.PointLight(0xfff0c0, 8, 28, 2);
+function disposeNukeFxObject(obj) {
+  if (!obj) return;
+  obj.traverse?.((child) => {
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) {
+      if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+      else child.material.dispose();
+    }
+  });
+  if (obj.parent) obj.parent.remove(obj);
+}
+
+function playNukeMushroomCinematic(origin) {
+  if (!reality) return;
+  nuke.cinematic = true;
+  const saved = {
+    pos: camera.position.clone(),
+    target: controls.target.clone(),
+    fov: camera.fov,
+    view: walker?.view || 'first',
+  };
+  controls.enabled = false;
+
+  const cloud = new THREE.Group();
+  cloud.position.copy(origin);
+  reality.root.add(cloud);
+  const fireMat = new THREE.MeshBasicMaterial({
+    color: 0xffe08a, transparent: true, opacity: 0.95, depthWrite: false,
+  });
+  const smokeMat = new THREE.MeshBasicMaterial({
+    color: 0xb8a070, transparent: true, opacity: 0.72, depthWrite: false,
+  });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 1.1, 1.2, 18, 1, true), fireMat.clone());
+  stem.position.y = 0.6;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(1.1, 22, 14), smokeMat.clone());
+  cap.scale.set(1.7, 0.55, 1.7);
+  cap.position.y = 1.35;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.2, 0.28, 10, 28),
+    smokeMat.clone(),
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 1.25;
+  const puffs = [];
+  for (let i = 0; i < 10; i += 1) {
+    const puff = new THREE.Mesh(
+      new THREE.SphereGeometry(0.35 + (i % 3) * 0.12, 10, 8),
+      smokeMat.clone(),
+    );
+    const a = (i / 10) * Math.PI * 2;
+    puff.position.set(Math.cos(a) * 0.9, 1.2, Math.sin(a) * 0.9);
+    puffs.push(puff);
+    cloud.add(puff);
+  }
+  cloud.add(stem, cap, ring);
+
+  const light = new THREE.PointLight(0xfff0c0, 14, 48, 2);
   light.position.copy(origin);
+  light.position.y += 1.2;
   reality.root.add(light);
   const flash = new THREE.Mesh(
-    new THREE.SphereGeometry(0.4, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0.95, depthWrite: false }),
+    new THREE.SphereGeometry(0.5, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xfff8e0, transparent: true, opacity: 1, depthWrite: false }),
   );
   flash.position.copy(origin);
   reality.root.add(flash);
-  const shock = new THREE.Mesh(
-    new THREE.SphereGeometry(0.5, 24, 16),
-    new THREE.MeshBasicMaterial({
-      color: 0xffaa44,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      wireframe: true,
-    }),
-  );
-  shock.position.copy(origin);
-  reality.root.add(shock);
+
   try {
     const ctx = audioCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(90, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(28, ctx.currentTime + 1.4);
+    osc.frequency.setValueAtTime(110, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(24, ctx.currentTime + 2.4);
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.6);
+    gain.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 2.6);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 1.7);
+    osc.stop(ctx.currentTime + 2.7);
   } catch (_) {
     /* audio optional */
   }
+
+  reality.root.updateWorldMatrix(true, false);
+  const worldOrigin = origin.clone().applyMatrix4(reality.root.matrixWorld);
+  const duration = 4800;
   const start = performance.now();
+
   const animate = () => {
-    const t = (performance.now() - start) / 1600;
-    if (t >= 1) {
-      reality.root.remove(light, flash, shock);
-      flash.geometry.dispose();
-      shock.geometry.dispose();
+    const t = Math.min(1, (performance.now() - start) / duration);
+    const rise = t * t;
+    const grow = Math.min(1, t * 1.35);
+    stem.scale.set(1 + grow * 1.8, 1 + grow * 4.5, 1 + grow * 1.8);
+    stem.position.y = 0.6 + rise * 4.2;
+    stem.material.opacity = Math.max(0, 0.9 * (1 - t * 0.55));
+    cap.scale.set(1.7 + grow * 5.5, 0.55 + grow * 1.1, 1.7 + grow * 5.5);
+    cap.position.y = 1.35 + rise * 7.2;
+    cap.material.opacity = Math.max(0, 0.8 * (1 - t * 0.45));
+    ring.scale.setScalar(1 + grow * 4.2);
+    ring.position.y = 1.25 + rise * 6.8;
+    ring.material.opacity = Math.max(0, 0.65 * (1 - t * 0.5));
+    for (let i = 0; i < puffs.length; i += 1) {
+      const puff = puffs[i];
+      const a = (i / puffs.length) * Math.PI * 2 + t * 0.8;
+      const rad = 0.9 + grow * 4.5;
+      puff.position.set(Math.cos(a) * rad, 1.2 + rise * 7 + (i % 3) * 0.25, Math.sin(a) * rad);
+      puff.scale.setScalar(1 + grow * 3.2);
+      puff.material.opacity = Math.max(0, 0.7 * (1 - t * 0.55));
+    }
+    flash.scale.setScalar(1 + t * 22);
+    flash.material.opacity = Math.max(0, 1 - t * 1.4);
+    light.intensity = 14 * Math.max(0, 1 - t);
+    light.position.y = origin.y + 1.2 + rise * 5;
+
+    const ang = -0.4 + t * 0.85;
+    const dist = 16 - t * 3;
+    const height = worldOrigin.y + 4 + t * 7;
+    camera.position.set(
+      worldOrigin.x + Math.cos(ang) * dist,
+      height,
+      worldOrigin.z + Math.sin(ang) * dist,
+    );
+    camera.fov = 52;
+    camera.updateProjectionMatrix();
+    controls.target.set(worldOrigin.x, worldOrigin.y + 2 + rise * 5, worldOrigin.z);
+    camera.lookAt(controls.target);
+    camera.up.set(0, 1, 0);
+
+    if (t < 1) {
+      requestAnimationFrame(animate);
       return;
     }
-    const s = 1 + t * 18;
-    flash.scale.setScalar(s * 0.6);
-    flash.material.opacity = Math.max(0, 0.9 * (1 - t));
-    shock.scale.setScalar(s);
-    shock.material.opacity = Math.max(0, 0.5 * (1 - t));
-    light.intensity = 8 * (1 - t);
-    requestAnimationFrame(animate);
+    disposeNukeFxObject(cloud);
+    disposeNukeFxObject(light);
+    disposeNukeFxObject(flash);
+    nuke.cinematic = false;
+    forceIntoOwnPodSealed();
+    if (saved.fov) {
+      camera.fov = EYE_FOV;
+      camera.updateProjectionMatrix();
+    }
+    syncWalkerCamera();
+    setStatus('核弹已爆炸。你在休眠仓内躺着，仓盖已关上——修复满 8 小时可恢复');
   };
   requestAnimationFrame(animate);
 }
@@ -6404,6 +6519,7 @@ function godViewYaw() {
 }
 
 function syncWalkerCamera() {
+  if (nuke.cinematic || !walker) return;
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
@@ -6949,6 +7065,14 @@ function resolveNukeBody(feet) {
 }
 
 function stepWalker(dt) {
+  if (nuke.cinematic) {
+    // Keep vitals ticking during the cutscene, but leave the camera alone.
+    const nowWorld = sealNowSeconds();
+    const dtWorld = lastVitalWorldSec == null ? 0 : Math.max(0, nowWorld - lastVitalWorldSec);
+    lastVitalWorldSec = nowWorld;
+    updateVitalsAndRadiation(dtWorld);
+    return;
+  }
   if (walker.warnUntil && performance.now() >= walker.warnUntil) {
     const warn = walker.group.userData.warn;
     if (warn) warn.visible = false;
