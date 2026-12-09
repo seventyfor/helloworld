@@ -4215,15 +4215,58 @@ function paintPaperDoc(canvas, seconds, codes = []) {
   }
 }
 
-function fillHexCodes(el, codes) {
+function hexCodesPlainText(codes) {
+  return (codes || []).join('\n');
+}
+
+function fillHexCodes(el, codes, wrapId = null) {
+  const wrap = wrapId ? document.getElementById(wrapId) : el?.closest?.('.hex-codes-wrap');
   if (!el) return;
   if (!codes?.length) {
-    el.hidden = true;
     el.textContent = '';
+    if (wrap) wrap.hidden = true;
+    else el.hidden = true;
     return;
   }
-  el.hidden = false;
+  if (wrap) wrap.hidden = false;
+  else el.hidden = false;
   el.textContent = codes.map((code, i) => `#${i + 1}\n${code}`).join('\n\n');
+  el.dataset.hexPlain = hexCodesPlainText(codes);
+}
+
+async function copyHexCodesFrom(el, button) {
+  const text = el?.dataset?.hexPlain || el?.textContent || '';
+  if (!text.trim()) {
+    setStatus('没有可复制的十六进制成果');
+    return false;
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    if (button) {
+      const old = button.textContent;
+      button.textContent = '已复制';
+      setTimeout(() => {
+        if (button.textContent === '已复制') button.textContent = old || '一键复制';
+      }, 1200);
+    }
+    setStatus('十六进制成果已复制到剪贴板');
+    return true;
+  } catch {
+    setStatus('复制失败，请手动选中文本复制');
+    return false;
+  }
 }
 
 function syncDecipherCodes() {
@@ -4307,7 +4350,7 @@ function refreshTerminalView() {
   const seconds = synced ? meteor.progress : 0;
   const codes = synced ? (docNet.uploadedCodes.length ? docNet.uploadedCodes : docNet.codes) : [];
   paintTerminalRecord(screen, seconds, synced, codes);
-  fillHexCodes(codesEl, codes);
+  fillHexCodes(codesEl, codes, 'termDocCodesWrap');
 }
 
 function openDocView() {
@@ -4317,7 +4360,7 @@ function openDocView() {
   if (!panel) return;
   syncDecipherCodes();
   paintPaperDoc(screen, meteor.progress, docNet.codes);
-  fillHexCodes(codesEl, docNet.codes);
+  fillHexCodes(codesEl, docNet.codes, 'docViewCodesWrap');
   setPackOpen(false);
   panel.hidden = false;
   panel.style.display = '';
@@ -6786,6 +6829,14 @@ document.getElementById('matchBoard').addEventListener('click', (event) => {
 });
 document.getElementById('matchPanel').addEventListener('pointerdown', (event) => {
   event.stopPropagation();
+});
+document.getElementById('docViewCopy')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  copyHexCodesFrom(document.getElementById('docViewCodes'), event.currentTarget);
+});
+document.getElementById('termDocCopy')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  copyHexCodesFrom(document.getElementById('termDocCodes'), event.currentTarget);
 });
 document.getElementById('meteorPhraseClose').addEventListener('click', () => closeMeteorPhrasePanel());
 document.getElementById('meteorPhraseForm').addEventListener('submit', (event) => {

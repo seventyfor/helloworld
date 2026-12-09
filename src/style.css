@@ -574,8 +574,44 @@ body.walking #scalebar { bottom: 210px; }
   margin-top: 12px;
 }
 
+.hex-codes-wrap {
+  margin-top: 8px;
+}
+
+.hex-codes-wrap[hidden] { display: none !important; }
+
+.hex-codes-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #cbb892;
+}
+
+.hex-codes-wrap:has(.term-hex) .hex-codes-bar {
+  color: #9fe7c0;
+}
+
+.hex-copy-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+  background: #6b4a2a;
+  border: 1px solid #a07848;
+  color: #fff4e0;
+  cursor: pointer;
+}
+
+.hex-codes-wrap:has(.term-hex) .hex-copy-btn {
+  background: #1f4a36;
+  border-color: rgba(90, 180, 140, 0.55);
+  color: #d8ffe8;
+}
+
 .hex-codes {
-  margin: 8px 0 0;
+  margin: 0;
   padding: 6px 8px;
   max-height: 120px;
   overflow: auto;
@@ -586,6 +622,7 @@ body.walking #scalebar { bottom: 210px; }
   font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-all;
+  user-select: text;
 }
 
 .hex-codes.term-hex {

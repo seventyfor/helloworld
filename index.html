@@ -225,7 +225,13 @@
           </div>
           <div id="termAppViewView" class="term-panel" hidden>
             <canvas id="termDocScreen" width="320" height="140" aria-label="破译记录屏幕"></canvas>
-            <pre id="termDocCodes" class="hex-codes term-hex" hidden></pre>
+            <div id="termDocCodesWrap" class="hex-codes-wrap" hidden>
+              <div class="hex-codes-bar">
+                <span>十六进制成果</span>
+                <button type="button" id="termDocCopy" class="hex-copy-btn">一键复制</button>
+              </div>
+              <pre id="termDocCodes" class="hex-codes term-hex"></pre>
+            </div>
             <div class="term-panel-footer">
               <button type="button" id="termViewBack" class="term-back-corner" data-term-back>返回</button>
             </div>
@@ -252,7 +258,13 @@
           <div class="paper-sheet">
             <canvas id="docViewScreen" width="260" height="110" aria-label="背包破译文档"></canvas>
           </div>
-          <pre id="docViewCodes" class="hex-codes" hidden></pre>
+          <div id="docViewCodesWrap" class="hex-codes-wrap" hidden>
+            <div class="hex-codes-bar">
+              <span>十六进制成果</span>
+              <button type="button" id="docViewCopy" class="hex-copy-btn">一键复制</button>
+            </div>
+            <pre id="docViewCodes" class="hex-codes"></pre>
+          </div>
           <div class="paper-footer">
             <button type="button" id="docViewClose" class="paper-close-btn">关闭</button>
           </div>
