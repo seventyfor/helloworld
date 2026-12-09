@@ -6572,11 +6572,9 @@ function switchDoll(id) {
   const look = dollById(id);
   currentDoll = look.id;
   applyWalkerOutfit();
-  document.querySelectorAll('#dollBar button').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.doll === look.id);
-  });
+  refreshCharMenu();
   if (!walker) {
-    setStatus(`已选定 ${look.name}。进入平视后，切换人偶会在 ${look.room} 的休眠仓醒来`);
+    setStatus(`已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
@@ -7657,10 +7655,7 @@ document.getElementById('clockSet').addEventListener('submit', (event) => {
   setSealClockTo(total);
   setStatus(`时间已设为 ${formatClock(total)}`);
 });
-document.getElementById('clockSkip').addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-skip]');
-  if (!btn) return;
-  const mins = Number(btn.dataset.skip);
+function applyClockSkip(mins) {
   const beforeHp = walker && realMode ? vitalsOf().health : null;
   skipSealMinutes(mins);
   const now = formatClock(sealNowSeconds());
@@ -7683,7 +7678,44 @@ document.getElementById('clockSkip').addEventListener('click', (event) => {
       : `时间已快进 ${mins} 分钟，血量 ${healthPercentLabel(vitals)} · ${now}`);
   }
   syncHealthBar();
-});
+}
+
+function closeHudMenus(exceptId = null) {
+  for (const id of ['charMenu', 'boostMenu', 'skillMenu']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.hidden = exceptId === id ? el.hidden : true;
+  }
+  for (const id of ['charBtn', 'boostBtn', 'skillBtn']) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    const openId = id === 'charBtn' ? 'charMenu' : id === 'boostBtn' ? 'boostMenu' : 'skillMenu';
+    btn.classList.toggle('is-open', exceptId === openId && !document.getElementById(exceptId)?.hidden);
+  }
+}
+
+function toggleHudMenu(menuId, btnId) {
+  const menu = document.getElementById(menuId);
+  if (!menu) return;
+  const willOpen = menu.hidden;
+  closeHudMenus(willOpen ? menuId : null);
+  menu.hidden = !willOpen;
+  document.getElementById(btnId)?.classList.toggle('is-open', willOpen);
+}
+
+function refreshCharMenu() {
+  const list = document.getElementById('charMenuList');
+  if (!list) return;
+  list.replaceChildren();
+  for (const doll of DOLLS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.doll = doll.id;
+    btn.classList.toggle('active', doll.id === currentDoll);
+    btn.innerHTML = `<span class="hud-item-icon">🧍</span>${doll.name}　${doll.room}`;
+    list.appendChild(btn);
+  }
+}
 function setMatchStatus(text) {
   const el = document.getElementById('matchStatus');
   if (el) el.textContent = text || '';
@@ -7875,7 +7907,9 @@ function stopDecipherSession(message) {
   meteor.active = false;
   meteor.last = null;
   const button = document.getElementById('decipherSkill');
-  if (button) button.textContent = '破译陨石';
+  const label = document.getElementById('decipherSkillLabel');
+  if (label) label.textContent = '破译陨石';
+  else if (button) button.textContent = '破译陨石';
   syncDecipherCodes();
   if (meteor.progress > 0 || docNet.codes.length) {
     docNet.draft = true;
@@ -7911,12 +7945,17 @@ function toggleDecipher() {
   meteor.active = true;
   meteor.last = null;
   const button = document.getElementById('decipherSkill');
-  if (button) button.textContent = '终止破译';
+  const label = document.getElementById('decipherSkillLabel');
+  if (label) label.textContent = '终止破译';
+  else if (button) button.textContent = '终止破译';
   openMatchPanel();
-  setStatus('破译消消乐已打开。通关效果同右上角快进按钮；看着陨石时，世界时间流逝才会计入破译');
+  setStatus('破译消消乐已打开。通关效果同右上角加速；看着陨石时，世界时间流逝才会计入破译');
 }
 
-document.getElementById('decipherSkill').addEventListener('click', toggleDecipher);
+document.getElementById('decipherSkill').addEventListener('click', () => {
+  closeHudMenus();
+  toggleDecipher();
+});
 document.getElementById('matchExit').addEventListener('click', () => stopDecipherSession());
 document.getElementById('matchAgain').addEventListener('click', () => showMatchLevelSelect());
 document.getElementById('matchLevels').addEventListener('click', (event) => {
@@ -7952,12 +7991,30 @@ document.getElementById('meteorPhrasePanel').addEventListener('pointerdown', (ev
 document.getElementById('meteorPhrasePanel').addEventListener('click', (event) => {
   if (event.target === document.getElementById('meteorPhrasePanel')) closeMeteorPhrasePanel();
 });
-document.getElementById('dollBar').addEventListener('click', (event) => {
+document.getElementById('charBtn')?.addEventListener('click', () => {
+  refreshCharMenu();
+  toggleHudMenu('charMenu', 'charBtn');
+});
+document.getElementById('boostBtn')?.addEventListener('click', () => {
+  toggleHudMenu('boostMenu', 'boostBtn');
+});
+document.getElementById('skillBtn')?.addEventListener('click', () => {
+  toggleHudMenu('skillMenu', 'skillBtn');
+});
+document.getElementById('charMenu')?.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-doll]');
   if (!btn) return;
   switchDoll(btn.dataset.doll);
+  closeHudMenus();
+});
+document.getElementById('boostMenu')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-skip]');
+  if (!btn) return;
+  applyClockSkip(Number(btn.dataset.skip));
+  closeHudMenus();
 });
 document.getElementById('sectionToggle').addEventListener('click', () => {
+  closeHudMenus();
   if (section.on) {
     setSection(false);
     setStatus('剖视已关闭');
@@ -7978,12 +8035,14 @@ document.getElementById('sectionToggle').addEventListener('click', () => {
     }
   }
   setSection(true, y);
-  setStatus('剖视已打开。剖面以上被切开，用上移和下移去看物体内部的镂空');
+  setStatus('剖析已打开。剖面以上被切开，用技能里的上移/下移查看物体内部');
 });
 document.getElementById('sectionUp').addEventListener('click', () => {
+  closeHudMenus();
   setSection(true, Math.min(15, section.y + 0.05));
 });
 document.getElementById('sectionDown').addEventListener('click', () => {
+  closeHudMenus();
   setSection(true, Math.max(0, section.y - 0.05));
 });
 const joyBase = document.getElementById('joyBase');
@@ -8409,7 +8468,12 @@ function frame() {
   requestAnimationFrame(frame);
 }
 refreshStateButtons();
+refreshCharMenu();
 resize();
+document.addEventListener('pointerdown', (event) => {
+  if (event.target.closest('#sealClock')) return;
+  closeHudMenus();
+}, true);
 if (window.matchMedia('(max-width: 800px)').matches) {
   document.body.classList.add('panel-collapsed');
   const toggle = document.getElementById('panelToggle');

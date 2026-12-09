@@ -1181,24 +1181,31 @@ body.walking #scalebar { bottom: 210px; }
 #sealClock {
   position: relative;
   z-index: 1;
-  min-width: 148px;
-  padding: 8px 12px;
+  min-width: 168px;
+  padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(12, 18, 24, 0.92);
-  border: 1px solid rgba(142, 200, 232, 0.45);
+  background: rgba(6, 12, 10, 0.94);
+  border: 1px solid rgba(57, 255, 80, 0.35);
+  box-shadow: 0 0 18px rgba(30, 180, 70, 0.18);
   text-align: right;
   pointer-events: none;
 }
 
 #sealClock[hidden] { display: none !important; }
 
-#sealTime {
+#sealTime,
+.led-time {
   display: block;
-  font-size: 22px;
+  font-family: "Share Tech Mono", "Courier New", "Lucida Console", monospace;
+  font-size: 26px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-  color: #e7f4ff;
+  letter-spacing: 0.12em;
+  color: #39ff64;
+  text-shadow:
+    0 0 6px rgba(57, 255, 100, 0.95),
+    0 0 14px rgba(40, 220, 80, 0.65),
+    0 0 28px rgba(20, 160, 50, 0.35);
 }
 
 #sealPhase,
@@ -1214,9 +1221,8 @@ body.walking #scalebar { bottom: 210px; }
 #sealAnchorTime:empty { display: none; }
 
 #clockSet,
-#clockSkip,
-#sectionTools,
-#dollBar {
+#hudToolRow,
+.hud-pop {
   pointer-events: auto;
 }
 
@@ -1247,39 +1253,131 @@ body.walking #scalebar { bottom: 210px; }
   text-align: center;
 }
 
-#clockSet button,
-#clockSkip button {
+#clockSet button {
   min-height: 26px;
   padding: 2px 6px;
   font-size: 12px;
 }
 
-#clockSkip,
-#sectionTools,
-#dollBar {
+.hud-tool-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hud-icon-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(57, 255, 100, 0.28);
+  background: rgba(12, 28, 18, 0.92);
+  color: #d7ffe4;
+  cursor: pointer;
+}
+
+.hud-icon-btn:hover,
+.hud-icon-btn.is-open {
+  border-color: rgba(57, 255, 100, 0.7);
+  box-shadow: 0 0 12px rgba(57, 255, 100, 0.25);
+}
+
+.hud-glyph {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.hud-label {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.hud-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  min-width: 168px;
+  max-width: 220px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(8, 16, 12, 0.96);
+  border: 1px solid rgba(57, 255, 100, 0.35);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  text-align: left;
+}
+
+.hud-pop[hidden] { display: none !important; }
+
+.hud-pop-head {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #7dff9f;
+  letter-spacing: 0.06em;
+}
+
+.hud-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-pop-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(20, 36, 26, 0.95);
+  color: #e8fff0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hud-pop-list button:hover,
+.hud-pop-list button.active {
+  border-color: rgba(57, 255, 100, 0.55);
+  background: rgba(28, 70, 40, 0.95);
+}
+
+.hud-item-icon {
+  width: 1.4em;
+  text-align: center;
+  flex: 0 0 auto;
+}
+
+.hud-status-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
   margin-top: 6px;
-}
-
-#sectionTools button,
-#sectionHeight {
-  min-height: 26px;
-  padding: 2px 6px;
-  font-size: 12px;
+  pointer-events: none;
 }
 
 #sectionHeight,
 #decipherTime {
   align-self: center;
-  color: #9fd0ea;
+  color: #7dff9f;
+  font-size: 12px;
 }
 
+#sectionHeight:empty,
+#decipherTime:empty { display: none; }
+
 #sectionToggle.active {
-  background: #1d6f8a;
-  color: #f4fbff;
+  border-color: rgba(57, 255, 100, 0.7);
+  background: rgba(30, 90, 48, 0.95);
+  color: #f4fff7;
 }
 
 #sealBox {
@@ -1401,7 +1499,13 @@ body.day #sealClock {
   border-color: rgba(26, 82, 120, 0.35);
 }
 
-body.day #sealTime { color: #1a3344; }
+body.day #sealTime,
+body.day .led-time {
+  color: #39ff64;
+  text-shadow:
+    0 0 6px rgba(57, 255, 100, 0.95),
+    0 0 14px rgba(40, 220, 80, 0.65);
+}
 
 body.day .seal-caption { color: #1a3344; text-shadow: none; }
 

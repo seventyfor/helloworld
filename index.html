@@ -297,7 +297,7 @@
       </div>
       <div id="rightStack">
         <div id="sealClock" hidden>
-          <span id="sealTime">08:00:00</span>
+          <span id="sealTime" class="led-time">08:00:00</span>
           <span id="sealPhase"></span>
           <span id="sealAnchorTime"></span>
           <form id="clockSet">
@@ -306,26 +306,47 @@
             <label>秒<input id="clockSecond" type="number" min="0" max="59" value="0" /></label>
             <button type="submit">设定</button>
           </form>
-          <div id="clockSkip">
-            <button type="button" data-skip="1">+1分</button>
-            <button type="button" data-skip="5">+5分</button>
-            <button type="button" data-skip="10">+10分</button>
-            <button type="button" data-skip="30">+30分</button>
-            <button type="button" data-skip="60">+60分</button>
+          <div id="hudToolRow" class="hud-tool-row">
+            <button type="button" id="charBtn" class="hud-icon-btn" title="选择人偶" aria-haspopup="true">
+              <span class="hud-glyph" aria-hidden="true">👤</span>
+              <span class="hud-label">角色</span>
+            </button>
+            <button type="button" id="boostBtn" class="hud-icon-btn" title="加速世界时间" aria-haspopup="true">
+              <span class="hud-glyph" aria-hidden="true">⏩</span>
+              <span class="hud-label">加速</span>
+            </button>
+            <button type="button" id="skillBtn" class="hud-icon-btn" title="技能" aria-haspopup="true">
+              <span class="hud-glyph" aria-hidden="true">✦</span>
+              <span class="hud-label">技能</span>
+            </button>
           </div>
-          <div id="dollBar">
-            <button type="button" data-doll="bolchi" class="active">Bolchi</button>
-            <button type="button" data-doll="cecilia">Cecilia</button>
-            <button type="button" data-doll="deepak">Deepak</button>
-            <button type="button" data-doll="echo">Echo</button>
-            <button type="button" data-doll="fina">Fina</button>
+          <div id="charMenu" class="hud-pop" hidden>
+            <header class="hud-pop-head">选择人偶</header>
+            <div id="charMenuList" class="hud-pop-list"></div>
           </div>
-          <div id="sectionTools">
-            <button type="button" id="decipherSkill">破译陨石</button>
+          <div id="boostMenu" class="hud-pop" hidden>
+            <header class="hud-pop-head">时间加速</header>
+            <div class="hud-pop-list">
+              <button type="button" data-skip="1"><span class="hud-item-icon">⏱</span>+1 分</button>
+              <button type="button" data-skip="5"><span class="hud-item-icon">⏱</span>+5 分</button>
+              <button type="button" data-skip="10"><span class="hud-item-icon">⏱</span>+10 分</button>
+              <button type="button" data-skip="30"><span class="hud-item-icon">⏱</span>+30 分</button>
+              <button type="button" data-skip="60"><span class="hud-item-icon">⏱</span>+60 分</button>
+              <button type="button" data-skip="120"><span class="hud-item-icon">⏱</span>+120 分</button>
+              <button type="button" data-skip="240"><span class="hud-item-icon">⏱</span>+240 分</button>
+            </div>
+          </div>
+          <div id="skillMenu" class="hud-pop" hidden>
+            <header class="hud-pop-head">技能</header>
+            <div class="hud-pop-list">
+              <button type="button" id="decipherSkill"><span class="hud-item-icon">☄️</span><span id="decipherSkillLabel">破译陨石</span></button>
+              <button type="button" id="sectionToggle"><span class="hud-item-icon">🔬</span><span>剖析物体</span></button>
+              <button type="button" id="sectionDown"><span class="hud-item-icon">⬇</span>剖视下移</button>
+              <button type="button" id="sectionUp"><span class="hud-item-icon">⬆</span>剖视上移</button>
+            </div>
+          </div>
+          <div id="hudStatusRow" class="hud-status-row">
             <span id="decipherTime"></span>
-            <button type="button" id="sectionToggle">剖视</button>
-            <button type="button" id="sectionDown">下移</button>
-            <button type="button" id="sectionUp">上移</button>
             <span id="sectionHeight"></span>
           </div>
         </div>
