@@ -912,22 +912,25 @@ function makeHatchWireMesh(width, height) {
 
 function attachDoorArrow(record, leaf, {
   x, y, z, fixed = false, visible = true, pickType = 'arrow',
+  scale = 1, showRing = true,
 }) {
   const wheel = new THREE.Group();
   wheel.position.set(x, y, z);
   wheel.visible = visible;
 
-  const ringGeo = new THREE.BufferGeometry();
-  const ringPos = [
-    ...makeCirclePositions(0.5, 48),
-    ...makeCirclePositions(0.38, 40),
-    ...makeCirclePositions(0.07, 16),
-  ];
-  ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
-  const [ringSolid, ringDash] = makeEdgeLines(ringGeo, wheelSolidMat, wheelDashMat);
-  markVisual(ringSolid);
-  markVisual(ringDash);
-  wheel.add(ringSolid, ringDash);
+  if (showRing) {
+    const ringGeo = new THREE.BufferGeometry();
+    const ringPos = [
+      ...makeCirclePositions(0.5, 48),
+      ...makeCirclePositions(0.38, 40),
+      ...makeCirclePositions(0.07, 16),
+    ];
+    ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
+    const [ringSolid, ringDash] = makeEdgeLines(ringGeo, wheelSolidMat, wheelDashMat);
+    markVisual(ringSolid);
+    markVisual(ringDash);
+    wheel.add(ringSolid, ringDash);
+  }
 
   const arrow = new THREE.Group();
   const arrowPos = [
@@ -974,28 +977,34 @@ function attachDoorArrow(record, leaf, {
   arrowMesh.renderOrder = 3;
   arrowMesh.raycast = () => {};
   markSolid(arrowMesh);
-  const arrowPick = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), pickMat);
+  const pickR = showRing ? 0.22 : 0.14;
+  const arrowPick = new THREE.Mesh(new THREE.CircleGeometry(pickR, 20), pickMat);
   arrowPick.position.z = -0.02;
   arrowPick.userData = { type: pickType, door: record };
   markVisual(arrowPick);
   arrow.add(arrowPick);
   pickList.push(arrowPick);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xb7c0c8,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -3,
-    polygonOffsetUnits: -3,
-  });
-  const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 40), ringMat);
-  ringMesh.position.z = -0.008;
-  ringMesh.renderOrder = 2;
-  ringMesh.raycast = () => {};
-  markSolid(ringMesh);
-  arrow.add(ringMesh, arrowMesh);
+  if (showRing) {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xb7c0c8,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 40), ringMat);
+    ringMesh.position.z = -0.008;
+    ringMesh.renderOrder = 2;
+    ringMesh.raycast = () => {};
+    markSolid(ringMesh);
+    arrow.add(ringMesh);
+  }
+  arrow.add(arrowMesh);
+  if (scale !== 1) arrow.scale.setScalar(scale);
   wheel.add(arrow);
 
-  const wheelPick = new THREE.Mesh(new THREE.CircleGeometry(0.52, 28), pickMat);
+  const wheelPickR = showRing ? 0.52 : Math.max(0.16, 0.22 * scale);
+  const wheelPick = new THREE.Mesh(new THREE.CircleGeometry(wheelPickR, 28), pickMat);
   wheelPick.userData = { type: 'wheel', door: record };
   markVisual(wheelPick);
   wheel.add(wheelPick);
@@ -1134,13 +1143,15 @@ function createDoor(floor, room, spec) {
       visible: true,
     });
   } else if (id === '2-5') {
-    // Floor-2 explore arrow: inside face, above the hatch, always points up.
+    // Compact arrow above the hatch and below the door stamp; no white ring.
     attachDoorArrow(record, leaf, {
       x: closedDirX * leafW / 2,
-      y: HATCH_Y + HATCH_H / 2 + 0.32,
+      y: HATCH_Y + HATCH_H / 2 + 0.16,
       z: -spec.outsideZ * (DOOR_T / 2 + 0.025),
       fixed: true,
       visible: false,
+      scale: 0.42,
+      showRing: false,
     });
   }
 
