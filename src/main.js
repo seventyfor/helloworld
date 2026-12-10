@@ -10,9 +10,9 @@ import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
-  approachYaw, createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower,
-  stairYawAt, stairYawAtPoint, stepAlongStair, towerAnnulusRadii, towerFloorNoAt, towerStairState,
-  towerSupportY, yawFromStep,
+  approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck, pointInTower,
+  roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair,
+  towerAnnulusRadii, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -2981,10 +2981,10 @@ function activatePick(result) {
     if (type === 'tower-door') {
       const door = chosen.object.userData.door;
       if (!door) return;
-      setTowerDoorOpen(door, !door.open);
       if (door.isHatch) {
-        setStatus(door.open ? '天台门已向上打开，可继续走上屋顶' : '天台门已关闭');
+        toggleTowerRoofHatch(door);
       } else {
+        setTowerDoorOpen(door, !door.open);
         const where = door.ring === 'inner' ? '内圈' : '外圈';
         setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
       }
@@ -7702,10 +7702,12 @@ function godViewYaw() {
 /** Keep tower-corridor facing on the live outer-ring tangent (rotates with the helix). */
 function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   if (!walker || !stairState || !isTowerDoll(currentDoll)) return false;
+  // Roof terrace restores free look / free facing — no corridor lock.
+  if (stairState.onRoof || isOnRoofDeck(walker.pos.y)) return false;
   // Outer-door platform without travel mode faces the door; elsewhere on the
   // annulus track the outer-ring tangent as the body moves around the stair.
   if (stairState.onLanding && !walker.stairMode) return false;
-  if (!(stairState.onStairs || stairState.inAnnulus || stairState.onRoof)) return false;
+  if (!(stairState.onStairs || stairState.inAnnulus)) return false;
   const ascending = walker.stairMode === 'down'
     ? false
     : walker.stairMode === 'up'
@@ -8321,6 +8323,44 @@ function towerHatchOpen() {
   return !!towerDoors.find((d) => d.isHatch && d.open);
 }
 
+function clearTowerStairLock() {
+  if (!walker) return;
+  walker.stairLock = false;
+  walker.stairMode = null;
+  walker.landingFloorAnnounced = null;
+}
+
+/** Open hatch → roof terrace; close hatch → back under the hatch in the corridor. */
+function toggleTowerRoofHatch(door) {
+  if (!door?.isHatch) return;
+  const opening = !door.open;
+  setTowerDoorOpen(door, opening);
+  if (walker && isTowerDoll(currentDoll)) {
+    if (opening) {
+      const spot = roofTerracePoint();
+      walker.pos.set(spot.x, spot.y, spot.z);
+      walker.yaw = spot.yaw;
+      walker.pitch = -0.12;
+      walker.orbitYaw = spot.yaw;
+      walker.orbitPitch = -0.35;
+      clearTowerStairLock();
+      setStatus('天台门已打开，已到天台，可自由活动');
+    } else {
+      const spot = hatchCorridorPoint();
+      walker.pos.set(spot.x, spot.y, spot.z);
+      walker.yaw = spot.yaw;
+      walker.pitch = -0.14;
+      walker.stairAscending = true;
+      walker.stairLock = true;
+      walker.stairMode = null;
+      setStatus('天台门已关闭，已回到楼道');
+    }
+    syncWalkerCamera();
+  } else {
+    setStatus(opening ? '天台门已向上打开' : '天台门已关闭');
+  }
+}
+
 function keyboardAxes() {
   let x = 0;
   let y = 0;
@@ -8349,7 +8389,12 @@ function updateTowerStairMode() {
   }
   const hatch = towerHatchOpen();
   const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
-  if (state.onStairs || state.onLanding || (state.onRoof && walker.stairMode)) {
+  // Roof terrace: free movement + full camera, never stair-locked.
+  if (state.onRoof || isOnRoofDeck(walker.pos.y)) {
+    clearTowerStairLock();
+    return state;
+  }
+  if (state.onStairs || state.onLanding) {
     const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
     if (moveKeys.has('ArrowUp')) {
       walker.stairMode = 'up';
@@ -8365,14 +8410,12 @@ function updateTowerStairMode() {
     }
   }
   // Leave stair lock when back inside the outer ring away from the landing.
-  if (!state.inAnnulus && !state.onRoof) {
-    walker.stairLock = false;
-    walker.stairMode = null;
-    walker.landingFloorAnnounced = null;
+  if (!state.inAnnulus) {
+    clearTowerStairLock();
     return state;
   }
-  // Stairs, outer-door platforms, and roof runs all lock the view.
-  if (state.onStairs || state.onLanding || (state.onRoof && walker.stairMode)) {
+  // Stairs and outer-door platforms lock the view to the corridor run.
+  if (state.onStairs || state.onLanding) {
     walker.stairLock = true;
   }
   if (state.onLanding) {
@@ -8509,8 +8552,8 @@ function stepWalker(dt) {
   const stairState = inTower ? updateTowerStairMode() : null;
   const onCorridor = !!(stairState && (stairState.onStairs || (stairState.inAnnulus && walker.stairMode)));
   // Auto-walk along stairs when ArrowUp/Down mode is active.
-  if (inTower && !inPod && !immobile && walker.stairMode && stairState
-    && (stairState.onStairs || stairState.onLanding || stairState.onRoof || walker.stairLock)) {
+  if (inTower && !inPod && !immobile && walker.stairMode && stairState && !isOnRoofDeck(walker.pos.y)
+    && (stairState.onStairs || stairState.onLanding || walker.stairLock)) {
     const ascending = walker.stairMode === 'up';
     walker.stairAscending = ascending;
     // Floor-1 outer door is floor level — down mode ends on that landing (no stairs below).
@@ -8573,8 +8616,9 @@ function stepWalker(dt) {
         p.x = moved.x;
         p.z = moved.z;
       }
-      // Stair corridor: after moving, retarget facing to the live outer-ring tangent.
-      if (stairState?.onStairs || stairState?.inAnnulus) {
+      // Stair corridor only: retarget facing to the live outer-ring tangent.
+      // Roof terrace keeps free facing from look / WASD.
+      if (!isOnRoofDeck(p.y) && (stairState?.onStairs || stairState?.inAnnulus)) {
         const stepDx = p.x - prevX;
         const stepDz = p.z - prevZ;
         if (stepDx * stepDx + stepDz * stepDz > 1e-8) {
@@ -8769,7 +8813,9 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
     else if (type === 'tower-door') {
       if (door.isHatch) {
-        setStatus(door.open ? '天台门（已开），点击关闭' : '天台门，点击向上打开');
+        setStatus(door.open
+          ? '天台门（已开）：点击关闭并回到楼道'
+          : '天台门：点击打开并上到天台');
       } else {
         const where = door.ring === 'inner' ? '内圈' : '外圈';
         setStatus(`高塔 ${door.floor} 层${where}门，点击${door.open ? '关闭' : '打开'}`);

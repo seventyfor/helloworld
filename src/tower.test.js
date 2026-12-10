@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
-  approachYaw, pointInTower, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint,
-  stepAlongStair, toCylinderTheta, towerFloorNoAt, towerSupportY, yawFromStep,
+  approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower, roofTerracePoint, setTowerDoorOpen,
+  slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, toCylinderTheta, towerFloorNoAt,
+  towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -156,6 +157,26 @@ test('closed hatch clamps the roof ramp under the ceiling', () => {
   assert.ok(closed < TOWER_TOP_Y - 0.05);
   const open = towerSupportY(x, z, y9 + 9, true);
   assert.ok(open >= TOWER_TOP_Y - 0.05);
+});
+
+test('roof terrace never drops into the stair corridor', () => {
+  assert.equal(isOnRoofDeck(TOWER_TOP_Y), true);
+  assert.equal(isOnRoofDeck(TOWER_TOP_Y - 1), false);
+  const roof = roofTerracePoint();
+  assert.equal(roof.y, TOWER_TOP_Y);
+  // Anywhere on the deck at roof height stays on the roof — even over the helix.
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const ang = SOUTH + 1.2;
+  const x = TOWER_CENTER_X + Math.cos(ang) * r;
+  const z = TOWER_CENTER_Z + Math.sin(ang) * r;
+  assert.equal(towerSupportY(x, z, TOWER_TOP_Y, false), TOWER_TOP_Y);
+  assert.equal(towerSupportY(x, z, TOWER_TOP_Y, true), TOWER_TOP_Y);
+  // Roof slide ignores inner/outer rings.
+  const crossed = slideTower(TOWER_CENTER_X, TOWER_CENTER_Z, 3, 0, [], 0.18, TOWER_TOP_Y);
+  assert.ok(Math.hypot(crossed.x - TOWER_CENTER_X, crossed.z - TOWER_CENTER_Z) > INNER_RING_R);
+  const under = hatchCorridorPoint();
+  assert.ok(under.y < TOWER_TOP_Y - 0.05);
+  assert.ok(under.y > TOWER_BASE_Y + 7 * TOWER_FLOOR_H);
 });
 
 test('towerFloorNoAt follows absolute deck elevation', () => {

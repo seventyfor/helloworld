@@ -102,6 +102,36 @@ export function pointInTower(x, z, y = TOWER_BASE_Y + 1) {
   return radiusOf(x, z) <= TOWER_RADIUS + 0.35;
 }
 
+/** Standing on / just above the roof terrace deck. */
+export function isOnRoofDeck(y) {
+  return Number.isFinite(y) && y >= TOWER_TOP_Y - 0.35;
+}
+
+/** Spawn on the roof terrace near the south hatch (free roam). */
+export function roofTerracePoint() {
+  const { rMid } = towerAnnulusRadii();
+  // Slightly inward from the hatch leaf so the feet sit on the solid deck.
+  const p = pointOn(TOWER_CENTER_X, TOWER_CENTER_Z, Math.max(INNER_RING_R + 0.4, rMid - 0.6), SOUTH);
+  return { x: p.x, y: TOWER_TOP_Y, z: p.z, yaw: 0 };
+}
+
+/** Corridor stand under the closed roof hatch (floor-9 → roof ramp). */
+export function hatchCorridorPoint() {
+  const { rMid } = towerAnnulusRadii();
+  const { aStart, span } = stairAngleSpan();
+  const t = 0.82;
+  const ang = aStart + span * t;
+  const p = pointOn(TOWER_CENTER_X, TOWER_CENTER_Z, rMid, ang);
+  const y9 = TOWER_BASE_Y + (TOWER_FLOORS - 1) * TOWER_FLOOR_H;
+  return {
+    x: p.x,
+    y: y9 + t * (TOWER_TOP_Y - y9),
+    z: p.z,
+    ang,
+    yaw: stairYawAt(ang, true),
+  };
+}
+
 function makeLine(pos, mat, markWire) {
   if (pos.length < 6) return null;
   const geo = new LineSegmentsGeometry();
@@ -703,6 +733,12 @@ export function slideTower(x, z, dx, dz, doors = [], bodyR = BODY_PAD, walkY = T
       z: cz + ((pz - cz) / r) * maxR,
     };
   };
+  // Roof terrace: free deck inside the shell — no inner/outer ring doors.
+  if (isOnRoofDeck(walkY)) {
+    const start = clampShell(x, z);
+    const next = clampShell(start.x + dx, start.z + dz);
+    return { x: next.x, z: next.z, blocked: false };
+  }
   // Keep an already-outside body from staying beyond the shell.
   const start = clampShell(x, z);
   const tryMove = (px, pz, mx, mz) => {
@@ -784,6 +820,9 @@ export function towerSupportY(x, z, preferY = 0, hatchOpen = false) {
   const maxR = TOWER_RADIUS - 0.02;
 
   if (r > maxR) return null;
+
+  // Roof terrace is a solid deck: once up there, never fall into the stair helix.
+  if (isOnRoofDeck(preferY)) return TOWER_TOP_Y;
 
   // Ignore surfaces more than ~½ storey away so floor-1 never snaps onto the
   // top of the 1→2 helix (the void under the upper ribbon stays non-walkable).
