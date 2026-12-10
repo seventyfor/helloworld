@@ -2032,7 +2032,28 @@ function paintChip(id, on, disabled) {
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
+function isBuildingCastDoll(id = currentDoll) {
+  return DOLLS.some((d) => d.id === id);
+}
+
+/** 现实/锚定 外内锁开：仅三层建筑人偶，且人偶在楼内（或未平视时的建筑场景）时显示。 */
+function isBuildingStateDockVisible() {
+  if (!isBuildingCastDoll()) return false;
+  if (outdoorExplore || orbitView === 'hut' || orbitView === 'tower') return false;
+  if (!walker) return true;
+  const { x, z } = walker.pos;
+  return x >= -0.05 && x <= BUILD_L + 0.05 && z >= -0.05 && z <= BUILD_W + 0.05;
+}
+
+function syncStateDockVisibility() {
+  const show = isBuildingStateDockVisible();
+  document.querySelectorAll('#stateDock .dock-cluster').forEach((el) => {
+    el.hidden = !show;
+  });
+}
+
 function refreshStateButtons() {
+  syncStateDockVisibility();
   const realDoor = alignDoor(reality);
   const anchorDoor = alignDoor(anchor);
   const explore = isFloor2Explore();
@@ -10535,6 +10556,8 @@ function stepWalker(dt) {
   updateVitalsAndRadiation(dtWorld);
   syncWalkerCamera();
   sampleSealWalker(false);
+  // Keep 外内锁开 dock in sync as the doll enters/leaves the three-storey footprint.
+  syncStateDockVisibility();
   if (realMode) refreshStateButtons();
 }
 
