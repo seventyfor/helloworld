@@ -1917,6 +1917,11 @@ body.day #joyBase {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
+.walker-warn-info {
+  background: #1b5e8a;
+  box-shadow: 0 4px 14px rgba(20, 50, 80, 0.4);
+}
+
 .room-label {
   contain: layout style;
   font-size: 11px;

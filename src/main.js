@@ -3303,12 +3303,13 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   return group;
 }
 
-function showHeadWarning(text) {
+function showHeadWarning(text, { kind = 'warn', ms = 1500 } = {}) {
   const warn = walker?.group?.userData?.warn;
   if (!warn) return;
   warn.element.textContent = text;
+  warn.element.className = kind === 'info' ? 'walker-warn walker-warn-info' : 'walker-warn';
   warn.visible = true;
-  walker.warnUntil = performance.now() + 1500;
+  walker.warnUntil = performance.now() + ms;
 }
 
 const TOWER_DOLL_SCALE = 0.58;
@@ -8312,7 +8313,7 @@ function updateTowerStairMode() {
     const floorNo = towerFloorNoAt(walker.pos.y);
     if (walker.landingFloorAnnounced !== floorNo) {
       walker.landingFloorAnnounced = floorNo;
-      setStatus(`已到${floorNo}层`);
+      showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
     }
   } else if (state.onStairs) {
     walker.landingFloorAnnounced = null;
