@@ -5,7 +5,7 @@ import {
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
   landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower,
   roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair,
-  toCylinderTheta, towerFloorNoAt, towerSupportY, yawFromStep,
+  stepOnLanding, toCylinderTheta, towerFloorNoAt, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -274,6 +274,34 @@ test('stepAlongStair from a landing leaves toward the matching stair end', () =>
   assert.equal(down.landed, false);
   assert.ok(up.y > spot.y);
   assert.ok(down.y < spot.y);
+});
+
+test('stepOnLanding walks forward/back and reports stair edges', () => {
+  const spot = landingCenterPoint(2);
+  // Facing up + forward eventually hits the uphill stair edge.
+  let p = { x: spot.x, z: spot.z, y: spot.y };
+  let hit = null;
+  for (let i = 0; i < 40; i += 1) {
+    hit = stepOnLanding(p.x, p.z, p.y, true, true, 0.2);
+    p = hit;
+    if (hit.leaveUp) break;
+  }
+  assert.ok(hit.leaveUp);
+  assert.equal(hit.leaveDown, false);
+  // Facing up + backward hits the downhill edge but stays on the pad.
+  p = { x: spot.x, z: spot.z, y: spot.y };
+  hit = null;
+  for (let i = 0; i < 40; i += 1) {
+    hit = stepOnLanding(p.x, p.z, p.y, true, false, 0.2);
+    p = hit;
+    if (hit.leaveDown) break;
+  }
+  assert.ok(hit.leaveDown);
+  assert.equal(hit.leaveUp, false);
+  // Another backward step stays clamped at the edge.
+  const clamped = stepOnLanding(hit.x, hit.z, hit.y, true, false, 0.5);
+  assert.ok(clamped.leaveDown);
+  assert.ok(Math.hypot(clamped.x - hit.x, clamped.z - hit.z) < 1e-6);
 });
 
 test('stair facing rotates with plan angle around the outer ring', () => {

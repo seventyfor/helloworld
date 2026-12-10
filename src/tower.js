@@ -300,6 +300,46 @@ export function landingCenterPoint(floorNo) {
 }
 
 /**
+ * Walk along the outer-door platform tangent while staying on the landing pad.
+ * `facingUp` = current body facing; `forward` = Up (true) / Down (false).
+ * Hitting the stair-edge sets leaveUp/leaveDown — caller may then start a stair run
+ * only when travel matches facing (no walking onto stairs backwards).
+ */
+export function stepOnLanding(x, z, y, facingUp, forward, distance) {
+  const { rMid } = towerAnnulusRadii();
+  const { landHalf } = stairAngleSpan();
+  const travelUp = forward ? !!facingUp : !facingUp;
+  const dAng = (distance / Math.max(0.2, rMid)) * (travelUp ? 1 : -1);
+  let ang = angleOf(x, z);
+  // Prefer the south landing sector even if the feet are slightly off-angle.
+  if (!isLandingAngle(ang)) ang = SOUTH;
+  ang += dAng;
+  let rel = normalizeAngle(ang - SOUTH);
+  let leaveUp = false;
+  let leaveDown = false;
+  if (rel > landHalf) {
+    leaveUp = true;
+    rel = landHalf;
+    ang = SOUTH + landHalf;
+  } else if (rel < -landHalf) {
+    leaveDown = true;
+    rel = -landHalf;
+    ang = SOUTH - landHalf;
+  }
+  const p = pointOn(TOWER_CENTER_X, TOWER_CENTER_Z, rMid, ang);
+  return {
+    x: p.x,
+    z: p.z,
+    y,
+    ang,
+    travelUp,
+    leaveUp,
+    leaveDown,
+    atEdge: leaveUp || leaveDown,
+  };
+}
+
+/**
  * Zero-thickness arched frame flush with the ring (same radius as the door).
  * Side jambs + lintel are flat arc strips — no radial depth.
  */
