@@ -3242,7 +3242,7 @@ function openSealChoices() {
     return;
   }
   seal.menuOpen = true;
-  setSealNotice('选一枚印章：绿的烙锚定印记，红的烙回归印记，也可以触发回归', false);
+  setSealNotice('绿：烙锚定；灰：擦除锚定（无回归印记时）；红：烙/触发回归', false);
 }
 
 function takeSeal() {
@@ -3285,6 +3285,59 @@ function stampAnchorMark() {
     yaw: walker.yaw,
   };
   setSealNotice('已烙下绿色锚定印记。当前建筑和人偶已记为起点，还没有生成锚定建筑', false);
+}
+
+function eraseAnchorMark() {
+  if (!seal.carried) {
+    setSealNotice('先把印章放进背包', true);
+    return;
+  }
+  if (!seal.branded) {
+    setSealNotice('场上没有锚定印记可擦', true);
+    return;
+  }
+  if (seal.returnMarked) {
+    setSealNotice('已有回归印记时不能擦除锚定印记', true);
+    return;
+  }
+  // Void any live / seal-built anchor world tied to this brand first.
+  const hadLive = !!(seal.phase || seal.live);
+  seal.phase = null;
+  seal.live = null;
+  seal.triggerAt = 0;
+  seal.echo = null;
+  seal.echoPods = null;
+  seal.echoBarriers = null;
+  if (walker?.building?.kind === 'anchor') {
+    walker.building = reality;
+    walker.pose = 'stand';
+    walker.eye = EYE_HEIGHT;
+    walker.podIndex = -1;
+  }
+  if (anchor && (anchorSource === 'seal' || hadLive)) {
+    removeAnchor();
+  }
+  showReal = true;
+  showAnchor = false;
+  applyShownBuildings();
+  paintArrow(specialDoor(reality), 'gray');
+  seal.branded = false;
+  seal.brandAt = 0;
+  seal.snapshot = null;
+  seal.events = [];
+  seal.nextSnapshot = null;
+  seal.nextBrandAt = 0;
+  seal.nextEvents = [];
+  seal.returnBind = null;
+  seal.boundIds = [];
+  seal.boundEntries = [];
+  seal.lastSample = null;
+  closeSealMenu();
+  refreshEnterButton();
+  refreshStateButtons();
+  updateSealHud();
+  setSealNotice('已擦除锚定印记，相关锚定世界已作废。可重新烙下新的锚定印记', false);
+  setStatus('锚定印记已擦除，旧的锚定世界作废');
 }
 
 function stampReturnMark() {
@@ -6372,23 +6425,25 @@ function updateSealHud() {
     if (caption && caption.textContent !== label) caption.textContent = label;
   }
   const stampAnchorBtn = document.getElementById('stampAnchor');
+  const eraseAnchorBtn = document.getElementById('eraseAnchor');
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
   if (stampAnchorBtn) stampAnchorBtn.disabled = !!seal.branded;
+  if (eraseAnchorBtn) eraseAnchorBtn.disabled = !seal.branded || !!seal.returnMarked;
   if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded || !!seal.returnMarked;
   if (triggerBtn) triggerBtn.disabled = !seal.returnMarked;
   const hint = document.getElementById('sealHint');
   if (hint) {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
-    let text = '点绿色印章烙锚定印记，点红色印章烙回归印记。';
+    let text = '点绿色烙锚定，灰色可擦除锚定（无回归印记时），红色烙/触发回归。';
     if (noticed) text = seal.notice;
     else if (seal.phase === 'prep-in') text = '锚入准备期：门、窗和物体只是过去的影像，碰不到，也不能改。';
     else if (seal.phase === 'in') text = '锚入期：它们按过去运动，会把人偶推开，人偶推不动它们。重叠才会湮灭。';
     else if (seal.phase === 'prep-out') text = '锚出准备期：人偶还在锚定世界里，刚体仍会把人偶推开。现在不会湮灭，回到现实才挖。';
     else if (seal.returnMarked && seal.nextBrandAt) text = '这个回归印记绑定的是上一次触发时记下的新世界，和已经锚出或仍在的旧世界无关。';
     else if (seal.returnMarked) text = '回归印记已在门上。点它选择是否触发。';
-    else if (seal.branded && seal.nextBrandAt) text = '当前锚定印记由回归印记转成。可以再烙一个回归印记，它使用触发时的新起点。';
-    else if (seal.branded) text = '锚定印记已记下起点。再点红色印章烙回归印记。';
+    else if (seal.branded && seal.nextBrandAt) text = '当前锚定印记由回归印记转成。可再烙回归，或用灰色擦除此锚定（世界作废）。';
+    else if (seal.branded) text = '锚定印记已记下起点。可烙回归，或用灰色擦除锚定印记。';
     if (hint.textContent !== text) hint.textContent = text;
     hint.classList.toggle('is-warn', !!(noticed && seal.noticeWarn));
   }
@@ -7557,6 +7612,7 @@ document.getElementById('sealBtn').addEventListener('click', () => {
   if (seal.phase) advanceSealPhase();
 });
 document.getElementById('stampAnchor').addEventListener('click', stampAnchorMark);
+document.getElementById('eraseAnchor').addEventListener('click', eraseAnchorMark);
 document.getElementById('stampReturn').addEventListener('click', stampReturnMark);
 document.getElementById('triggerReturn').addEventListener('click', offerItemBinding);
 document.getElementById('bindConfirm').addEventListener('click', () => confirmItemBinding(false));

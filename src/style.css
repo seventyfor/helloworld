@@ -1473,6 +1473,7 @@ body.walking #scalebar { bottom: 210px; }
 .seal-body.green { color: #1c8a42; }
 .seal-body.red { color: #c43737; }
 .seal-body.gold { color: #b8860b; }
+.seal-body.gray { color: #8a939c; }
 
 .seal-caption {
   font-size: 12px;
