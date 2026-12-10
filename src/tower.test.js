@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
-  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, dropTowardTower, landingHalfAngle, setTowerDoorOpen,
-  slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
+  FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
+  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
+  setTowerDoorOpen, slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -63,6 +63,13 @@ test('cylinder theta puts north/south doors on +Z/−Z', () => {
   // CylinderGeometry: θ=0 → +Z, θ=π → −Z.
   assert.ok(Math.abs(toCylinderTheta(NORTH)) < 1e-9);
   assert.ok(Math.abs(toCylinderTheta(SOUTH) - Math.PI) < 1e-9);
+});
+
+test('inner-door feed opening is a 30 cm arc centered on the north door', () => {
+  const feedHalfA = (FEED_WIN / 2) / INNER_RING_R;
+  const chord = 2 * INNER_RING_R * Math.sin(feedHalfA);
+  assert.ok(Math.abs(chord - FEED_WIN) < 0.002);
+  assert.ok(feedHalfA * 2 < doorHalfAngle(INNER_RING_R) * 2);
 });
 
 test('stairs provide continuous ramp support between landings', () => {

@@ -227,61 +227,61 @@ function addDoorArch({ root, cx, cz, radius, y0, doorCenter, material, markSolid
   root.add(lintel);
 }
 
+/** Append a cylindrical surface strip (about origin) into mesh buffers. */
+function pushArcStrip(positions, uvs, indices, radius, a0, a1, y0, y1, aSegs = 8) {
+  let vert = positions.length / 3;
+  const span = a1 - a0;
+  if (span < 1e-6 || y1 - y0 < 1e-6) return;
+  for (let i = 0; i < aSegs; i += 1) {
+    const t0 = i / aSegs;
+    const t1 = (i + 1) / aSegs;
+    const ang0 = a0 + span * t0;
+    const ang1 = a0 + span * t1;
+    const p0 = pointOn(0, 0, radius, ang0);
+    const p1 = pointOn(0, 0, radius, ang1);
+    positions.push(
+      p0.x, y0, p0.z,
+      p1.x, y0, p1.z,
+      p1.x, y1, p1.z,
+      p0.x, y1, p0.z,
+    );
+    uvs.push(t0, 0, t1, 0, t1, 1, t0, 1);
+    indices.push(vert, vert + 1, vert + 2, vert, vert + 2, vert + 3);
+    vert += 4;
+  }
+}
+
 /**
  * Zero-thickness arc door flush with the ring. Optional feed cut (inner door only)
- * is a 30×30 cm opening at the bottom center, built into the same leaf.
+ * is an exact 30×30 cm opening at the bottom center, built into the same leaf.
  */
 function makeArcDoorGeometry(radius, y0, doorA0, doorA1, feedCut) {
-  const aSegs = 14;
-  const ySegs = feedCut ? 10 : 4;
   const positions = [];
   const uvs = [];
   const indices = [];
+  // Arc length FEED_WIN on the ring → half-angle so the hole is truly 30 cm wide.
   const feedHalfA = feedCut ? (FEED_WIN / 2) / radius : 0;
   const feedMid = (doorA0 + doorA1) / 2;
   const feedA0 = feedMid - feedHalfA;
   const feedA1 = feedMid + feedHalfA;
   const feedY1 = y0 + FEED_WIN;
+  const yTop = y0 + DOOR_H;
 
-  const inFeed = (a, yBot, yTop) => (
-    feedCut
-    && a > feedA0 - 1e-6 && a < feedA1 + 1e-6
-    && yBot < feedY1 - 1e-6 && yTop > y0 + 1e-6
-  );
-
-  let vert = 0;
-  for (let iy = 0; iy < ySegs; iy += 1) {
-    const yb = y0 + (DOOR_H * iy) / ySegs;
-    const yt = y0 + (DOOR_H * (iy + 1)) / ySegs;
-    for (let ia = 0; ia < aSegs; ia += 1) {
-      const a0 = doorA0 + ((doorA1 - doorA0) * ia) / aSegs;
-      const a1 = doorA0 + ((doorA1 - doorA0) * (ia + 1)) / aSegs;
-      const am = (a0 + a1) / 2;
-      if (inFeed(am, yb, yt)) continue;
-      const p0 = pointOn(0, 0, radius, a0);
-      const p1 = pointOn(0, 0, radius, a1);
-      // Cylinder surface about origin; remapped to hinge later.
-      positions.push(
-        p0.x, yb, p0.z,
-        p1.x, yb, p1.z,
-        p1.x, yt, p1.z,
-        p0.x, yt, p0.z,
-      );
-      const u0 = ia / aSegs;
-      const u1 = (ia + 1) / aSegs;
-      const v0 = iy / ySegs;
-      const v1 = (iy + 1) / ySegs;
-      uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
-      indices.push(vert, vert + 1, vert + 2, vert, vert + 2, vert + 3);
-      vert += 4;
-    }
+  if (!feedCut) {
+    pushArcStrip(positions, uvs, indices, radius, doorA0, doorA1, y0, yTop, 14);
+  } else {
+    // Left / right full-height jambs + top panel above the feed opening.
+    pushArcStrip(positions, uvs, indices, radius, doorA0, feedA0, y0, yTop, 6);
+    pushArcStrip(positions, uvs, indices, radius, feedA1, doorA1, y0, yTop, 6);
+    pushArcStrip(positions, uvs, indices, radius, feedA0, feedA1, feedY1, yTop, 6);
   }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return { geo, feedA0, feedA1, feedY1 };
+  return { geo, feedA0, feedA1, feedY1, feedMid };
 }
 
 /**
@@ -305,6 +305,7 @@ function makeRingDoor({
     radius, y0, doorA0, doorA1, withFeed,
   );
   // Shift geometry so hinge jamb (j0) is at local origin.
+  const toLocal = (wx, wy, wz) => new THREE.Vector3(wx - j0.x, wy, wz - j0.z);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i += 1) {
     pos.setXYZ(
@@ -325,7 +326,7 @@ function makeRingDoor({
 
   // Floor labels on both faces at door mid-height.
   const stampW = 0.42;
-  const midLocal = new THREE.Vector3(mid.x - j0.x, y0 + DOOR_H * 0.62, mid.z - j0.z);
+  const midLocal = toLocal(mid.x, y0 + DOOR_H * 0.62, mid.z);
   const radial = new THREE.Vector3(mid.x - cx, 0, mid.z - cz).normalize();
   const stampIn = makeDoorStamp(String(floorNo), stampW, stampW);
   stampIn.position.copy(midLocal).addScaledVector(radial, -0.01);
@@ -348,24 +349,23 @@ function makeRingDoor({
   stampOut.raycast = () => {};
   pivot.add(stampOut);
 
-  // Feed-window frame drawn on the inner door (same leaf).
+  // Feed-window frame flush with the cutout edges (same local space as the leaf).
   if (withFeed) {
     const frameMat = new THREE.MeshBasicMaterial({
-      color: 0x3a2a1a,
+      color: 0x2a1c12,
       side: THREE.DoubleSide,
     });
     const mkEdge = (ax, ay, az, bx, by, bz) => {
-      const dx = bx - ax;
-      const dy = by - ay;
-      const dz = bz - az;
-      const len = Math.hypot(dx, dy, dz) || 1;
+      const a = toLocal(ax, ay, az);
+      const b = toLocal(bx, by, bz);
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length() || 1;
+      dir.multiplyScalar(1 / len);
       const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.02, 0.02, len),
+        new THREE.BoxGeometry(0.018, 0.018, len),
         frameMat,
       );
-      bar.position.set((ax + bx) / 2 - j0.x, (ay + by) / 2, (az + bz) / 2 - j0.z);
-      // Align local Z to the edge.
-      const dir = new THREE.Vector3(dx, dy, dz).normalize();
+      bar.position.copy(a).add(b).multiplyScalar(0.5);
       bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
       markSolid(bar);
       bar.raycast = () => {};
@@ -373,6 +373,7 @@ function makeRingDoor({
     };
     const f0 = pointOn(cx, cz, radius, feedA0);
     const f1 = pointOn(cx, cz, radius, feedA1);
+    // Exact 30×30 cm rectangle on the door arc.
     mkEdge(f0.x, y0, f0.z, f1.x, y0, f1.z);
     mkEdge(f0.x, feedY1, f0.z, f1.x, feedY1, f1.z);
     mkEdge(f0.x, y0, f0.z, f0.x, feedY1, f0.z);
