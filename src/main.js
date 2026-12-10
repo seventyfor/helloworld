@@ -3816,8 +3816,8 @@ function syncHeldStamp(show) {
 }
 
 const SEAL_HOME = { x: 17.5, z: 12.5 };
-// André explore-mode home: 2-1 floor, clear of the sleep pod at z≈2.35.
-const SEAL_HOME_ANDRE = { x: 2.5, z: 3.55, floor: 1 };
+// André explore-mode home: 2-1 (world x = mx(2.5) = 17.5), clear of the sleep pod.
+const SEAL_HOME_ANDRE = { x: 17.5, z: 3.55, floor: 1 };
 const SEAL_SHOW_SCALE = 3;
 // World-space half-thickness when the stamp lies on its side (long axis horizontal).
 const SEAL_GROUND_HALF = 0.034 * 0.5 * SEAL_SHOW_SCALE;
@@ -4016,7 +4016,7 @@ function placeMeteor(building) {
 
 // One sleep pod per doll room. Sized so a 1 m figure lies inside without clipping.
 const POD_DEFS = [
-  { room: '2-1', x: 2.5, z: 2.35, yaw: 0 },
+  { room: '2-1', x: 17.5, z: 2.35, yaw: 0 },
   { room: '2-2', x: 10, z: 2.35, yaw: 0 },
   { room: '2-4', x: 17.5, z: 12.65, yaw: Math.PI },
   { room: '2-5', x: 12.5, z: 12.65, yaw: Math.PI },
@@ -6926,6 +6926,11 @@ function enterWalker() {
   if (!building) {
     setStatus('请先复制锚定建筑');
     return;
+  }
+  if (isFloor2Explore()) {
+    const walkPlaceEl = document.getElementById('walkPlace');
+    if (walkPlaceEl) walkPlaceEl.value = '2-1';
+    moveSealToHome();
   }
   const spot = placeSpots().find((item) => item.value === document.getElementById('walkPlace').value);
   if (!spot) {
