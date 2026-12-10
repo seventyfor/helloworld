@@ -132,6 +132,37 @@ export function hatchCorridorPoint() {
   };
 }
 
+/**
+ * Near the roof hatch for keyboard / proximity interact.
+ * - Closed: under the ceiling on the floor-9→roof ramp tip.
+ * - Open / roof: on the terrace near the south hatch leaf / arrival.
+ */
+export function nearTowerRoofHatch(x, z, y, hatchOpen = false) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y)) return false;
+  if (isOnRoofDeck(y)) {
+    const { rMid } = towerAnnulusRadii();
+    const r = radiusOf(x, z);
+    if (r > TOWER_RADIUS + 0.4) return false;
+    // Hatch is the south deck opening; arrival spawn sits slightly inward of it.
+    const hatchXZ = {
+      x: TOWER_CENTER_X + Math.cos(SOUTH) * rMid,
+      z: TOWER_CENTER_Z + Math.sin(SOUTH) * rMid,
+    };
+    const arrive = roofTerracePoint();
+    const ang = Math.abs(normalizeAngle(angleOf(x, z) - SOUTH));
+    return ang <= landingHalfAngle() + 0.45
+      || Math.hypot(x - hatchXZ.x, z - hatchXZ.z) <= 2.8
+      || Math.hypot(x - arrive.x, z - arrive.z) <= 2.2;
+  }
+  const y9 = TOWER_BASE_Y + (TOWER_FLOORS - 1) * TOWER_FLOOR_H;
+  if (y < y9 + 0.35 * (TOWER_TOP_Y - y9) - 0.2) return false;
+  const state = towerStairState(x, z, y, hatchOpen);
+  if (!(state.onStairs || state.inAnnulus) || state.onLanding) return false;
+  const t = rampParam(state.ang);
+  if (t == null) return false;
+  return t >= 0.72;
+}
+
 function makeLine(pos, mat, markWire) {
   if (pos.length < 6) return null;
   const geo = new LineSegmentsGeometry();
@@ -650,11 +681,19 @@ function makeRoofHatch({ cx, cz, y, material, markSolid }) {
   stamp.raycast = () => {};
   pivot.add(stamp);
 
-  const pick = new THREE.Mesh(
+  // Group: flat leaf pick + tall under-ceiling pick so stair players can aim up.
+  const pick = new THREE.Group();
+  const topPick = new THREE.Mesh(
     new THREE.BoxGeometry(chord, 0.25, depth),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
-  pick.position.copy(leaf.position);
+  topPick.position.copy(leaf.position);
+  const underPick = new THREE.Mesh(
+    new THREE.BoxGeometry(chord * 1.05, 2.6, depth * 1.05),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  underPick.position.set(0, -1.2, depth / 2);
+  pick.add(topPick, underPick);
   pivot.add(pick);
 
   const record = {
@@ -672,8 +711,10 @@ function makeRoofHatch({ cx, cz, y, material, markSolid }) {
   };
   leaf.userData.type = 'tower-door';
   leaf.userData.door = record;
-  pick.userData.type = 'tower-door';
-  pick.userData.door = record;
+  topPick.userData.type = 'tower-door';
+  topPick.userData.door = record;
+  underPick.userData.type = 'tower-door';
+  underPick.userData.door = record;
   return record;
 }
 

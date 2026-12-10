@@ -4,7 +4,7 @@ import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
   landingBrandRadius, landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint,
-  isOnRoofDeck, outerDoorInsidePoint, pointInLandingBrand, pointInTower, roofTerracePoint,
+  isOnRoofDeck, nearTowerRoofHatch, outerDoorInsidePoint, pointInLandingBrand, pointInTower, roofTerracePoint,
   setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, stepOnLanding,
   toCylinderTheta, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
@@ -379,6 +379,15 @@ test('stepOnLanding walks forward/back and reports stair edges', () => {
   const clamped = stepOnLanding(hit.x, hit.z, hit.y, true, false, 0.5);
   assert.ok(clamped.leaveDown);
   assert.ok(Math.hypot(clamped.x - hit.x, clamped.z - hit.z) < 1e-6);
+});
+
+test('nearTowerRoofHatch detects the floor-9 tip and roof stand', () => {
+  const tip = hatchCorridorPoint();
+  assert.equal(nearTowerRoofHatch(tip.x, tip.z, tip.y, false), true);
+  const mid = landingCenterPoint(5);
+  assert.equal(nearTowerRoofHatch(mid.x, mid.z, mid.y, false), false);
+  const roof = roofTerracePoint();
+  assert.equal(nearTowerRoofHatch(roof.x, roof.z, roof.y, true), true);
 });
 
 test('stair facing rotates with plan angle around the outer ring', () => {

@@ -11,7 +11,7 @@ import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R,   OUTER_RING_R,
   approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck,
-  landingCenterPoint, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
+  landingCenterPoint, nearTowerRoofHatch, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
   radiusOf, roofTerracePoint, setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint,
   stepAlongStair, stepOnLanding, towerAnnulusRadii, towerFloorNoAt, towerStairState,
   towerSupportY, yawFromStep,
@@ -8563,6 +8563,28 @@ function nearTowerOuterDoorInside() {
 }
 
 /**
+ * P near the roof hatch: open → terrace, or close → back under the hatch.
+ * Stair camera is locked so the overhead leaf is hard to click; keyboard is the primary path.
+ */
+function tryTowerRoofHatchPass() {
+  if (!walker || !isTowerDoll(currentDoll)) return false;
+  if (inSealAnchorPresence() || sealBlocksWorldInteraction(false)) {
+    setStatus('人偶仍在锚定世界里，不能交互');
+    return true;
+  }
+  const hatchOpen = towerHatchOpen();
+  if (!nearTowerRoofHatch(walker.pos.x, walker.pos.z, walker.pos.y, hatchOpen)) return false;
+  const door = collisionTowerDoors().find((d) => d.isHatch);
+  if (!door) return false;
+  if (isAnchorTowerDoor(door) || objectInAnchorWorld(door.pick) || objectInAnchorWorld(door.leaf)) {
+    setStatus('锚定高塔是影像，不能改变门');
+    return true;
+  }
+  toggleTowerRoofHatch(door);
+  return true;
+}
+
+/**
  * P: pass the outer door.
  * - Platform + standing in the floor-label circle → enter the floor.
  * - Inside near the outer door → exit onto the platform label circle.
@@ -9437,7 +9459,7 @@ function walkTowerFacingForward(distance, hatchOpen) {
       walker.pos.y = leave.y;
       applyTowerCorridorFacing(facingUp);
       if (leave.atHatch && !hatchOpen) {
-        setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
+        setStatus('已到九层天花板下的天台门，按 P 打开后可上天台（也可抬头点击）');
       }
       return distance;
     }
@@ -9476,7 +9498,7 @@ function walkTowerFacingForward(distance, hatchOpen) {
   walker.pos.y = step.y;
   applyTowerCorridorFacing(facingUp);
   if (step.atHatch && !hatchOpen) {
-    setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
+    setStatus('已到九层天花板下的天台门，按 P 打开后可上天台（也可抬头点击）');
   }
   if (step.landed) {
     // Arrive on the platform where the stair ends — keep current facing (no flip).
@@ -9856,9 +9878,11 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
-  // Outer door: P enters/exits when on the floor-label circle (platform) or near the door (inside).
+  // P: roof hatch first (hard to click overhead), else outer-door pass.
   if (event.code === 'KeyP' && walker && isTowerDoll(currentDoll)) {
-    if (!event.repeat) tryTowerOuterDoorPass();
+    if (!event.repeat) {
+      if (!tryTowerRoofHatchPass()) tryTowerOuterDoorPass();
+    }
     event.preventDefault();
     return;
   }
@@ -9895,7 +9919,13 @@ renderer.domElement.addEventListener('pointermove', (event) => {
       walker.pitch = Math.max(0.2, Math.min(1.45, walker.pitch - dy * 0.0035));
       walker.yaw += dx * 0.0045;
     } else if (walker.stairLock) {
-      // Stair camera is locked; drag does not turn the view.
+      // Stair yaw stays locked, but near the roof hatch allow looking up to click the leaf.
+      const nearHatch = nearTowerRoofHatch(
+        walker.pos.x, walker.pos.z, walker.pos.y, towerHatchOpen(),
+      );
+      if (nearHatch) {
+        walker.pitch = Math.max(-1.35, Math.min(0.35, (walker.pitch || 0) - dy * 0.0035));
+      }
       return;
     } else {
       walker.yaw += dx * 0.0045;
@@ -9927,8 +9957,8 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'tower-door') {
       if (door.isHatch) {
         setStatus(door.open
-          ? '天台门（已开）：点击关闭并回到楼道'
-          : '天台门：点击打开并上到天台');
+          ? '天台门（已开）：按 P 或点击关闭并回到楼道'
+          : '天台门：按 P 或点击打开并上到天台');
       } else {
         const where = door.ring === 'inner' ? '内圈' : '外圈';
         setStatus(`高塔 ${door.floor} 层${where}门，点击${door.open ? '关闭' : '打开'}`);
