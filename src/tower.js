@@ -275,14 +275,27 @@ function makeLandingBrand(text, size) {
 
 /** World pose of the floor brand at a given storey (1..9). */
 export function landingBrandPoint(floorNo) {
+  const spot = landingCenterPoint(floorNo);
+  return {
+    x: spot.x,
+    y: spot.y + 0.045,
+    z: spot.z,
+    floor: spot.floor,
+  };
+}
+
+/** Stand point at the middle of an outer-door platform (feet on the deck). */
+export function landingCenterPoint(floorNo) {
   const { rMid } = towerAnnulusRadii();
   const mid = pointOn(TOWER_CENTER_X, TOWER_CENTER_Z, rMid, SOUTH);
   const f = Math.max(1, Math.min(TOWER_FLOORS, Math.floor(floorNo) || 1));
   return {
     x: mid.x,
-    y: TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H + 0.045,
+    y: TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H,
     z: mid.z,
     floor: f,
+    yawUp: stairYawAt(SOUTH, true),
+    yawDown: stairYawAt(SOUTH, false),
   };
 }
 

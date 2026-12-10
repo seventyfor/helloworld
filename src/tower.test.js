@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
-  landingHalfAngle, approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower, roofTerracePoint,
-  setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, toCylinderTheta,
-  towerFloorNoAt, towerSupportY, yawFromStep,
+  landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower,
+  roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair,
+  toCylinderTheta, towerFloorNoAt, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -250,6 +250,30 @@ test('landing brands sit on each outer-door platform', () => {
     assert.ok(Math.abs(p.y - (TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H + 0.045)) < 1e-9);
     assert.equal(towerSupportY(p.x, p.z, p.y + 0.2), TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H);
   }
+});
+
+test('landing center is the platform mid-point with up/down yaws', () => {
+  const rMid = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const spot = landingCenterPoint(3);
+  assert.equal(spot.floor, 3);
+  assert.ok(Math.abs(spot.x - TOWER_CENTER_X) < 1e-9);
+  assert.ok(Math.abs(spot.z - (TOWER_CENTER_Z - rMid)) < 1e-6);
+  assert.equal(spot.y, TOWER_BASE_Y + 2 * TOWER_FLOOR_H);
+  assert.ok(Math.abs(spot.yawUp - stairYawAt(SOUTH, true)) < 1e-9);
+  assert.ok(Math.abs(spot.yawDown - stairYawAt(SOUTH, false)) < 1e-9);
+  let turn = Math.abs(spot.yawDown - spot.yawUp);
+  if (turn > Math.PI) turn = Math.PI * 2 - turn;
+  assert.ok(Math.abs(turn - Math.PI) < 1e-9);
+});
+
+test('stepAlongStair from a landing leaves toward the matching stair end', () => {
+  const spot = landingCenterPoint(2);
+  const up = stepAlongStair(spot.x, spot.z, spot.y, true, 0.5);
+  const down = stepAlongStair(spot.x, spot.z, spot.y, false, 0.5);
+  assert.equal(up.landed, false);
+  assert.equal(down.landed, false);
+  assert.ok(up.y > spot.y);
+  assert.ok(down.y < spot.y);
 });
 
 test('stair facing rotates with plan angle around the outer ring', () => {
