@@ -2944,6 +2944,17 @@ function syncTowerSealPadVisibility() {
   for (const pad of towerSeal.anchorPads || []) {
     if (pad.group) pad.group.visible = false;
   }
+  // Leaving tower cast must drop pad focus so backpack烙印不会误打到已隐藏的高塔白点。
+  if (!show && towerSeal.focus) towerSeal.focus = null;
+}
+
+/** Re-sync pad visibility when feet enter/leave tower (building dolls walk in without view change). */
+let lastTowerSealCastActive = null;
+function refreshTowerSealCastIfNeeded() {
+  const active = isTowerCastActive();
+  if (active === lastTowerSealCastActive) return;
+  lastTowerSealCastActive = active;
+  syncTowerSealPadVisibility();
 }
 
 function clearTowerPadBrand(kind) {
@@ -5301,12 +5312,52 @@ function syncTowerSealDirRow() {
   });
 }
 
+/** Nearest reality seal pad on the walker's tower floor (center preferred if tied). */
+function nearestTowerSealPad() {
+  if (!walker || !towerSeal.pads?.length) return null;
+  const floorNo = Math.max(
+    1,
+    Math.min(TOWER_FLOORS, Math.floor((walker.pos.y - TOWER_BASE_Y) / TOWER_FLOOR_H) + 1),
+  );
+  let best = null;
+  let bestD = Infinity;
+  for (const pad of towerSeal.pads) {
+    if (!pad?.reality || pad.floor !== floorNo) continue;
+    const dx = (pad.x ?? pad.group?.position.x ?? TOWER_CENTER_X) - walker.pos.x;
+    const dz = (pad.z ?? pad.group?.position.z ?? TOWER_CENTER_Z) - walker.pos.z;
+    // Prefer center when distances are close so backpack烙印落在脚下中心白点.
+    const d = dx * dx + dz * dz - (pad.slot === 'center' ? 0.05 : 0);
+    if (d < bestD) {
+      bestD = d;
+      best = pad;
+    }
+  }
+  return best;
+}
+
 function openSealChoices({ towerPad = false } = {}) {
   if (!seal.carried) {
     setSealNotice(`印章在 ${sealHomeRoom()} 房间里，点击它才能拾取`, true);
     return;
   }
-  if (!towerPad) towerSeal.focus = null;
+  if (!towerPad) {
+    // In tower play space, backpack烙印 must target a floor pad — not the distant 1-2 door.
+    if (isTowerCastActive() && walker && inTowerYardPlaySpace()) {
+      const near = nearestTowerSealPad();
+      if (near) {
+        towerSeal.focus = near;
+        towerPad = true;
+        const defaultDir = TOWER_SEAL_DIRS.includes(near.slot)
+          ? near.slot
+          : (towerSeal.brandDir || 'north');
+        setTowerSealBrandDir(defaultDir);
+      } else {
+        towerSeal.focus = null;
+      }
+    } else {
+      towerSeal.focus = null;
+    }
+  }
   seal.menuOpen = true;
   syncTowerSealDirRow();
   if (towerPad && towerSeal.focus) {
@@ -8789,6 +8840,9 @@ function updateSealHud() {
   const box = document.getElementById('sealBox');
   if (clock) clock.hidden = !on;
   if (box) box.hidden = !on;
+  // Building dolls / 新狱卒 walk into the tower without switching orbit view —
+  // keep floor seal pads visible/pickable whenever tower cast is active.
+  refreshTowerSealCastIfNeeded();
   syncHeldStamp(on);
   syncHeldKey(on);
   syncHeldBarrier(on);
