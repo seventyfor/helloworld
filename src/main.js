@@ -9,14 +9,14 @@ import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSp
 import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
-  TOWER_RADIUS, INNER_RING_R,
-  createTowerComplex,
+  INNER_RING_R,
+  createTowerComplex, dropTowardTower, setTowerDoorOpen, slideTower,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { BODY_R, blockersForFloor, dropTowardFloor, dropTowardLevels, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
+import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
   CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
   sealPhaseAction, sealPhaseLabel,
@@ -2357,39 +2357,71 @@ reality = active;
 
 let towerComplex = null;
 const towerLabels = [];
+const towerDoors = [];
 function buildTowerComplex() {
   const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
   const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
+  // 真实模式：欧式石灰岩 / 木门 / 石阶（克隆一层 medieval 贴图，避免改到主楼）。
+  const towerTex = (style, part, rx, ry) => {
+    const tex = getTexture(style, part).clone();
+    tex.needsUpdate = true;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+    return tex;
+  };
+  const wallMap = towerTex('medieval', 'wall', 6, 14);
+  const floorMap = towerTex('medieval', 'corridorFloor', 4, 4);
+  const doorMap = towerTex('medieval', 'doorOut', 1, 1);
+  const stairMap = towerTex('medieval', 'floor', 2, 8);
+  const trimMap = towerTex('medieval', 'corridorWall', 8, 1);
+
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x8fa0b0,
-    roughness: 0.88,
-    metalness: 0.08,
+    map: wallMap,
+    color: 0xf0e6d6,
+    roughness: 0.9,
+    metalness: 0.04,
     side: THREE.DoubleSide,
   });
   const floorMat = new THREE.MeshStandardMaterial({
-    color: 0x6e7e8e,
-    roughness: 0.9,
-    metalness: 0.05,
+    map: floorMap,
+    color: 0xe8dfd0,
+    roughness: 0.92,
+    metalness: 0.03,
     side: THREE.DoubleSide,
   });
   const wellMat = new THREE.MeshStandardMaterial({
-    color: 0x3d4752,
-    roughness: 0.96,
+    color: 0x4a453c,
+    roughness: 0.97,
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
   const ringMat = new THREE.MeshStandardMaterial({
-    color: 0xb7c4d2,
-    roughness: 0.82,
-    metalness: 0.06,
+    map: wallMap,
+    color: 0xe4d8c4,
+    roughness: 0.88,
+    metalness: 0.05,
     side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.92,
   });
   const stairMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa8b6,
+    map: stairMap,
+    color: 0xd9cbb6,
     roughness: 0.9,
     metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const doorMat = new THREE.MeshStandardMaterial({
+    map: doorMap,
+    color: 0xc4a06a,
+    roughness: 0.78,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    map: trimMap,
+    color: 0xd7c7a8,
+    roughness: 0.86,
+    metalness: 0.06,
     side: THREE.DoubleSide,
   });
   towerComplex = createTowerComplex({
@@ -2400,10 +2432,18 @@ function buildTowerComplex() {
     wellMat,
     ringMat,
     stairMat,
+    doorMat,
+    trimMat,
     markWire,
     markSolid,
   });
   scene.add(towerComplex.root);
+  towerDoors.length = 0;
+  for (const door of towerComplex.doors || []) {
+    towerDoors.push(door);
+    if (door.pick) pickList.push(door.pick);
+    if (door.leaf) pickList.push(door.leaf);
+  }
   for (const spec of towerComplex.labelSpecs) {
     const el = document.createElement('div');
     el.className = 'room-label tower-label';
@@ -2468,10 +2508,6 @@ function isTowerCastActive() {
 function towerFloorY(floorNo) {
   const n = Math.max(1, Math.min(TOWER_FLOORS, floorNo | 0));
   return TOWER_BASE_Y + (n - 1) * TOWER_FLOOR_H;
-}
-
-function towerDeckLevels() {
-  return Array.from({ length: TOWER_FLOORS + 1 }, (_, i) => TOWER_BASE_Y + i * TOWER_FLOOR_H);
 }
 
 function towerInnerSpawn(floorNo) {
@@ -2918,6 +2954,14 @@ function activatePick(result) {
       }
       setArrowEast(door, !door.arrowEast);
       setStatus(`${buildingName(door.building)}箭头已${door.arrowEast ? '朝东（开）' : '向上（锁）'}`);
+      return;
+    }
+    if (type === 'tower-door') {
+      const door = chosen.object.userData.door;
+      if (!door) return;
+      setTowerDoorOpen(door, !door.open);
+      const where = door.ring === 'inner' ? '内圈' : '外圈';
+      setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
       return;
     }
     if (type === 'door') {
@@ -8266,16 +8310,10 @@ function stepWalker(dt) {
     const dx = (right.x * axisX - forward.x * axisY) * speed;
     const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (inTower) {
-      p.x += dx;
-      p.z += dz;
-      const ox = p.x - TOWER_CENTER_X;
-      const oz = p.z - TOWER_CENTER_Z;
-      const rad = Math.hypot(ox, oz);
-      const maxR = TOWER_RADIUS - BODY_R - 0.08;
-      if (rad > maxR && rad > 1e-6) {
-        p.x = TOWER_CENTER_X + (ox / rad) * maxR;
-        p.z = TOWER_CENTER_Z + (oz / rad) * maxR;
-      }
+      // Always collide with tower rings/walls (doors open to pass); wire mode still blocks.
+      const moved = slideTower(p.x, p.z, dx, dz, towerDoors, BODY_R, p.y);
+      p.x = moved.x;
+      p.z = moved.z;
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.
@@ -8304,7 +8342,7 @@ function stepWalker(dt) {
   if (inPod) {
     lockWalkerInPod();
   } else if (inTower) {
-    feet.y = dropTowardLevels(feet.y, towerDeckLevels(), dt, 12, TOWER_BASE_Y - 5);
+    feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt);
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
     feet.y = dropTowardFloor(feet.y, inside, dt);
@@ -8454,6 +8492,10 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'seal') setStatus(seal.carried ? '印章已在背包中，可直接烙印' : `${sealHomeRoom()} 的印章，点击放入背包`);
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
+    else if (type === 'tower-door') {
+      const where = door.ring === 'inner' ? '内圈' : '外圈';
+      setStatus(`高塔 ${door.floor} 层${where}门，点击${door.open ? '关闭' : '打开'}`);
+    }
     else if (type === 'door') {
       if (door.id === '3-2' && !door.open) {
         setStatus(doorState.keyGone || doorState.locked32
