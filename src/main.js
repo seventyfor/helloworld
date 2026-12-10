@@ -9,7 +9,7 @@ import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSp
 import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
-  TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R,   OUTER_RING_R,
+  TOWER_TOP_Y, TOWER_RADIUS, WELL_RADIUS, INNER_RING_R,   OUTER_RING_R,
   approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck,
   landingCenterPoint, nearTowerRoofHatch, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
   radiusOf, roofTerracePoint, setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint,
@@ -59,7 +59,7 @@ import {
 import {
   TOWER_WEST_GATE_CODE, climbRopeLadder, codesMatch, createDrawbridge, createRopeLadder,
   drawbridgeStandNearGate, drawbridgeWalkBounds, nearRopeLadder, outerDoorCodeForFloor,
-  pointAtDrawbridgeExit, pointOnDrawbridge, ropeLadderPath,
+  pointOnDrawbridge, ropeLadderPath,
 } from './outdoors.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
@@ -504,11 +504,11 @@ function markSolid(obj) {
   obj.receiveShadow = true;
 }
 
-/** Outdoor grounds / ladder / bridge: always drawn in both wire and real modes. */
+/** Outdoor grounds / ladder / bridge: shown only in real mode. */
 function markOutdoor(obj) {
   obj.userData.visual = true;
   obj.userData.kind = 'outdoor';
-  obj.visible = true;
+  obj.visible = false;
   obj.castShadow = true;
   obj.receiveShadow = true;
 }
@@ -2967,8 +2967,7 @@ function buildOutdoorEnvironment() {
     scene.remove(outdoorRoot);
     outdoorRoot = null;
   }
-  // Use markOutdoor (not markSolid): solids start hidden until real-mode sync,
-  // and the yard must remain visible in both wire and real modes.
+  // markOutdoor: hidden until real-mode sync (wire mode keeps yard invisible).
   const env = createOutdoorEnvironment({ markSolid: markOutdoor });
   outdoorRoot = env.root;
   scene.add(outdoorRoot);
@@ -9969,8 +9968,6 @@ function stepWalker(dt) {
   const immobile = playerImmobile();
   const outdoorNow = isOutdoorExploreActive();
   const onLadder = !!(walker?.ladderLock);
-  const onBridge = !!(outdoorNow && walker && pointOnDrawbridge(walker.pos.x, walker.pos.z)
-    && !pointAtDrawbridgeExit(walker.pos.x, walker.pos.z));
   const inWellShaft = !!(outdoorNow && walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
   const inTower = isTowerDoll(currentDoll)
     && !onLadder
@@ -10045,18 +10042,22 @@ function stepWalker(dt) {
     } else if (outdoorNow) {
       let nx = p.x + dx;
       let nz = p.z + dz;
-      if (pointOnDrawbridge(p.x, p.z) || pointOnDrawbridge(nx, nz)) {
-        const bounds = drawbridgeWalkBounds(0.2);
+      const onDeck = pointOnDrawbridge(p.x, p.z, BODY_R);
+      const bounds = drawbridgeWalkBounds(BODY_R);
+      if (onDeck) {
+        // Stay on the flush deck; never walk into the tower cylinder.
         nz = Math.max(bounds.z - bounds.halfW, Math.min(bounds.z + bounds.halfW, nz));
         nx = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
-        // Past the west step-off → free outdoor dirt.
-        if (pointAtDrawbridgeExit(nx, nz) && nx > WELL_WEST_X + 0.2) {
-          const clamped = clampToOutdoor(nx, nz, BODY_R);
-          nx = clamped.x;
-          nz = clamped.z;
+        // Stepping west off the rim → free dirt (no lingering invisible bridge clamp).
+        if (nx >= bounds.maxX - 1e-4 && dx > 0) {
+          const step = clampToOutdoor(p.x + Math.max(dx, 0.05), nz, BODY_R);
+          if (!pointInWell(step.x, step.z, BODY_R)) {
+            nx = step.x;
+            nz = step.z;
+          }
         }
-      } else if (pointInWell(nx, nz, -0.05) || (inWellShaft && p.y < -0.4)) {
-        // Free roam in the open well annulus (between tower shell and well wall).
+      } else if (pointInWell(nx, nz, -0.05) || (inWellShaft && p.y < -0.35)) {
+        // Free roam on the well floor between tower shell and well wall.
         const moved = slideInWell(p.x, p.z, nx - p.x, nz - p.z, BODY_R);
         nx = moved.x;
         nz = moved.z;
@@ -10064,6 +10065,15 @@ function stepWalker(dt) {
         const clamped = clampToOutdoor(nx, nz, BODY_R);
         nx = clamped.x;
         nz = clamped.z;
+        // Don't fall into the open well from dirt — skirt the rim.
+        if (pointInWell(nx, nz, BODY_R) && p.y > -0.2) {
+          const dxw = nx - TOWER_CENTER_X;
+          const dzw = nz - TOWER_CENTER_Z;
+          const r = Math.hypot(dxw, dzw) || 1;
+          const outR = WELL_RADIUS + BODY_R + 0.05;
+          nx = TOWER_CENTER_X + (dxw / r) * outR;
+          nz = TOWER_CENTER_Z + (dzw / r) * outR;
+        }
         const inside = nx >= 0 && nx <= BUILD_L && nz >= 0 && nz <= BUILD_W;
         if (inside && realMode && walker.building?.doors) {
           const moved = slide(p.x, p.z, nx - p.x, nz - p.z, 0, walker.building.doors);
@@ -10105,20 +10115,13 @@ function stepWalker(dt) {
     feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 12, hatchOpen);
     syncTowerBackFloorTag();
   } else if (outdoorNow) {
-    if (pointOnDrawbridge(feet.x, feet.z) && !pointAtDrawbridgeExit(feet.x, feet.z)) {
+    if (pointOnDrawbridge(feet.x, feet.z, BODY_R)) {
       feet.y = 0;
-    } else if (pointInWell(feet.x, feet.z, BODY_R * 0.5)) {
-      // Open shaft: fall to the well floor unless already supported near ground rim.
-      if (feet.y > -0.15 && !pointInWell(feet.x, feet.z, 0.8)) {
-        feet.y = 0;
-      } else {
-        feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 14, false);
-        if (feet.y > TOWER_BASE_Y + 0.05 && pointInWell(feet.x, feet.z, TOWER_RADIUS + 0.4)) {
-          // Between tower and well wall with no deck — keep falling to bottom.
-          const fall = feet.y - 14 * dt;
-          feet.y = Math.max(TOWER_BASE_Y, fall);
-        }
-      }
+    } else if (pointInWell(feet.x, feet.z, BODY_R * 0.35)) {
+      // Well shaft has a solid floor at the bottom — stand / fall onto it.
+      const fall = feet.y - 16 * dt;
+      feet.y = Math.max(TOWER_BASE_Y, fall);
+      if (feet.y <= TOWER_BASE_Y + 0.4) feet.y = TOWER_BASE_Y;
     } else {
       feet.y = 0;
     }
@@ -10713,7 +10716,7 @@ function setRealMode(on) {
   updateSealHud();
   setStatus(on
     ? `真实模式：一层中世纪，二层日式，三层中式喜庆。楼外平地/绳梯/吊桥已显示。平视从 08:00:00 计时。印章在 ${sealHomeRoom()}。`
-    : '已回到透明线框（楼外场景仍可见）');
+    : '已回到透明线框（楼外场景仅在真实模式显示）');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
 document.getElementById('corridorLightBtn')?.addEventListener('click', () => toggleCorridorLight());

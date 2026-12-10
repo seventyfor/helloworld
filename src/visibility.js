@@ -7,8 +7,8 @@ export function applyVisualVisibility(root, show, realMode = false) {
     if (!data || !data.visual) return;
     if (data.kind === 'wire') obj.visible = show && !realMode;
     else if (data.kind === 'solid') obj.visible = show && realMode;
-    // Outdoor yard / ladder / bridge stay visible in wire and real modes.
-    else if (data.kind === 'outdoor') obj.visible = show;
+    // Outdoor yard / ladder / bridge: real mode only.
+    else if (data.kind === 'outdoor') obj.visible = show && realMode;
     // Invisible pick volumes stay clickable even when that floor's look is filtered out.
     else if (data.kind === 'pick') obj.visible = true;
     else obj.visible = show;

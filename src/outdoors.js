@@ -40,10 +40,12 @@ export function towerGateDeckY() {
   return TOWER_BASE_Y + (TOWER_GATE_FLOOR - 1) * TOWER_FLOOR_H;
 }
 
+/** West rim of the well (bridge seats flush into the dirt collar). */
 export function drawbridgeWestAnchor() {
   return { x: WELL_WEST_X, y: 0, z: TOWER_CENTER_Z };
 }
 
+/** Tower west outer face (bridge seats flush against the shell). */
 export function drawbridgeTowerAnchor() {
   return {
     x: TOWER_CENTER_X + TOWER_RADIUS,
@@ -52,51 +54,49 @@ export function drawbridgeTowerAnchor() {
   };
 }
 
-/** Stand on the bridge near the tower gate. */
 export function drawbridgeStandNearGate() {
-  const a = drawbridgeWestAnchor();
-  const b = drawbridgeTowerAnchor();
+  const bounds = drawbridgeWalkBounds(0.2);
   return {
-    x: a.x * 0.28 + b.x * 0.72,
+    x: bounds.minX + 0.35,
     y: 0,
-    z: a.z,
+    z: bounds.z,
     yaw: Math.PI / 2,
   };
 }
 
-/** Stand on the bridge near the well rim (ready to step onto west dirt). */
 export function drawbridgeStandNearRim() {
-  const a = drawbridgeWestAnchor();
+  const bounds = drawbridgeWalkBounds(0.2);
   return {
-    x: a.x - 0.35,
+    x: bounds.maxX - 0.25,
     y: 0,
-    z: a.z,
+    z: bounds.z,
     yaw: -Math.PI / 2,
   };
 }
 
-/** Full walkable bridge span, including a short step-off pad onto west ground. */
-export function drawbridgeWalkBounds(pad = 0.35) {
-  const a = drawbridgeWestAnchor();
-  const b = drawbridgeTowerAnchor();
+/**
+ * Walkable deck only — flush from tower outer face to well rim.
+ * Never extends inside the tower cylinder or past the west rim onto dirt.
+ */
+export function drawbridgeWalkBounds(bodyR = 0.2) {
+  const towerFace = TOWER_CENTER_X + TOWER_RADIUS;
+  const rim = WELL_WEST_X;
   return {
-    minX: Math.min(a.x, b.x) - pad,
-    // Allow walking west past the rim onto the dirt.
-    maxX: Math.max(a.x, b.x) + 1.6,
-    z: a.z,
-    halfW: 0.78,
+    minX: towerFace + Math.max(0.08, bodyR * 0.35),
+    maxX: rim - 0.04,
+    z: TOWER_CENTER_Z,
+    halfW: 0.62,
   };
 }
 
-export function pointOnDrawbridge(x, z, pad = 0.35) {
-  const b = drawbridgeWalkBounds(pad);
-  return x >= b.minX && x <= b.maxX && Math.abs(z - b.z) <= b.halfW + pad;
+export function pointOnDrawbridge(x, z, bodyR = 0.2) {
+  const b = drawbridgeWalkBounds(bodyR);
+  return x >= b.minX - 0.02 && x <= b.maxX + 0.02 && Math.abs(z - b.z) <= b.halfW + 0.04;
 }
 
-/** True when standing on the west step-off, free to leave onto dirt. */
+/** Standing on west dirt just off the rim (left the bridge). */
 export function pointAtDrawbridgeExit(x, z) {
-  const a = drawbridgeWestAnchor();
-  return x >= a.x - 0.15 && x <= a.x + 1.55 && Math.abs(z - a.z) <= 1.1;
+  return x >= WELL_WEST_X - 0.02 && Math.abs(z - TOWER_CENTER_Z) <= 1.4;
 }
 
 export function ropeLadderPath() {
@@ -165,115 +165,89 @@ export function createRopeLadder({ markSolid, markVisual } = {}) {
   return { group, pick, path };
 }
 
-/** Sturdier timber drawbridge with posts, cables, planks, and abutments. */
+/**
+ * Flush timber drawbridge: no side rails.
+ * West end beds into the well rim; east end beds against the tower shell.
+ */
 export function createDrawbridge({ markSolid, markVisual } = {}) {
   const a = drawbridgeWestAnchor();
   const b = drawbridgeTowerAnchor();
   const group = new THREE.Group();
   group.name = 'drawbridge';
-  const len = Math.hypot(b.x - a.x, b.z - a.z);
-  const midX = (a.x + b.x) / 2;
-  const midZ = (a.z + b.z) / 2;
+  // Overlap both ends slightly so there is no visible / walkable gap.
+  const x0 = b.x - 0.06;
+  const x1 = a.x + 0.08;
+  const len = Math.abs(x1 - x0);
+  const midX = (x0 + x1) / 2;
+  const midZ = a.z;
+  const deckW = 1.28;
   const wood = new THREE.MeshLambertMaterial({ color: 0x7a5530 });
   const darkWood = new THREE.MeshLambertMaterial({ color: 0x4f351c });
-  const ropeMat = new THREE.MeshLambertMaterial({ color: 0x9a7a4a });
-  const stone = new THREE.MeshLambertMaterial({ color: 0x7a756c });
+  const stone = new THREE.MeshLambertMaterial({ color: 0x6e6860 });
   const iron = new THREE.MeshLambertMaterial({ color: 0x3a3a3a });
 
-  // Stone abutments at both ends.
-  for (const [x, deep] of [[a.x + 0.35, true], [b.x - 0.15, false]]) {
-    const abut = new THREE.Mesh(
-      new THREE.BoxGeometry(1.1, deep ? 1.35 : 1.1, 2.4),
-      stone,
-    );
-    abut.position.set(x, deep ? 0.35 : 0.45, midZ);
-    markSolid?.(abut);
-    group.add(abut);
-  }
+  // Low stone sill flush with the well rim (no tall abutment walls).
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, deckW + 0.35), stone);
+  sill.position.set(a.x - 0.05, 0.02, midZ);
+  markSolid?.(sill);
+  group.add(sill);
 
-  // Main deck beam.
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.18, 1.7), darkWood);
-  beam.position.set(midX, 0.05, midZ);
+  // Thin bearing ledge against the tower face.
+  const ledge = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, deckW + 0.2), stone);
+  ledge.position.set(b.x + 0.02, 0.02, midZ);
+  markSolid?.(ledge);
+  group.add(ledge);
+
+  // Continuous under-beam, flush end-to-end.
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.16, deckW + 0.08), darkWood);
+  beam.position.set(midX, 0.04, midZ);
   markSolid?.(beam);
   group.add(beam);
 
-  // Plank strips across the span.
-  const plankN = Math.max(8, Math.round(len / 0.55));
+  // Planks covering the full span with tight joints.
+  const plankN = Math.max(10, Math.round(len / 0.42));
   for (let i = 0; i < plankN; i += 1) {
     const t = (i + 0.5) / plankN;
-    const x = a.x + (b.x - a.x) * t;
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 1.55), wood);
-    plank.position.set(x, 0.14, midZ);
+    const x = x0 + (x1 - x0) * t;
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.07, deckW), wood);
+    plank.position.set(x, 0.135, midZ);
     markSolid?.(plank);
     group.add(plank);
   }
 
-  // Side rails + upright posts.
-  for (const side of [-0.82, 0.82]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(len * 0.96, 0.1, 0.1), darkWood);
-    rail.position.set(midX, 0.78, midZ + side);
-    markSolid?.(rail);
-    group.add(rail);
-    const low = new THREE.Mesh(new THREE.BoxGeometry(len * 0.96, 0.08, 0.08), darkWood);
-    low.position.set(midX, 0.42, midZ + side);
-    markSolid?.(low);
-    group.add(low);
-    for (let i = 0; i <= 6; i += 1) {
-      const t = i / 6;
-      const x = a.x + (b.x - a.x) * t;
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 0.1), wood);
-      post.position.set(x, 0.5, midZ + side);
-      markSolid?.(post);
-      group.add(post);
-    }
-  }
-
-  // Suspension cables from tall posts on the west rim to mid-span.
-  for (const side of [-0.7, 0.7]) {
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.6, 8), darkWood);
-    mast.position.set(a.x + 0.2, 1.3, midZ + side);
-    markSolid?.(mast);
-    group.add(mast);
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, len * 0.72, 6), ropeMat);
-    cable.position.set(midX * 0.55 + a.x * 0.45, 1.55, midZ + side * 0.85);
-    const ang = Math.atan2(0.9, len * 0.55);
-    cable.rotation.z = -ang;
-    markSolid?.(cable);
-    group.add(cable);
-  }
-
-  // Iron hinge band on the tower end.
-  const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 1.85), iron);
-  hinge.position.set(b.x + 0.02, 0.16, midZ);
+  // Iron hinge strap tight to the tower shell.
+  const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, deckW + 0.12), iron);
+  hinge.position.set(b.x + 0.01, 0.14, midZ);
   markSolid?.(hinge);
   group.add(hinge);
 
-  // Tower west exterior gate leaf (floor 6).
-  const gateW = 1.2;
-  const gateH = 2.25;
+  // Tower west exterior gate — flush in the shell opening.
+  const gateW = 1.15;
+  const gateH = 2.2;
   const gate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.14, gateH, gateW),
+    new THREE.BoxGeometry(0.1, gateH, gateW),
     new THREE.MeshLambertMaterial({ color: 0xa88448 }),
   );
-  gate.position.set(b.x + 0.12, b.y + gateH / 2, b.z);
+  gate.position.set(b.x + 0.06, b.y + gateH / 2, b.z);
   gate.userData = { type: 'tower-west-gate', open: false };
   markSolid?.(gate);
   markVisual?.(gate);
   group.add(gate);
-  // Frame around the gate.
+
   const frameMat = new THREE.MeshLambertMaterial({ color: 0x5c4630 });
   for (const [dx, dy, dz, sx, sy, sz] of [
-    [0.12, gateH / 2, -(gateW / 2 + 0.08), 0.18, gateH + 0.2, 0.16],
-    [0.12, gateH / 2, gateW / 2 + 0.08, 0.18, gateH + 0.2, 0.16],
-    [0.12, gateH + 0.08, 0, 0.18, 0.16, gateW + 0.32],
+    [0.06, gateH / 2, -(gateW / 2 + 0.07), 0.14, gateH + 0.16, 0.12],
+    [0.06, gateH / 2, gateW / 2 + 0.07, 0.14, gateH + 0.16, 0.12],
+    [0.06, gateH + 0.06, 0, 0.14, 0.12, gateW + 0.26],
   ]) {
     const part = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), frameMat);
     part.position.set(b.x + dx, b.y + dy, b.z + dz);
     markSolid?.(part);
     group.add(part);
   }
+
   const pick = new THREE.Mesh(
-    new THREE.BoxGeometry(0.5, gateH, gateW + 0.25),
+    new THREE.BoxGeometry(0.45, gateH, gateW + 0.2),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
   pick.position.copy(gate.position);
