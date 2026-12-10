@@ -23,16 +23,18 @@ export const GROUND_WEST_X = WELL_WEST_X + 75; // 145
 /** N/S extents measured from the west gate center. */
 export const GROUND_NORTH_Z = WEST_GATE_Z + 75; // 82.5
 export const GROUND_SOUTH_Z = WEST_GATE_Z - 75; // -67.5
-/** Dirt | grass split: 15 m west of the west gate. */
+/** East lawn | west wild yard split: 15 m west of the west gate. */
 export const GROUND_SPLIT_X = WEST_GATE_X + 15; // 35
 
-/** Tall enough to screen first-person eye height when packed densely. */
-export const GRASS_HEIGHT = 1.35;
-/** Mean spacing (m) of grass clumps on grass patches. */
+/** East lawn grass: 30% of the previous tall height (1.35 → ~0.405). */
+export const GRASS_HEIGHT = 1.35 * 0.3;
+/** Mean spacing (m) of east lawn grass clumps. */
 export const GRASS_STEP = 0.22;
+/** Slightly looser spacing for west-yard grass patches. */
+export const WEST_GRASS_STEP = 0.32;
 
-/** East-yard surface kinds (irregular blobs, not stripes). */
-export const EAST_TERRAIN_KINDS = ['grass', 'sand', 'mud', 'rock'];
+/** West-yard surface kinds (irregular blobs, not stripes). */
+export const WEST_TERRAIN_KINDS = ['grass', 'sand', 'mud', 'rock'];
 
 const TERRAIN_COLOR = {
   grass: new THREE.Color(0x4f7a3a),
@@ -60,9 +62,9 @@ export function pointOnOutdoorGround(x, z, pad = 0) {
     && z <= GROUND_NORTH_Z - pad;
 }
 
-export function pointOnEastYard(x, z, pad = 0) {
-  return x >= GROUND_EAST_X + pad
-    && x <= GROUND_SPLIT_X - pad
+export function pointOnWestYard(x, z, pad = 0) {
+  return x >= GROUND_SPLIT_X + pad
+    && x <= GROUND_WEST_X - pad
     && z >= GROUND_SOUTH_Z + pad
     && z <= GROUND_NORTH_Z - pad;
 }
@@ -142,27 +144,40 @@ function fbm(x, z, octaves = 4) {
   return v;
 }
 
-/** 1 = keep flat (building / east-gate approach); 0 = full relief. */
-export function eastFlatBlend(x, z) {
-  if (x >= BUILDING_EAST_X - 0.55 && x <= BUILDING_WEST_X + 0.55
-    && z >= BUILDING_SOUTH_Z - 0.55 && z <= BUILDING_NORTH_Z + 0.55) {
-    return 1;
-  }
+/**
+ * 1 = keep flat (west-gate approach / drawbridge / well rim);
+ * 0 = full west-yard relief.
+ */
+export function westFlatBlend(x, z) {
+  if (!pointOnWestYard(x, z, -0.01)) return 1;
   let b = 0;
-  const gateDist = Math.hypot(x - EAST_GATE_X, z - EAST_GATE_Z);
-  if (gateDist < 4.5) b = Math.max(b, 1 - gateDist / 4.5);
-  if (x > GROUND_SPLIT_X - 2.2) b = Math.max(b, (x - (GROUND_SPLIT_X - 2.2)) / 2.2);
-  if (x < GROUND_EAST_X + 1.2) b = Math.max(b, 1 - (x - GROUND_EAST_X) / 1.2);
+  // Soft edge at the lawn|wild split.
+  if (x < GROUND_SPLIT_X + 2.4) b = Math.max(b, 1 - (x - GROUND_SPLIT_X) / 2.4);
+  // West gate is east of the split; keep the dirt approach from the split clear.
+  const towardGate = Math.hypot(x - WEST_GATE_X, z - WEST_GATE_Z);
+  if (towardGate < 6 && x < GROUND_SPLIT_X + 8) {
+    b = Math.max(b, 1 - towardGate / 6);
+  }
+  // Drawbridge / well west landing strip.
+  if (Math.abs(z - TOWER_CENTER_Z) < 2.2 && x > WELL_WEST_X - 3 && x < WELL_WEST_X + 6) {
+    b = Math.max(b, 0.85);
+  }
+  // Well rim stay walkable.
+  const wr = Math.hypot(x - TOWER_CENTER_X, z - TOWER_CENTER_Z);
+  if (wr < WELL_RADIUS + 2.2 && wr > WELL_RADIUS - 0.2) {
+    b = Math.max(b, 1 - Math.max(0, wr - WELL_RADIUS) / 2.2);
+  }
   return Math.min(1, Math.max(0, b));
 }
 
 /**
- * Irregular east-yard biome. Uses warped noise so patches are blotchy, not striped.
+ * Irregular west-yard biome. Warped noise → blotchy patches, not stripes.
  * @returns {'grass'|'sand'|'mud'|'rock'|null}
  */
-export function eastTerrainKind(x, z) {
-  if (!pointOnEastYard(x, z, -0.01)) return null;
-  if (eastFlatBlend(x, z) > 0.92) return 'grass';
+export function westTerrainKind(x, z) {
+  if (!pointOnWestYard(x, z, -0.01)) return null;
+  if (!pointOutsideWell(x, z, 0.15)) return null;
+  if (westFlatBlend(x, z) > 0.92) return 'grass';
   const warp = fbm(x * 0.045 + 2.4, z * 0.045 - 1.1, 3);
   const wx = x * 0.068 + warp * 4.5;
   const wz = z * 0.068 - warp * 3.8;
@@ -175,14 +190,15 @@ export function eastTerrainKind(x, z) {
   return 'grass';
 }
 
-/** East-yard surface height (meters). West dirt stays 0. */
-export function eastTerrainHeight(x, z) {
-  if (!pointOnEastYard(x, z, -0.01)) return 0;
-  const flat = eastFlatBlend(x, z);
+/** West-yard surface height (meters). East lawn stays flat at 0. */
+export function westTerrainHeight(x, z) {
+  if (!pointOnWestYard(x, z, -0.01)) return 0;
+  if (!pointOutsideWell(x, z, 0.05)) return 0;
+  const flat = westFlatBlend(x, z);
   if (flat >= 0.999) return 0;
   let h = (fbm(x * 0.11 + 0.7, z * 0.11 - 0.3, 4) - 0.38) * 0.9;
   h += (fbm(x * 0.33 + 9.1, z * 0.31 - 4.4, 3) - 0.42) * 0.28;
-  const kind = eastTerrainKind(x, z);
+  const kind = westTerrainKind(x, z);
   if (kind === 'rock') h += 0.08 + fbm(x * 0.55, z * 0.55, 2) * 0.42;
   else if (kind === 'sand') h *= 0.5;
   else if (kind === 'mud') h = h * 0.35 - 0.05;
@@ -190,9 +206,9 @@ export function eastTerrainHeight(x, z) {
   return h * (1 - flat);
 }
 
-/** Walkable outdoor deck height (east relief + west flat). */
+/** Walkable outdoor deck height: east flat, west follows relief. */
 export function outdoorGroundHeight(x, z) {
-  if (x <= GROUND_SPLIT_X + 0.01) return eastTerrainHeight(x, z);
+  if (x >= GROUND_SPLIT_X - 0.01) return westTerrainHeight(x, z);
   return 0;
 }
 
@@ -210,8 +226,16 @@ function makeGroundPlane(x0, x1, z0, z1, y, color, markSolid) {
   return mesh;
 }
 
-/** Rectangular deck with a circular well cutout (open air above the shaft). */
-function makeGroundWithWellHole(x0, x1, z0, z1, y, color, markSolid) {
+/**
+ * West yard deck with well cutout, vertex-colored biomes and height relief.
+ * Shape is authored in XZ-as-XY, then rotated like the old flat dirt deck.
+ */
+function makeWestTerrain(root, markSolid) {
+  const x0 = GROUND_SPLIT_X;
+  const x1 = GROUND_WEST_X;
+  const z0 = GROUND_SOUTH_Z;
+  const z1 = GROUND_NORTH_Z;
+
   const shape = new THREE.Shape();
   shape.moveTo(x0, z0);
   shape.lineTo(x1, z0);
@@ -221,7 +245,6 @@ function makeGroundWithWellHole(x0, x1, z0, z1, y, color, markSolid) {
 
   const hole = new THREE.Path();
   const seg = 64;
-  // CW hole so ShapeGeometry cuts correctly.
   for (let i = 0; i <= seg; i += 1) {
     const a = -((i / seg) * Math.PI * 2);
     const hx = TOWER_CENTER_X + Math.cos(a) * WELL_RADIUS;
@@ -231,39 +254,18 @@ function makeGroundWithWellHole(x0, x1, z0, z1, y, color, markSolid) {
   }
   shape.holes.push(hole);
 
-  const geo = new THREE.ShapeGeometry(shape, 24);
-  // Shape XY → world XZ.
+  const geo = new THREE.ShapeGeometry(shape, 36);
   geo.rotateX(Math.PI / 2);
-  const mat = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.y = y;
-  mesh.receiveShadow = true;
-  markSolid?.(mesh);
-  mesh.raycast = () => {};
-  return mesh;
-}
-
-/** Uneven east yard: displaced mesh + vertex colors for sand/mud/rock/grass. */
-function makeEastTerrain(root, markSolid) {
-  const w = GROUND_SPLIT_X - GROUND_EAST_X;
-  const d = GROUND_NORTH_Z - GROUND_SOUTH_Z;
-  const segX = 80;
-  const segZ = 140;
-  const geo = new THREE.PlaneGeometry(w, d, segX, segZ);
-  geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
-  const cx = (GROUND_EAST_X + GROUND_SPLIT_X) / 2;
-  const cz = (GROUND_SOUTH_Z + GROUND_NORTH_Z) / 2;
   const tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i) + cx;
-    const z = pos.getZ(i) + cz;
-    const h = eastTerrainHeight(x, z);
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const h = westTerrainHeight(x, z);
     pos.setY(i, h);
-    const kind = eastTerrainKind(x, z) || 'grass';
-    tmp.copy(TERRAIN_COLOR[kind] || TERRAIN_COLOR.grass);
-    // Slight per-vertex tint so patches are not flat paint.
+    const kind = westTerrainKind(x, z) || 'mud';
+    tmp.copy(TERRAIN_COLOR[kind] || TERRAIN_COLOR.mud);
     const tint = 0.88 + hash2(x * 0.7, z * 0.7) * 0.24;
     colors[i * 3] = tmp.r * tint;
     colors[i * 3 + 1] = tmp.g * tint;
@@ -277,7 +279,6 @@ function makeEastTerrain(root, markSolid) {
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(cx, 0, cz);
   mesh.receiveShadow = true;
   markSolid?.(mesh);
   mesh.raycast = () => {};
@@ -285,20 +286,19 @@ function makeEastTerrain(root, markSolid) {
   return mesh;
 }
 
-function eastClearForProp(x, z) {
-  if (!pointOnEastYard(x, z, 0.4)) return false;
-  if (eastFlatBlend(x, z) > 0.55) return false;
-  const inBuilding = x >= BUILDING_EAST_X - 0.8 && x <= BUILDING_WEST_X + 0.8
-    && z >= BUILDING_SOUTH_Z - 0.8 && z <= BUILDING_NORTH_Z + 0.8;
-  if (inBuilding) return false;
-  if (!pointOutsideWell(x, z, 0.8)) return false;
+function westClearForProp(x, z) {
+  if (!pointOnWestYard(x, z, 0.5)) return false;
+  if (westFlatBlend(x, z) > 0.55) return false;
+  if (!pointOutsideWell(x, z, 1.1)) return false;
+  if (Math.hypot(x - WEST_GATE_X, z - WEST_GATE_Z) < 4) return false;
+  if (Math.abs(z - TOWER_CENTER_Z) < 1.6 && x > WELL_WEST_X - 2.5 && x < WELL_WEST_X + 4) {
+    return false;
+  }
   return true;
 }
 
-/**
- * Dense grass only on grass (and sparse mud fringe) so other biomes stay visible.
- */
-function makeGrassField(root, markSolid) {
+/** Dense short grass on the flat east lawn only. */
+function makeEastGrassField(root, markSolid) {
   const x0 = GROUND_EAST_X;
   const x1 = GROUND_SPLIT_X;
   const z0 = GROUND_SOUTH_Z;
@@ -308,7 +308,7 @@ function makeGrassField(root, markSolid) {
   const nz = Math.max(1, Math.ceil((z1 - z0) / step));
   const perCell = 2;
   const capacity = nx * nz * perCell;
-  const blade = new THREE.ConeGeometry(0.07, GRASS_HEIGHT, 5);
+  const blade = new THREE.ConeGeometry(0.045, GRASS_HEIGHT, 5);
   blade.translate(0, GRASS_HEIGHT / 2, 0);
   const mat = new THREE.MeshLambertMaterial({
     color: 0x3f9e4a,
@@ -321,20 +321,75 @@ function makeGrassField(root, markSolid) {
     for (let iz = 0; iz < nz; iz += 1) {
       const baseX = x0 + (ix + 0.5) * step + (hash2(ix, iz) - 0.5) * step * 0.85;
       const baseZ = z0 + (iz + 0.5) * step + (hash2(iz, ix + 3) - 0.5) * step * 0.85;
-      const kind = eastTerrainKind(baseX, baseZ);
-      if (kind === 'sand' || kind === 'rock') continue;
-      if (kind === 'mud' && hash2(ix * 0.3, iz * 0.3) > 0.18) continue;
-      if (kind !== 'grass' && kind !== 'mud') continue;
       const inBuilding = baseX >= BUILDING_EAST_X - 0.35 && baseX <= BUILDING_WEST_X + 0.35
         && baseZ >= BUILDING_SOUTH_Z - 0.35 && baseZ <= BUILDING_NORTH_Z + 0.35;
       if (inBuilding) continue;
-      if (eastFlatBlend(baseX, baseZ) > 0.75) continue;
       if (!pointOutsideWell(baseX, baseZ, 0.7)) continue;
-      const groundY = eastTerrainHeight(baseX, baseZ);
       for (let k = 0; k < perCell && i < capacity; k += 1) {
         const x = baseX + (hash2(ix + k * 17, iz + 9) - 0.5) * step * 0.45;
         const z = baseZ + (hash2(iz + k * 13, ix + 5) - 0.5) * step * 0.45;
-        dummy.position.set(x, eastTerrainHeight(x, z) || groundY, z);
+        dummy.position.set(x, 0, z);
+        dummy.rotation.y = hash2(ix + k, iz) * Math.PI * 2;
+        dummy.rotation.x = (hash2(iz, ix + k) - 0.5) * 0.18;
+        dummy.rotation.z = (hash2(ix + 2, iz + k) - 0.5) * 0.18;
+        const s = 0.85 + hash2(k + 1, ix + iz) * 0.55;
+        dummy.scale.set(
+          0.75 + hash2(ix, k + 3) * 0.5,
+          s,
+          0.75 + hash2(iz, k + 7) * 0.5,
+        );
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        i += 1;
+      }
+    }
+  }
+  mesh.count = i;
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  markSolid?.(mesh);
+  mesh.raycast = () => {};
+  root.add(mesh);
+  return mesh;
+}
+
+/** Grass clumps only on west grass/mud patches (other biomes stay readable). */
+function makeWestGrassField(root, markSolid) {
+  const x0 = GROUND_SPLIT_X;
+  const x1 = GROUND_WEST_X;
+  const z0 = GROUND_SOUTH_Z;
+  const z1 = GROUND_NORTH_Z;
+  const step = WEST_GRASS_STEP;
+  const nx = Math.max(1, Math.ceil((x1 - x0) / step));
+  const nz = Math.max(1, Math.ceil((z1 - z0) / step));
+  const perCell = 2;
+  const capacity = nx * nz * perCell;
+  const h = Math.max(0.55, GRASS_HEIGHT * 2.2);
+  const blade = new THREE.ConeGeometry(0.06, h, 5);
+  blade.translate(0, h / 2, 0);
+  const mat = new THREE.MeshLambertMaterial({
+    color: 0x3f9e4a,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.InstancedMesh(blade, mat, capacity);
+  const dummy = new THREE.Object3D();
+  let i = 0;
+  for (let ix = 0; ix < nx; ix += 1) {
+    for (let iz = 0; iz < nz; iz += 1) {
+      const baseX = x0 + (ix + 0.5) * step + (hash2(ix + 40, iz) - 0.5) * step * 0.85;
+      const baseZ = z0 + (iz + 0.5) * step + (hash2(iz + 40, ix) - 0.5) * step * 0.85;
+      const kind = westTerrainKind(baseX, baseZ);
+      if (kind === 'sand' || kind === 'rock') continue;
+      if (kind === 'mud' && hash2(ix * 0.3, iz * 0.3) > 0.2) continue;
+      if (kind !== 'grass' && kind !== 'mud') continue;
+      if (!westClearForProp(baseX, baseZ) && westFlatBlend(baseX, baseZ) > 0.4) continue;
+      if (!pointOutsideWell(baseX, baseZ, 1.0)) continue;
+      if (westFlatBlend(baseX, baseZ) > 0.7) continue;
+      const groundY = westTerrainHeight(baseX, baseZ);
+      for (let k = 0; k < perCell && i < capacity; k += 1) {
+        const x = baseX + (hash2(ix + k * 17, iz + 9) - 0.5) * step * 0.45;
+        const z = baseZ + (hash2(iz + k * 13, ix + 5) - 0.5) * step * 0.45;
+        dummy.position.set(x, westTerrainHeight(x, z) || groundY, z);
         dummy.rotation.y = hash2(ix + k, iz) * Math.PI * 2;
         dummy.rotation.x = (hash2(iz, ix + k) - 0.5) * 0.18;
         dummy.rotation.z = (hash2(ix + 2, iz + k) - 0.5) * 0.18;
@@ -394,51 +449,6 @@ export function outdoorWestGateSpawn() {
     z: WEST_GATE_Z,
     yaw: -Math.PI / 2, // look toward +X (west)
   };
-}
-
-/** Scatter colorful stones across the west dirt plot. */
-function makeWestDirtStones(root, markSolid) {
-  const colors = [
-    0xc2b280, 0x8b7355, 0x5c6b7a, 0xa67c52, 0xd4c4a8,
-    0x6e8b3d, 0xb85c38, 0x4a5568, 0xd9a066, 0x7d5a7a,
-    0x3d7ea6, 0xc9a227, 0x8fbc8f, 0xcd853f, 0x708090,
-  ];
-  const count = 420;
-  const geos = [
-    new THREE.DodecahedronGeometry(1, 0),
-    new THREE.IcosahedronGeometry(1, 0),
-    new THREE.TetrahedronGeometry(1, 0),
-    new THREE.BoxGeometry(1.2, 0.7, 1),
-  ];
-  const mats = colors.map((c) => new THREE.MeshLambertMaterial({ color: c }));
-  const dummy = new THREE.Object3D();
-  let placed = 0;
-  for (let n = 0; n < count * 5 && placed < count; n += 1) {
-    const x = GROUND_SPLIT_X + Math.random() * (GROUND_WEST_X - GROUND_SPLIT_X);
-    const z = GROUND_SOUTH_Z + Math.random() * (GROUND_NORTH_Z - GROUND_SOUTH_Z);
-    if (!pointOutsideWell(x, z, 1.1)) continue;
-    // Keep clear of the west gate approach and drawbridge landing.
-    if (Math.hypot(x - WEST_GATE_X, z - WEST_GATE_Z) < 3.2) continue;
-    if (Math.abs(z - TOWER_CENTER_Z) < 1.4 && x > WELL_WEST_X - 2.5 && x < WELL_WEST_X + 3) continue;
-    const geo = geos[placed % geos.length];
-    const mat = mats[placed % mats.length];
-    const mesh = new THREE.Mesh(geo, mat);
-    const s = 0.08 + Math.random() * 0.55;
-    dummy.position.set(x, s * 0.28, z);
-    dummy.rotation.set(Math.random() * 1.2, Math.random() * Math.PI * 2, Math.random() * 0.8);
-    dummy.scale.set(
-      s * (0.7 + Math.random() * 0.7),
-      s * (0.45 + Math.random() * 0.7),
-      s * (0.7 + Math.random() * 0.7),
-    );
-    dummy.updateMatrix();
-    mesh.applyMatrix4(dummy.matrix);
-    markSolid?.(mesh);
-    mesh.raycast = () => {};
-    root.add(mesh);
-    placed += 1;
-  }
-  return placed;
 }
 
 function finishProp(mesh, markSolid) {
@@ -572,7 +582,10 @@ function makeRockChunk(x, z, y, seed) {
     new THREE.IcosahedronGeometry(1, 0),
     new THREE.TetrahedronGeometry(1, 0),
   ];
-  const colors = [0x8a8f98, 0x6b6560, 0x9aa0a8, 0x5c5854, 0xa8a29a];
+  const colors = [
+    0x8a8f98, 0x6b6560, 0x9aa0a8, 0x5c5854, 0xa8a29a,
+    0xc2b280, 0xb85c38, 0x3d7ea6, 0xc9a227, 0x7d5a7a,
+  ];
   const mesh = new THREE.Mesh(
     geos[Math.floor(hash2(seed, 1) * geos.length) % geos.length],
     new THREE.MeshLambertMaterial({
@@ -591,10 +604,10 @@ function makeRockChunk(x, z, y, seed) {
 }
 
 /**
- * Scatter dead wood, plastic trash, scrap electronics, bones and extra rocks
- * in irregular clusters (not a uniform lattice).
+ * Scatter dead wood, plastic trash, scrap electronics, bones and rocks
+ * across the west yard in irregular clusters.
  */
-function makeEastDebris(root, markSolid) {
+function makeWestDebris(root, markSolid) {
   const counts = {
     wood: 0,
     plastic: 0,
@@ -603,35 +616,32 @@ function makeEastDebris(root, markSolid) {
     rock: 0,
   };
   const targets = {
-    wood: 95,
-    plastic: 120,
-    scrap: 70,
-    bone: 85,
-    rock: 160,
+    wood: 110,
+    plastic: 140,
+    scrap: 85,
+    bone: 100,
+    rock: 220,
   };
-  // Candidate samples with jittered cells → irregular accept/reject + cluster boost.
-  const step = 1.55;
-  const nx = Math.ceil((GROUND_SPLIT_X - GROUND_EAST_X) / step);
+  const step = 1.7;
+  const nx = Math.ceil((GROUND_WEST_X - GROUND_SPLIT_X) / step);
   const nz = Math.ceil((GROUND_NORTH_Z - GROUND_SOUTH_Z) / step);
   let seed = 0;
   for (let ix = 0; ix < nx; ix += 1) {
     for (let iz = 0; iz < nz; iz += 1) {
       seed += 1;
-      // Skip many cells → sparse irregular coverage.
-      if (hash2(ix * 1.7, iz * 2.3) < 0.52) continue;
+      if (hash2(ix * 1.7, iz * 2.3) < 0.5) continue;
       const cluster = hash2(ix * 0.2, iz * 0.2) > 0.78;
       const nInCell = cluster ? 2 + Math.floor(hash2(iz, ix) * 3) : 1;
       for (let k = 0; k < nInCell; k += 1) {
-        const x = GROUND_EAST_X + (ix + hash2(seed + k, ix)) * step
+        const x = GROUND_SPLIT_X + (ix + hash2(seed + k, ix)) * step
           + (hash2(seed, k + 3) - 0.5) * step;
         const z = GROUND_SOUTH_Z + (iz + hash2(iz, seed + k)) * step
           + (hash2(k + 9, seed) - 0.5) * step;
-        if (!eastClearForProp(x, z)) continue;
-        const kind = eastTerrainKind(x, z);
-        const y = eastTerrainHeight(x, z);
+        if (!westClearForProp(x, z)) continue;
+        const kind = westTerrainKind(x, z);
+        const y = westTerrainHeight(x, z);
         const roll = hash2(seed + k * 11, ix + iz);
         let type = null;
-        // Biome-biased but still mixed so distributions stay irregular.
         if (kind === 'rock') {
           if (roll < 0.55) type = 'rock';
           else if (roll < 0.7) type = 'bone';
@@ -650,7 +660,6 @@ function makeEastDebris(root, markSolid) {
           else if (roll < 0.9) type = 'scrap';
           else type = 'rock';
         } else {
-          // grass
           if (roll < 0.25) type = 'wood';
           else if (roll < 0.45) type = 'plastic';
           else if (roll < 0.6) type = 'scrap';
@@ -675,24 +684,26 @@ function makeEastDebris(root, markSolid) {
 }
 
 /**
- * Build the outdoor ground, sea/cliff, grass and west-dirt stones.
- * Well cylinder is cut open — no deck over the shaft.
+ * Build outdoor grounds: flat east lawn (short grass), wild uneven west yard,
+ * sea/cliff. Well cylinder stays open.
  */
 export function createOutdoorEnvironment({ markSolid } = {}) {
   const root = new THREE.Group();
   root.name = 'outdoor-grounds';
 
-  // West dirt with open well cutout.
-  root.add(makeGroundWithWellHole(
-    GROUND_SPLIT_X, GROUND_WEST_X,
+  // East lawn stays flat green (unchanged terrain).
+  root.add(makeGroundPlane(
+    GROUND_EAST_X, GROUND_SPLIT_X,
     GROUND_SOUTH_Z, GROUND_NORTH_Z,
-    -0.02, 0x8b6b45, markSolid,
+    -0.02, 0x4f7a3a, markSolid,
   ));
-  // East yard: uneven multi-biome terrain (replaces flat green plane).
-  makeEastTerrain(root, markSolid);
-  makeGrassField(root, markSolid);
-  makeEastDebris(root, markSolid);
-  makeWestDirtStones(root, markSolid);
+  makeEastGrassField(root, markSolid);
+
+  // West wild yard: uneven multi-biome ground + debris + patchy grass.
+  makeWestTerrain(root, markSolid);
+  makeWestGrassField(root, markSolid);
+  makeWestDebris(root, markSolid);
+
   makeSeaAndCliff(root, markSolid);
 
   return { root, extents: outdoorExtents() };

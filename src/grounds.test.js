@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   GROUND_EAST_X, GROUND_WEST_X, GROUND_NORTH_Z, GROUND_SOUTH_Z, GROUND_SPLIT_X,
   WELL_EAST_X, WELL_WEST_X, WEST_GATE_X, WEST_GATE_Z, EAST_GATE_X,
-  EAST_GATE_Z, EAST_TERRAIN_KINDS, GRASS_HEIGHT, GRASS_STEP,
-  clampToOutdoor, eastTerrainHeight, eastTerrainKind, outdoorGroundHeight,
-  outdoorWestGateSpawn, pointOnOutdoorGround, slideInWell,
+  GRASS_HEIGHT, GRASS_STEP, WEST_TERRAIN_KINDS,
+  clampToOutdoor, outdoorGroundHeight, outdoorWestGateSpawn, pointOnOutdoorGround,
+  slideInWell, westTerrainHeight, westTerrainKind,
 } from './grounds.js';
 import {
   TOWER_OUTER_FLOOR_CODES, TOWER_WEST_GATE_CODE, codesMatch, outerDoorCodeForFloor,
@@ -21,35 +21,34 @@ test('outdoor extents match the design distances', () => {
   assert.ok(WELL_EAST_X < WELL_WEST_X);
 });
 
-test('east lawn grass is tall and densely spaced enough to screen view', () => {
-  assert.ok(GRASS_HEIGHT >= 1.2);
+test('east lawn grass is short (30% of prior tall height) and still dense', () => {
+  assert.ok(Math.abs(GRASS_HEIGHT - 1.35 * 0.3) < 1e-9);
   assert.ok(GRASS_STEP <= 0.25);
 });
 
-test('east yard has irregular multi-biome coverage and uneven height', () => {
+test('west yard has irregular multi-biome coverage and uneven height', () => {
   const seen = new Set();
   let minH = Infinity;
   let maxH = -Infinity;
   for (let i = 0; i < 500; i += 1) {
-    const x = GROUND_EAST_X + 1 + (i % 40) * ((GROUND_SPLIT_X - GROUND_EAST_X - 2) / 40);
-    const z = GROUND_SOUTH_Z + 2 + Math.floor(i / 40) * ((GROUND_NORTH_Z - GROUND_SOUTH_Z - 4) / 13);
-    const kind = eastTerrainKind(x, z);
+    const x = GROUND_SPLIT_X + 3 + (i % 40) * ((GROUND_WEST_X - GROUND_SPLIT_X - 8) / 40);
+    const z = GROUND_SOUTH_Z + 4 + Math.floor(i / 40) * ((GROUND_NORTH_Z - GROUND_SOUTH_Z - 8) / 13);
+    const kind = westTerrainKind(x, z);
     if (kind) seen.add(kind);
-    const h = eastTerrainHeight(x, z);
+    const h = westTerrainHeight(x, z);
     minH = Math.min(minH, h);
     maxH = Math.max(maxH, h);
   }
-  for (const k of EAST_TERRAIN_KINDS) {
+  for (const k of WEST_TERRAIN_KINDS) {
     assert.ok(seen.has(k), `missing biome ${k}`);
   }
-  assert.ok(maxH - minH > 0.2, 'east yard should be uneven');
-  // Gate approach stays walkable / nearly flat.
-  assert.ok(Math.abs(outdoorGroundHeight(EAST_GATE_X - 1.2, EAST_GATE_Z)) < 0.08);
-  // West dirt remains flat.
-  assert.equal(outdoorGroundHeight(GROUND_SPLIT_X + 5, WEST_GATE_Z), 0);
+  assert.ok(maxH - minH > 0.15, 'west yard should be uneven');
+  // East lawn stays flat.
+  assert.equal(outdoorGroundHeight(GROUND_EAST_X + 2, WEST_GATE_Z), 0);
+  assert.equal(outdoorGroundHeight((GROUND_EAST_X + GROUND_SPLIT_X) / 2, 20), 0);
 });
 
-test('west gate spawn sits just outside on the dirt side', () => {
+test('west gate spawn sits just outside on the approach', () => {
   const spot = outdoorWestGateSpawn();
   assert.ok(spot.x > WEST_GATE_X);
   assert.ok(spot.x < GROUND_SPLIT_X);
