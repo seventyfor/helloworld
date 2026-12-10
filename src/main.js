@@ -7683,14 +7683,10 @@ function syncWalkerCamera() {
   const pod = inPod ? podRecords[walker.podIndex] : null;
   const podPose = inPod ? podWorldPose(pod) : null;
 
-  // Stair lock: chase cam from the inner side of the annulus, looking along travel.
+  // Stair / outer-platform lock: chase cam with a clear view of the run or door.
   if (walker.stairLock && isTowerDoll(currentDoll) && !inPod) {
     const hatch = towerHatchOpen();
     const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
-    const ascending = walker.stairMode !== 'down';
-    const yaw = ascending ? state.yawUp : state.yawDown;
-    walker.yaw = yaw;
-    walker.pitch = ascending ? -0.14 : 0.18;
     const { rMid } = towerAnnulusRadii();
     const inward = new THREE.Vector3(
       TOWER_CENTER_X - walker.pos.x,
@@ -7699,14 +7695,33 @@ function syncWalkerCamera() {
     );
     if (inward.lengthSq() > 1e-6) inward.normalize();
     else inward.set(0, 0, 1);
-    const forward = lookLocal(yaw, 0).normalize();
     const focus = walker.pos.clone().add(new THREE.Vector3(0, 0.55 * TOWER_DOLL_SCALE, 0));
-    // Sit slightly inward + behind so the outer wall doesn't fill the frame.
-    const camLocal = focus.clone()
-      .addScaledVector(forward, -1.35)
-      .addScaledVector(inward, 0.55)
-      .add(new THREE.Vector3(0, 0.55, 0));
-    // Keep the chase cam inside the annulus band.
+    let yaw;
+    let pitch;
+    let camLocal;
+    if (state.onLanding && !walker.stairMode) {
+      // On the outer-door platform: face the outer door (inward / north).
+      yaw = 0;
+      pitch = -0.08;
+      walker.yaw = yaw;
+      walker.pitch = pitch;
+      const forward = lookLocal(yaw, 0).normalize();
+      camLocal = focus.clone()
+        .addScaledVector(forward, -1.2)
+        .addScaledVector(inward, -0.35)
+        .add(new THREE.Vector3(0, 0.5, 0));
+    } else {
+      const ascending = walker.stairMode !== 'down';
+      yaw = ascending ? state.yawUp : state.yawDown;
+      pitch = ascending ? -0.14 : 0.18;
+      walker.yaw = yaw;
+      walker.pitch = pitch;
+      const forward = lookLocal(yaw, 0).normalize();
+      camLocal = focus.clone()
+        .addScaledVector(forward, -1.35)
+        .addScaledVector(inward, 0.55)
+        .add(new THREE.Vector3(0, 0.55, 0));
+    }
     const camR = Math.hypot(camLocal.x - TOWER_CENTER_X, camLocal.z - TOWER_CENTER_Z);
     if (camR > 0.01) {
       const want = Math.min(TOWER_RADIUS - 0.35, Math.max(OUTER_RING_R + 0.25, rMid - 0.15));
@@ -8272,6 +8287,7 @@ function updateTowerStairMode() {
     if (walker) {
       walker.stairLock = false;
       walker.stairMode = null;
+      walker.landingFloorAnnounced = null;
     }
     return null;
   }
@@ -8285,14 +8301,21 @@ function updateTowerStairMode() {
   if (!state.inAnnulus && !state.onRoof) {
     walker.stairLock = false;
     walker.stairMode = null;
+    walker.landingFloorAnnounced = null;
     return state;
   }
-  if (state.onStairs || (state.onLanding && walker.stairMode) || (state.onRoof && walker.stairMode)) {
+  // Stairs, outer-door platforms, and roof runs all lock the view.
+  if (state.onStairs || state.onLanding || (state.onRoof && walker.stairMode)) {
     walker.stairLock = true;
   }
-  if (state.onLanding && !walker.stairMode && !moveKeys.has('ArrowUp') && !moveKeys.has('ArrowDown')) {
-    // Standing on a landing without a chosen direction: unlock look again.
-    if (!state.onStairs) walker.stairLock = false;
+  if (state.onLanding) {
+    const floorNo = towerFloorNoAt(walker.pos.y);
+    if (walker.landingFloorAnnounced !== floorNo) {
+      walker.landingFloorAnnounced = floorNo;
+      setStatus(`已到${floorNo}层`);
+    }
+  } else if (state.onStairs) {
+    walker.landingFloorAnnounced = null;
   }
   return state;
 }

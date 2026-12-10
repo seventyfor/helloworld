@@ -164,32 +164,6 @@ function addRingWall({
   return { doorA0, doorA1, j0, j1, half };
 }
 
-function addFeedWindow({ root, cx, cz, radius, y0, doorCenter, wirePos, material, markSolid }) {
-  const half = FEED_WIN / 2;
-  const ang = doorCenter;
-  const mid = pointOn(cx, cz, radius, ang);
-  const tangent = new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang));
-  const normal = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang));
-  const geo = new THREE.PlaneGeometry(FEED_WIN, FEED_WIN);
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
-  mesh.position.set(mid.x, y0 + half, mid.z);
-  markSolid(mesh);
-  mesh.raycast = () => {};
-  root.add(mesh);
-
-  const c = [
-    mid.x + tangent.x * -half,
-    mid.z + tangent.z * -half,
-    mid.x + tangent.x * half,
-    mid.z + tangent.z * half,
-  ];
-  pushLine(wirePos, c[0], y0, c[1], c[2], y0, c[3]);
-  pushLine(wirePos, c[0], y0 + FEED_WIN, c[1], c[2], y0 + FEED_WIN, c[3]);
-  pushLine(wirePos, c[0], y0, c[1], c[0], y0 + FEED_WIN, c[1]);
-  pushLine(wirePos, c[2], y0, c[3], c[2], y0 + FEED_WIN, c[3]);
-}
-
 function makeDoorStamp(text, width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -254,67 +228,176 @@ function addDoorArch({ root, cx, cz, radius, y0, doorCenter, material, markSolid
 }
 
 /**
- * Chord door leaf on a ring. Closed = blocks opening; open swings inward ~95°.
+ * Zero-thickness arc door flush with the ring. Optional feed cut (inner door only)
+ * is a 30×30 cm opening at the bottom center, built into the same leaf.
+ */
+function makeArcDoorGeometry(radius, y0, doorA0, doorA1, feedCut) {
+  const aSegs = 14;
+  const ySegs = feedCut ? 10 : 4;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const feedHalfA = feedCut ? (FEED_WIN / 2) / radius : 0;
+  const feedMid = (doorA0 + doorA1) / 2;
+  const feedA0 = feedMid - feedHalfA;
+  const feedA1 = feedMid + feedHalfA;
+  const feedY1 = y0 + FEED_WIN;
+
+  const inFeed = (a, yBot, yTop) => (
+    feedCut
+    && a > feedA0 - 1e-6 && a < feedA1 + 1e-6
+    && yBot < feedY1 - 1e-6 && yTop > y0 + 1e-6
+  );
+
+  let vert = 0;
+  for (let iy = 0; iy < ySegs; iy += 1) {
+    const yb = y0 + (DOOR_H * iy) / ySegs;
+    const yt = y0 + (DOOR_H * (iy + 1)) / ySegs;
+    for (let ia = 0; ia < aSegs; ia += 1) {
+      const a0 = doorA0 + ((doorA1 - doorA0) * ia) / aSegs;
+      const a1 = doorA0 + ((doorA1 - doorA0) * (ia + 1)) / aSegs;
+      const am = (a0 + a1) / 2;
+      if (inFeed(am, yb, yt)) continue;
+      const p0 = pointOn(0, 0, radius, a0);
+      const p1 = pointOn(0, 0, radius, a1);
+      // Cylinder surface about origin; remapped to hinge later.
+      positions.push(
+        p0.x, yb, p0.z,
+        p1.x, yb, p1.z,
+        p1.x, yt, p1.z,
+        p0.x, yt, p0.z,
+      );
+      const u0 = ia / aSegs;
+      const u1 = (ia + 1) / aSegs;
+      const v0 = iy / ySegs;
+      const v1 = (iy + 1) / ySegs;
+      uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      indices.push(vert, vert + 1, vert + 2, vert, vert + 2, vert + 3);
+      vert += 4;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return { geo, feedA0, feedA1, feedY1 };
+}
+
+/**
+ * Arc door leaf (零厚度). Closed = flush with the ring; open swings inward.
  */
 function makeRingDoor({
-  cx, cz, radius, y0, doorCenter, floorNo, ring, material, markSolid,
+  cx, cz, radius, y0, doorCenter, floorNo, ring, material, markSolid, withFeed = false,
 }) {
   const half = doorHalfAngle(radius);
   const doorA0 = doorCenter - half;
   const doorA1 = doorCenter + half;
   const j0 = pointOn(cx, cz, radius, doorA0);
   const j1 = pointOn(cx, cz, radius, doorA1);
-  const chord = Math.hypot(j1.x - j0.x, j1.z - j0.z);
   const mid = pointOn(cx, cz, radius, doorCenter);
   const inward = new THREE.Vector3(cx - mid.x, 0, cz - mid.z).normalize();
-  const tangent = new THREE.Vector3(-Math.sin(doorCenter), 0, Math.cos(doorCenter));
 
   const pivot = new THREE.Group();
-  pivot.position.set(j0.x, y0, j0.z);
-  // Local +X along the closed leaf toward j1.
-  const closedDir = new THREE.Vector3(j1.x - j0.x, 0, j1.z - j0.z).normalize();
-  const basis = new THREE.Matrix4().makeBasis(
-    closedDir,
-    new THREE.Vector3(0, 1, 0),
-    new THREE.Vector3().crossVectors(closedDir, new THREE.Vector3(0, 1, 0)).normalize(),
-  );
-  pivot.quaternion.setFromRotationMatrix(basis);
+  pivot.position.set(j0.x, 0, j0.z);
 
-  const leaf = new THREE.Mesh(
-    new THREE.BoxGeometry(chord, DOOR_H - 0.04, 0.06),
-    material,
+  const { geo, feedA0, feedA1, feedY1 } = makeArcDoorGeometry(
+    radius, y0, doorA0, doorA1, withFeed,
   );
-  leaf.position.set(chord / 2, (DOOR_H - 0.04) / 2, 0);
+  // Shift geometry so hinge jamb (j0) is at local origin.
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    pos.setXYZ(
+      i,
+      pos.getX(i) + cx - j0.x,
+      pos.getY(i),
+      pos.getZ(i) + cz - j0.z,
+    );
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+
+  const leafMat = material.clone();
+  leafMat.side = THREE.DoubleSide;
+  const leaf = new THREE.Mesh(geo, leafMat);
   markSolid(leaf);
   pivot.add(leaf);
 
-  // Floor labels on both faces of the leaf.
-  const stampW = Math.min(0.5, chord * 0.7);
+  // Floor labels on both faces at door mid-height.
+  const stampW = 0.42;
+  const midLocal = new THREE.Vector3(mid.x - j0.x, y0 + DOOR_H * 0.62, mid.z - j0.z);
+  const radial = new THREE.Vector3(mid.x - cx, 0, mid.z - cz).normalize();
   const stampIn = makeDoorStamp(String(floorNo), stampW, stampW);
-  stampIn.position.set(chord / 2, DOOR_H * 0.62, 0.04);
+  stampIn.position.copy(midLocal).addScaledVector(radial, -0.01);
+  stampIn.lookAt(
+    stampIn.position.x - radial.x,
+    stampIn.position.y,
+    stampIn.position.z - radial.z,
+  );
   markSolid(stampIn);
   stampIn.raycast = () => {};
   pivot.add(stampIn);
   const stampOut = makeDoorStamp(String(floorNo), stampW, stampW);
-  stampOut.position.set(chord / 2, DOOR_H * 0.62, -0.04);
-  stampOut.rotation.y = Math.PI;
+  stampOut.position.copy(midLocal).addScaledVector(radial, 0.01);
+  stampOut.lookAt(
+    stampOut.position.x + radial.x,
+    stampOut.position.y,
+    stampOut.position.z + radial.z,
+  );
   markSolid(stampOut);
   stampOut.raycast = () => {};
   pivot.add(stampOut);
 
-  // Invisible pick volume (slightly thicker).
+  // Feed-window frame drawn on the inner door (same leaf).
+  if (withFeed) {
+    const frameMat = new THREE.MeshBasicMaterial({
+      color: 0x3a2a1a,
+      side: THREE.DoubleSide,
+    });
+    const mkEdge = (ax, ay, az, bx, by, bz) => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.02, 0.02, len),
+        frameMat,
+      );
+      bar.position.set((ax + bx) / 2 - j0.x, (ay + by) / 2, (az + bz) / 2 - j0.z);
+      // Align local Z to the edge.
+      const dir = new THREE.Vector3(dx, dy, dz).normalize();
+      bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      markSolid(bar);
+      bar.raycast = () => {};
+      pivot.add(bar);
+    };
+    const f0 = pointOn(cx, cz, radius, feedA0);
+    const f1 = pointOn(cx, cz, radius, feedA1);
+    mkEdge(f0.x, y0, f0.z, f1.x, y0, f1.z);
+    mkEdge(f0.x, feedY1, f0.z, f1.x, feedY1, f1.z);
+    mkEdge(f0.x, y0, f0.z, f0.x, feedY1, f0.z);
+    mkEdge(f1.x, y0, f1.z, f1.x, feedY1, f1.z);
+  }
+
+  // Invisible pick volume along the chord (easier to click than the thin arc).
+  const chord = Math.hypot(j1.x - j0.x, j1.z - j0.z);
   const pick = new THREE.Mesh(
-    new THREE.BoxGeometry(chord, DOOR_H, 0.2),
+    new THREE.BoxGeometry(chord, DOOR_H, 0.18),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
-  pick.position.copy(leaf.position);
+  pick.position.set(
+    (j1.x + j0.x) / 2 - j0.x,
+    y0 + DOOR_H / 2,
+    (j1.z + j0.z) / 2 - j0.z,
+  );
+  const closedDir = new THREE.Vector3(j1.x - j0.x, 0, j1.z - j0.z).normalize();
+  pick.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), closedDir);
   pivot.add(pick);
 
-  // Open swings inward (toward tower center).
   const openSign = Math.sign(
     new THREE.Vector3().crossVectors(closedDir, inward).y || 1,
   );
-  const openAngle = openSign * (Math.PI * 0.52);
+  const openAngle = openSign * (Math.PI * 0.55);
 
   const record = {
     id: `tower-${ring}-${floorNo}`,
@@ -328,6 +411,7 @@ function makeRingDoor({
     pivot,
     leaf,
     pick,
+    withFeed: !!withFeed,
     y0,
     y1: y0 + DOOR_H,
   };
@@ -335,10 +419,6 @@ function makeRingDoor({
   leaf.userData.door = record;
   pick.userData.type = 'tower-door';
   pick.userData.door = record;
-  // Keep a tiny inward bias so the closed leaf sits just inside the ring.
-  pivot.position.addScaledVector(inward, 0.02);
-  pivot.position.addScaledVector(tangent, 0);
-
   return record;
 }
 
@@ -929,15 +1009,6 @@ export function createTowerComplex({
       material: ringMaterial,
       markSolid,
     });
-    addFeedWindow({
-      root, cx, cz,
-      radius: INNER_RING_R,
-      y0,
-      doorCenter: NORTH,
-      wirePos: ringWire,
-      material: ringMaterial,
-      markSolid,
-    });
     addDoorArch({
       root, cx, cz,
       radius: INNER_RING_R,
@@ -956,9 +1027,20 @@ export function createTowerComplex({
       ring: 'inner',
       material: leafMaterial,
       markSolid,
+      withFeed: true,
     });
     root.add(innerDoor.pivot);
     doors.push(innerDoor);
+    // Wire outline of the feed opening on the closed inner door.
+    {
+      const feedHalfA = (FEED_WIN / 2) / INNER_RING_R;
+      const f0 = pointOn(cx, cz, INNER_RING_R, NORTH - feedHalfA);
+      const f1 = pointOn(cx, cz, INNER_RING_R, NORTH + feedHalfA);
+      pushLine(ringWire, f0.x, y0, f0.z, f1.x, y0, f1.z);
+      pushLine(ringWire, f0.x, y0 + FEED_WIN, f0.z, f1.x, y0 + FEED_WIN, f1.z);
+      pushLine(ringWire, f0.x, y0, f0.z, f0.x, y0 + FEED_WIN, f0.z);
+      pushLine(ringWire, f1.x, y0, f1.z, f1.x, y0 + FEED_WIN, f1.z);
+    }
 
     addRingWall({
       root, cx, cz,
