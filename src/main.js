@@ -9540,6 +9540,21 @@ function setPose(pose) {
   syncWalkerCamera();
 }
 
+/** True when flash / 闪现 should list three-storey rooms (incl. 1–9 inside the building). */
+function useBuildingFlashTargets() {
+  if (!walker) return isBuildingCastDoll(currentDoll);
+  // Feet inside the three-storey footprint → building rooms (even for 1–9).
+  if (inBuildingGameplay()) return true;
+  if (isOutdoorExploreActive() || isOutdoorDoll(currentDoll)) return false;
+  // Tower cast still in tower / yard / well → tower zones.
+  if (isTowerDoll(currentDoll)) return false;
+  return true;
+}
+
+function isBuildingPlaceValue(value) {
+  return placeSpots().some((item) => item.value === value);
+}
+
 function teleportWalker(value) {
   if (!walker) return;
   if (!canAct(vitalsOf())) {
@@ -9547,12 +9562,29 @@ function teleportWalker(value) {
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
+  // 1–9 inside the three-storey (or any building room click) → building flash.
+  if (inBuildingGameplay() || isBuildingPlaceValue(value)) {
+    teleportWalkerBuilding(value);
+    return;
+  }
   if (inTowerGameplay() || parseTowerRegionLabel(value)) {
     teleportWalkerTower(value);
     return;
   }
+  teleportWalkerBuilding(value);
+}
+
+function teleportWalkerBuilding(value) {
   const spot = placeSpots().find((item) => item.value === value);
   if (!spot) return;
+  if (!walker.building?.doors) {
+    walker.building = reality || walker.building;
+  }
+  if (!walker.building?.doors) {
+    setStatus('请先进入三层建筑再闪现');
+    return;
+  }
+  clearTowerStairLock();
   const floor = spot.floor - 1;
   const floorY = floor * FLOOR_H;
   const found = regionAt(spot.x, spot.z);
@@ -9577,6 +9609,7 @@ function teleportWalker(value) {
   walker.pose = 'stand';
   setPose('stand');
   sampleSealWalker(true);
+  refreshStateButtons();
   setStatus(`已闪现到${walker.building.kind === 'anchor' ? '锚定' : '现实'} ${spot.value}`);
 }
 
@@ -9798,6 +9831,14 @@ function closeFlashMap() {
   if (map) map.hidden = true;
 }
 
+function syncFlashHint(towerMode) {
+  const hint = document.querySelector('#flashMap .flash-hint');
+  if (!hint) return;
+  hint.textContent = towerMode
+    ? '九层高塔分区小地图。点内圈 / 外圈 / 楼道 / 平台即可闪现。'
+    : '三层同比例小地图，北在上。点房间或走廊即可闪现。';
+}
+
 function openFlashMap() {
   if (!walker) {
     setStatus('请先进入平视');
@@ -9816,12 +9857,15 @@ function openFlashMap() {
   if (!host || !map) return;
   const here = walkerCellLabel();
   host.replaceChildren();
-  if (inTowerGameplay()) {
-    host.classList.add('is-tower');
-    openTowerFlashMap(host, here);
-  } else {
+  // 1–9 standing in the three-storey → building rooms, not tower zones.
+  if (useBuildingFlashTargets()) {
     host.classList.remove('is-tower');
+    syncFlashHint(false);
     openBuildingFlashMap(host, here);
+  } else {
+    host.classList.add('is-tower');
+    syncFlashHint(true);
+    openTowerFlashMap(host, here);
   }
   map.hidden = false;
 }
