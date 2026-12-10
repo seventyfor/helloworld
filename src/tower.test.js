@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
-  TOWER_FLOOR_H, TOWER_RADIUS, dropTowardTower, landingHalfAngle, setTowerDoorOpen,
+  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, dropTowardTower, landingHalfAngle, setTowerDoorOpen,
   slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
 } from './tower.js';
 
@@ -76,12 +76,50 @@ test('stairs provide continuous ramp support between landings', () => {
   assert.ok(y != null);
   assert.ok(y > y0);
   assert.ok(y < y0 + TOWER_FLOOR_H);
-  // Not snapped to discrete tread plateaus — continuous helix.
   const span = (SOUTH - landHalf + Math.PI * 2) - (SOUTH + landHalf);
   let u = aStart - (SOUTH + landHalf);
   if (u < 0) u += Math.PI * 2;
   const expected = y0 + (u / span) * TOWER_FLOOR_H;
   assert.ok(Math.abs(y - expected) < 0.05);
+});
+
+test('descending from floor 2 picks the ramp below, not the ramp above', () => {
+  const y2 = TOWER_BASE_Y + TOWER_FLOOR_H;
+  const landHalf = landingHalfAngle();
+  // Just west of the landing — top of the 1→2 ramp.
+  const ang = SOUTH - landHalf - 0.15;
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const x = TOWER_CENTER_X + Math.cos(ang) * r;
+  const z = TOWER_CENTER_Z + Math.sin(ang) * r;
+  const y = towerSupportY(x, z, y2 - 0.05);
+  assert.ok(y != null);
+  assert.ok(y < y2 + 0.2);
+  assert.ok(y > TOWER_BASE_Y + 0.5);
+});
+
+test('floor-1 support never falls below the first deck', () => {
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const ang = SOUTH + landingHalfAngle() + 0.5;
+  const x = TOWER_CENTER_X + Math.cos(ang) * r;
+  const z = TOWER_CENTER_Z + Math.sin(ang) * r;
+  const y = towerSupportY(x, z, TOWER_BASE_Y - 2);
+  assert.ok(y >= TOWER_BASE_Y - 1e-6);
+  assert.ok(y < TOWER_BASE_Y + TOWER_FLOOR_H);
+});
+
+test('closed hatch clamps the roof ramp under the ceiling', () => {
+  const y9 = TOWER_BASE_Y + 8 * TOWER_FLOOR_H;
+  const landHalf = landingHalfAngle();
+  const span = (SOUTH - landHalf + Math.PI * 2) - (SOUTH + landHalf);
+  const t = 0.95;
+  const ang = SOUTH + landHalf + span * t;
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const x = TOWER_CENTER_X + Math.cos(ang) * r;
+  const z = TOWER_CENTER_Z + Math.sin(ang) * r;
+  const closed = towerSupportY(x, z, y9 + 9, false);
+  assert.ok(closed < TOWER_TOP_Y - 0.05);
+  const open = towerSupportY(x, z, y9 + 9, true);
+  assert.ok(open >= TOWER_TOP_Y - 0.05);
 });
 
 test('towerFloorNoAt follows absolute deck elevation', () => {

@@ -9,8 +9,9 @@ import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSp
 import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
-  INNER_RING_R,
+  TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
   createTowerComplex, dropTowardTower, setTowerDoorOpen, slideTower, towerFloorNoAt,
+  towerStairState, stepAlongStair, towerAnnulusRadii,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -2980,8 +2981,12 @@ function activatePick(result) {
       const door = chosen.object.userData.door;
       if (!door) return;
       setTowerDoorOpen(door, !door.open);
-      const where = door.ring === 'inner' ? '内圈' : '外圈';
-      setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
+      if (door.isHatch) {
+        setStatus(door.open ? '天台门已向上打开，可继续走上屋顶' : '天台门已关闭');
+      } else {
+        const where = door.ring === 'inner' ? '内圈' : '外圈';
+        setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
+      }
       return;
     }
     if (type === 'door') {
@@ -7677,6 +7682,45 @@ function syncWalkerCamera() {
   placeWalkerGroup();
   const pod = inPod ? podRecords[walker.podIndex] : null;
   const podPose = inPod ? podWorldPose(pod) : null;
+
+  // Stair lock: chase cam from the inner side of the annulus, looking along travel.
+  if (walker.stairLock && isTowerDoll(currentDoll) && !inPod) {
+    const hatch = towerHatchOpen();
+    const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
+    const ascending = walker.stairMode !== 'down';
+    const yaw = ascending ? state.yawUp : state.yawDown;
+    walker.yaw = yaw;
+    walker.pitch = ascending ? -0.14 : 0.18;
+    const { rMid } = towerAnnulusRadii();
+    const inward = new THREE.Vector3(
+      TOWER_CENTER_X - walker.pos.x,
+      0,
+      TOWER_CENTER_Z - walker.pos.z,
+    );
+    if (inward.lengthSq() > 1e-6) inward.normalize();
+    else inward.set(0, 0, 1);
+    const forward = lookLocal(yaw, 0).normalize();
+    const focus = walker.pos.clone().add(new THREE.Vector3(0, 0.55 * TOWER_DOLL_SCALE, 0));
+    // Sit slightly inward + behind so the outer wall doesn't fill the frame.
+    const camLocal = focus.clone()
+      .addScaledVector(forward, -1.35)
+      .addScaledVector(inward, 0.55)
+      .add(new THREE.Vector3(0, 0.55, 0));
+    // Keep the chase cam inside the annulus band.
+    const camR = Math.hypot(camLocal.x - TOWER_CENTER_X, camLocal.z - TOWER_CENTER_Z);
+    if (camR > 0.01) {
+      const want = Math.min(TOWER_RADIUS - 0.35, Math.max(OUTER_RING_R + 0.25, rMid - 0.15));
+      const s = want / camR;
+      camLocal.x = TOWER_CENTER_X + (camLocal.x - TOWER_CENTER_X) * s;
+      camLocal.z = TOWER_CENTER_Z + (camLocal.z - TOWER_CENTER_Z) * s;
+    }
+    camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
+    camera.up.set(0, 1, 0).transformDirection(root.matrixWorld);
+    controls.target.copy(focus).applyMatrix4(root.matrixWorld);
+    camera.lookAt(controls.target);
+    return;
+  }
+
   if (walker.view === 'god') {
     const orbitYaw = walker.orbitYaw || 0;
     const orbitPitch = walker.orbitPitch ?? -0.28;
@@ -8202,14 +8246,55 @@ function exitWalker(silent) {
   if (!silent) setStatus('已退出平视，回到原来的视角');
 }
 
+function towerHatchOpen() {
+  return !!towerDoors.find((d) => d.isHatch && d.open);
+}
+
 function keyboardAxes() {
   let x = 0;
   let y = 0;
   if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) x += 1;
   if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) x -= 1;
-  if (moveKeys.has('KeyS') || moveKeys.has('ArrowDown')) y += 1;
-  if (moveKeys.has('KeyW') || moveKeys.has('ArrowUp')) y -= 1;
+  // On tower stairs, ArrowUp/Down drive stair mode instead of forward/back.
+  const stairLock = walker?.stairLock;
+  if (!stairLock) {
+    if (moveKeys.has('KeyS') || moveKeys.has('ArrowDown')) y += 1;
+    if (moveKeys.has('KeyW') || moveKeys.has('ArrowUp')) y -= 1;
+  } else {
+    if (moveKeys.has('KeyS')) y += 1;
+    if (moveKeys.has('KeyW')) y -= 1;
+  }
   return { x, y };
+}
+
+function updateTowerStairMode() {
+  if (!walker || !isTowerDoll(currentDoll)) {
+    if (walker) {
+      walker.stairLock = false;
+      walker.stairMode = null;
+    }
+    return null;
+  }
+  const hatch = towerHatchOpen();
+  const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
+  if (state.onStairs || state.onLanding || (state.onRoof && walker.stairMode)) {
+    if (moveKeys.has('ArrowUp')) walker.stairMode = 'up';
+    else if (moveKeys.has('ArrowDown')) walker.stairMode = 'down';
+  }
+  // Leave stair lock when back inside the outer ring away from the landing.
+  if (!state.inAnnulus && !state.onRoof) {
+    walker.stairLock = false;
+    walker.stairMode = null;
+    return state;
+  }
+  if (state.onStairs || (state.onLanding && walker.stairMode) || (state.onRoof && walker.stairMode)) {
+    walker.stairLock = true;
+  }
+  if (state.onLanding && !walker.stairMode && !moveKeys.has('ArrowUp') && !moveKeys.has('ArrowDown')) {
+    // Standing on a landing without a chosen direction: unlock look again.
+    if (!state.onStairs) walker.stairLock = false;
+  }
+  return state;
 }
 
 function nukeFloor() {
@@ -8329,6 +8414,44 @@ function stepWalker(dt) {
   if (walker.view === 'god' && !inPod) walker.yaw = godViewYaw();
   if (inPod) lockWalkerInPod();
   const immobile = playerImmobile();
+  const inTower = isTowerDoll(currentDoll);
+  const hatchOpen = inTower && towerHatchOpen();
+  const stairState = inTower ? updateTowerStairMode() : null;
+  // Auto-walk along stairs when ArrowUp/Down mode is active.
+  if (inTower && !inPod && !immobile && walker.stairMode && stairState
+    && (stairState.onStairs || stairState.onLanding || stairState.onRoof || walker.stairLock)) {
+    const ascending = walker.stairMode === 'up';
+    // Floor 1: down mode only wanders the deck — cancel forced descend on the first landing.
+    if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
+      walker.stairMode = null;
+      walker.stairLock = false;
+      setStatus('一层不能再往下，请沿外圈门楼梯往上走');
+    } else {
+      const step = stepAlongStair(
+        walker.pos.x, walker.pos.z, walker.pos.y,
+        ascending, 1.55 * dt, hatchOpen,
+      );
+      const moved = slideTower(
+        walker.pos.x, walker.pos.z,
+        step.x - walker.pos.x, step.z - walker.pos.z,
+        towerDoors, BODY_R, walker.pos.y,
+      );
+      walker.pos.x = moved.x;
+      walker.pos.z = moved.z;
+      walker.pos.y = step.y;
+      const faceAng = step.ang ?? stairState.ang;
+      walker.yaw = ascending ? faceAng : faceAng + Math.PI;
+      walker.pitch = ascending ? -0.14 : 0.2;
+      if (step.atHatch && !hatchOpen) {
+        setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
+      }
+      if (step.landed) {
+        walker.stairLock = false;
+        // Keep mode so pressing again continues; clear if arrived at destination deck.
+        if (!ascending && step.y <= TOWER_BASE_Y + 0.2) walker.stairMode = null;
+      }
+    }
+  }
   const keys = keyboardAxes();
   let axisX = immobile ? 0 : joy.x + keys.x;
   let axisY = immobile ? 0 : joy.y + keys.y;
@@ -8337,8 +8460,9 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
-  const inTower = isTowerDoll(currentDoll);
-  if (mag > 0.12 && !inPod) {
+  // While stair-locked auto-run is active, ignore free WASD so the path stays on the helix.
+  const freeMove = !(walker.stairLock && walker.stairMode);
+  if (mag > 0.12 && !inPod && freeMove) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
     const speed = (1.15 + 2.15 * Math.min(mag, 1)) * dt;
@@ -8378,7 +8502,8 @@ function stepWalker(dt) {
   if (inPod) {
     lockWalkerInPod();
   } else if (inTower) {
-    feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt);
+    // Auto-stair already set Y; still settle onto the nearest surface.
+    feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 12, hatchOpen);
     syncTowerBackFloorTag();
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
@@ -8514,6 +8639,9 @@ renderer.domElement.addEventListener('pointermove', (event) => {
       // First-person look only; body stays locked to the pod axis.
       walker.pitch = Math.max(0.2, Math.min(1.45, walker.pitch - dy * 0.0035));
       walker.yaw += dx * 0.0045;
+    } else if (walker.stairLock) {
+      // Stair camera is locked; drag does not turn the view.
+      return;
     } else {
       walker.yaw += dx * 0.0045;
       walker.pitch -= dy * 0.0035;
@@ -8530,8 +8658,12 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
     else if (type === 'tower-door') {
-      const where = door.ring === 'inner' ? '内圈' : '外圈';
-      setStatus(`高塔 ${door.floor} 层${where}门，点击${door.open ? '关闭' : '打开'}`);
+      if (door.isHatch) {
+        setStatus(door.open ? '天台门（已开），点击关闭' : '天台门，点击向上打开');
+      } else {
+        const where = door.ring === 'inner' ? '内圈' : '外圈';
+        setStatus(`高塔 ${door.floor} 层${where}门，点击${door.open ? '关闭' : '打开'}`);
+      }
     }
     else if (type === 'door') {
       if (door.id === '3-2' && !door.open) {
