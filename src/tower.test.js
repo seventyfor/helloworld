@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  INNER_RING_R, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
+  INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, dropTowardTower, landingHalfAngle, setTowerDoorOpen,
-  slideTower, towerSupportY,
+  slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -59,7 +59,13 @@ test('support is a floor disk inside the outer ring and a landing only at the ou
   assert.notEqual(northY, y0);
 });
 
-test('stairs provide stepped support between landings', () => {
+test('cylinder theta puts north/south doors on +Z/−Z', () => {
+  // CylinderGeometry: θ=0 → +Z, θ=π → −Z.
+  assert.ok(Math.abs(toCylinderTheta(NORTH)) < 1e-9);
+  assert.ok(Math.abs(toCylinderTheta(SOUTH) - Math.PI) < 1e-9);
+});
+
+test('stairs provide continuous ramp support between landings', () => {
   const y0 = TOWER_BASE_Y;
   const landHalf = landingHalfAngle();
   const aStart = SOUTH + landHalf + 0.4;
@@ -70,6 +76,18 @@ test('stairs provide stepped support between landings', () => {
   assert.ok(y != null);
   assert.ok(y > y0);
   assert.ok(y < y0 + TOWER_FLOOR_H);
+  // Not snapped to discrete tread plateaus — continuous helix.
+  const span = (SOUTH - landHalf + Math.PI * 2) - (SOUTH + landHalf);
+  let u = aStart - (SOUTH + landHalf);
+  if (u < 0) u += Math.PI * 2;
+  const expected = y0 + (u / span) * TOWER_FLOOR_H;
+  assert.ok(Math.abs(y - expected) < 0.05);
+});
+
+test('towerFloorNoAt follows absolute deck elevation', () => {
+  assert.equal(towerFloorNoAt(TOWER_BASE_Y + 0.1), 1);
+  assert.equal(towerFloorNoAt(TOWER_BASE_Y + TOWER_FLOOR_H + 0.1), 2);
+  assert.equal(towerFloorNoAt(TOWER_BASE_Y + 8 * TOWER_FLOOR_H + 0.1), 9);
 });
 
 test('opening a tower door flips its pivot flag', () => {

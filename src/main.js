@@ -10,7 +10,7 @@ import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   INNER_RING_R,
-  createTowerComplex, dropTowardTower, setTowerDoorOpen, slideTower,
+  createTowerComplex, dropTowardTower, setTowerDoorOpen, slideTower, towerFloorNoAt,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -2373,8 +2373,28 @@ function buildTowerComplex() {
   const wallMap = towerTex('medieval', 'wall', 6, 14);
   const floorMap = towerTex('medieval', 'corridorFloor', 4, 4);
   const doorMap = towerTex('medieval', 'doorOut', 1, 1);
-  const stairMap = towerTex('medieval', 'floor', 2, 8);
   const trimMap = towerTex('medieval', 'corridorWall', 8, 1);
+  // Painted step stripes on a flat helix (no real risers).
+  const stairStripe = document.createElement('canvas');
+  stairStripe.width = 64;
+  stairStripe.height = 256;
+  {
+    const ctx = stairStripe.getContext('2d');
+    for (let y = 0; y < 256; y += 1) {
+      const band = Math.floor(y / 16) % 2;
+      ctx.fillStyle = band === 0 ? '#d2c2a6' : '#b59d7c';
+      ctx.fillRect(0, y, 64, 1);
+      if (y % 16 === 0) {
+        ctx.fillStyle = '#5c4a34';
+        ctx.fillRect(0, y, 64, 2);
+      }
+    }
+  }
+  const stairMap = new THREE.CanvasTexture(stairStripe);
+  stairMap.colorSpace = THREE.SRGBColorSpace;
+  stairMap.wrapS = THREE.RepeatWrapping;
+  stairMap.wrapT = THREE.RepeatWrapping;
+  stairMap.repeat.set(1, 1);
 
   const wallMat = new THREE.MeshStandardMaterial({
     map: wallMap,
@@ -2405,7 +2425,7 @@ function buildTowerComplex() {
   });
   const stairMat = new THREE.MeshStandardMaterial({
     map: stairMap,
-    color: 0xd9cbb6,
+    color: 0xffffff,
     roughness: 0.9,
     metalness: 0.04,
     side: THREE.DoubleSide,
@@ -3286,7 +3306,9 @@ function showHeadWarning(text) {
   walker.warnUntil = performance.now() + 1500;
 }
 
-function applyFigureLook(group, look, showHair = true) {
+const TOWER_DOLL_SCALE = 0.58;
+
+function applyFigureLook(group, look, showHair = true, floorOverride = null) {
   const clothes = group?.userData?.clothes;
   if (!clothes || !look) return;
   const wantStripe = !!look.striped;
@@ -3320,16 +3342,30 @@ function applyFigureLook(group, look, showHair = true) {
     if (clothes.armName.parent !== host) host.add(clothes.armName);
   }
   if (clothes.tagMesh) clothes.tagMesh.position.z = look.hairLong ? -0.21 : -0.09;
+  const floorNo = floorOverride ?? look.towerFloor;
   paintBackFloorTag(
     clothes.backFloorMesh,
-    look.towerFloor ? `${look.towerFloor}层` : '',
+    floorNo ? `${floorNo}层` : '',
   );
+  group.scale.setScalar(look.cast === 'tower' ? TOWER_DOLL_SCALE : 1);
   group.userData.dollId = look.id;
 }
 
 function applyWalkerOutfit() {
   if (!walker?.group) return;
-  applyFigureLook(walker.group, dollById(currentDoll), walker.view !== 'first');
+  const look = dollById(currentDoll);
+  const floorNo = look.cast === 'tower' ? towerFloorNoAt(walker.pos.y) : null;
+  applyFigureLook(walker.group, look, walker.view !== 'first', floorNo);
+}
+
+function syncTowerBackFloorTag() {
+  if (!walker?.group || !isTowerDoll(currentDoll)) return;
+  const clothes = walker.group.userData.clothes;
+  if (!clothes?.backFloorMesh) return;
+  const floorNo = towerFloorNoAt(walker.pos.y);
+  if (clothes.backFloorDrawn === floorNo) return;
+  clothes.backFloorDrawn = floorNo;
+  paintBackFloorTag(clothes.backFloorMesh, `${floorNo}层`);
 }
 
 function sealNowSeconds() {
@@ -8343,6 +8379,7 @@ function stepWalker(dt) {
     lockWalkerInPod();
   } else if (inTower) {
     feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt);
+    syncTowerBackFloorTag();
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
     feet.y = dropTowardFloor(feet.y, inside, dt);

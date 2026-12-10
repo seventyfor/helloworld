@@ -72,6 +72,14 @@ export function landingHalfAngle() {
   return doorHalfAngle(OUTER_RING_R) + 0.14;
 }
 
+/**
+ * Three.js CylinderGeometry uses x=sinθ, z=cosθ (θ=0 at +Z).
+ * Plan angles in this file use x=cos a, z=sin a (a=0 at +X).
+ */
+export function toCylinderTheta(planAngle) {
+  return Math.PI / 2 - planAngle;
+}
+
 export function normalizeAngle(a) {
   let x = a;
   while (x <= -Math.PI) x += Math.PI * 2;
@@ -127,14 +135,18 @@ function addRingWall({
   const doorA0 = doorCenter - half;
   const doorA1 = doorCenter + half;
   const lintel = y0 + DOOR_H;
-  const thetaStart = doorA1;
-  const thetaLength = Math.PI * 2 - (doorA1 - doorA0);
+  // Convert plan angles → CylinderGeometry θ so the cutout sits on the real door.
+  const cStart = toCylinderTheta(doorA0);
+  const cLength = Math.PI * 2 - half * 2;
 
   // Lower band with door opening.
-  root.add(makeTube(radius, y0, lintel, material, markSolid, SEG, thetaStart, thetaLength));
-  // Upper band: full ring above the door.
+  root.add(makeTube(radius, y0, lintel, material, markSolid, SEG, cStart, cLength));
+  // Upper band: full ring, UV seam aligned to the door center.
   if (y1 > lintel + 0.02) {
-    root.add(makeTube(radius, lintel, y1, material, markSolid, SEG));
+    root.add(makeTube(
+      radius, lintel, y1, material, markSolid, SEG,
+      toCylinderTheta(doorCenter), Math.PI * 2,
+    ));
   }
 
   const j0 = pointOn(cx, cz, radius, doorA0);
@@ -145,7 +157,7 @@ function addRingWall({
   wirePos.push(...circlePositions(cx, y1, cz, radius, SEG));
   wirePos.push(...circlePositions(cx, y0, cz, radius, SEG, doorA1, doorA0 + Math.PI * 2));
   for (let i = 0; i < 8; i += 1) {
-    const a = thetaStart + (thetaLength * (i + 0.5)) / 8;
+    const a = doorA1 + (cLength * (i + 0.5)) / 8;
     const p = pointOn(cx, cz, radius, a);
     pushLine(wirePos, p.x, y0, p.z, p.x, y1, p.z);
   }
@@ -227,7 +239,7 @@ function addDoorArch({ root, cx, cz, radius, y0, doorCenter, material, markSolid
     post.raycast = () => {};
     root.add(post);
   }
-  // Curved lintel band
+  // Curved lintel band (CylinderGeometry θ covers the door gap).
   const lintel = makeTube(
     (frameR0 + frameR1) / 2,
     y0 + DOOR_H,
@@ -235,7 +247,7 @@ function addDoorArch({ root, cx, cz, radius, y0, doorCenter, material, markSolid
     material,
     markSolid,
     16,
-    doorCenter - half - 0.04,
+    toCylinderTheta(doorCenter + half) - 0.04,
     half * 2 + 0.08,
   );
   root.add(lintel);
@@ -275,6 +287,20 @@ function makeRingDoor({
   leaf.position.set(chord / 2, (DOOR_H - 0.04) / 2, 0);
   markSolid(leaf);
   pivot.add(leaf);
+
+  // Floor labels on both faces of the leaf.
+  const stampW = Math.min(0.5, chord * 0.7);
+  const stampIn = makeDoorStamp(String(floorNo), stampW, stampW);
+  stampIn.position.set(chord / 2, DOOR_H * 0.62, 0.04);
+  markSolid(stampIn);
+  stampIn.raycast = () => {};
+  pivot.add(stampIn);
+  const stampOut = makeDoorStamp(String(floorNo), stampW, stampW);
+  stampOut.position.set(chord / 2, DOOR_H * 0.62, -0.04);
+  stampOut.rotation.y = Math.PI;
+  markSolid(stampOut);
+  stampOut.raycast = () => {};
+  pivot.add(stampOut);
 
   // Invisible pick volume (slightly thicker).
   const pick = new THREE.Mesh(
@@ -324,9 +350,8 @@ export function setTowerDoorOpen(door, open) {
 }
 
 /**
- * Spiral stair in the annulus between outer ring and tower shell.
- * Flat landing only at the outer door; both ends join the stair run.
- * Visual box steps; walk height snaps to each tread.
+ * Spiral stair: one continuous flat helix (no real risers).
+ * Step look comes from the material's stripe UVs. Landing only at the outer door.
  */
 function addSpiralStairs({
   root, cx, cz, wirePos, material, markSolid,
@@ -335,8 +360,7 @@ function addSpiralStairs({
   const r1 = TOWER_RADIUS - 0.06;
   const rMid = (r0 + r1) / 2;
   const landHalf = landingHalfAngle();
-  const treadDepth = r1 - r0;
-  const stepRise = TOWER_FLOOR_H / STEPS_PER_FLOOR;
+  const segs = 48;
 
   for (let f = 0; f < TOWER_FLOORS; f += 1) {
     const y0 = TOWER_BASE_Y + f * TOWER_FLOOR_H;
@@ -353,9 +377,6 @@ function addSpiralStairs({
     root.add(landing);
     wirePos.push(...circlePositions(cx, y0 + 0.03, cz, r0, 10, SOUTH - landHalf, SOUTH + landHalf));
     wirePos.push(...circlePositions(cx, y0 + 0.03, cz, r1, 10, SOUTH - landHalf, SOUTH + landHalf));
-    // Radial edges of the landing (join seams).
-    const east = pointOn(cx, cz, rMid, SOUTH + landHalf);
-    const west = pointOn(cx, cz, rMid, SOUTH - landHalf);
     const eastIn = pointOn(cx, cz, r0, SOUTH + landHalf);
     const eastOut = pointOn(cx, cz, r1, SOUTH + landHalf);
     const westIn = pointOn(cx, cz, r0, SOUTH - landHalf);
@@ -365,53 +386,45 @@ function addSpiralStairs({
 
     if (f === TOWER_FLOORS - 1) continue;
 
-    // Ascend CCW from east landing edge up to west landing edge of next floor.
+    // Continuous ramp: east landing edge → west edge of next landing.
     const aStart = SOUTH + landHalf;
     const aEnd = SOUTH - landHalf + Math.PI * 2;
     const span = aEnd - aStart;
-    for (let s = 0; s < STEPS_PER_FLOOR; s += 1) {
-      const t0 = s / STEPS_PER_FLOOR;
-      const t1 = (s + 1) / STEPS_PER_FLOOR;
-      const a0 = aStart + span * t0;
-      const a1 = aStart + span * t1;
-      const aMid = (a0 + a1) / 2;
-      const h = y0 + stepRise * (s + 1);
-      // Flat tread plate
-      const treadGeo = new THREE.RingGeometry(r0, r1, 4, 1, a0, a1 - a0);
-      treadGeo.rotateX(-Math.PI / 2);
-      const tread = new THREE.Mesh(treadGeo, material);
-      tread.position.set(cx, h, cz);
-      markSolid(tread);
-      tread.raycast = () => {};
-      root.add(tread);
-      // Vertical riser under the outer edge of this tread
-      const riserH = stepRise;
-      const riser = new THREE.Mesh(
-        new THREE.BoxGeometry(treadDepth * 0.92, riserH, 0.04),
-        material,
-      );
-      const rim = pointOn(cx, cz, rMid, a0);
-      riser.position.set(rim.x, h - riserH / 2, rim.z);
-      riser.rotation.y = -a0;
-      markSolid(riser);
-      riser.raycast = () => {};
-      root.add(riser);
-
-      const p0 = pointOn(cx, cz, rMid, a0);
-      const p1 = pointOn(cx, cz, rMid, a1);
-      pushLine(wirePos, p0.x, h, p0.z, p1.x, h, p1.z);
-      const inner = pointOn(cx, cz, r0, aMid);
-      const outer = pointOn(cx, cz, r1, aMid);
-      pushLine(wirePos, inner.x, h, inner.z, outer.x, h, outer.z);
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    for (let i = 0; i <= segs; i += 1) {
+      const t = i / segs;
+      const a = aStart + span * t;
+      const h = y0 + TOWER_FLOOR_H * t + 0.03;
+      const inner = pointOn(cx, cz, r0, a);
+      const outer = pointOn(cx, cz, r1, a);
+      positions.push(inner.x, h, inner.z, outer.x, h, outer.z);
+      // v runs through STEPS_PER_FLOOR stripes for a painted step look.
+      const v = t * STEPS_PER_FLOOR;
+      uvs.push(0, v, 1, v);
+      if (i < segs) {
+        const a0 = i * 2;
+        indices.push(a0, a0 + 1, a0 + 3, a0, a0 + 3, a0 + 2);
+      }
+      const mid = pointOn(cx, cz, rMid, a);
+      if (i > 0) {
+        const prevT = (i - 1) / segs;
+        const prevA = aStart + span * prevT;
+        const prevH = y0 + TOWER_FLOOR_H * prevT + 0.03;
+        const prevMid = pointOn(cx, cz, rMid, prevA);
+        pushLine(wirePos, prevMid.x, prevH, prevMid.z, mid.x, h, mid.z);
+      }
     }
-    // Explicit seam lines from landing corners into first/last tread
-    pushLine(wirePos, east.x, y0 + 0.03, east.z, east.x, y0 + stepRise, east.z);
-    const topWest = pointOn(cx, cz, rMid, aEnd);
-    pushLine(
-      wirePos,
-      topWest.x, y0 + TOWER_FLOOR_H, topWest.z,
-      west.x, y0 + TOWER_FLOOR_H + 0.03, west.z,
-    );
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const ramp = new THREE.Mesh(geo, material);
+    markSolid(ramp);
+    ramp.raycast = () => {};
+    root.add(ramp);
   }
 }
 
@@ -427,7 +440,7 @@ function crossesRadius(rFrom, rTo, ringR, pad = BODY_PAD) {
   return lo < ringR + pad && hi > ringR - pad && Math.abs(rFrom - ringR) > 1e-6;
 }
 
-function towerFloorNoAt(y) {
+export function towerFloorNoAt(y) {
   return Math.max(
     1,
     Math.min(TOWER_FLOORS, Math.floor((y - TOWER_BASE_Y + 0.35) / TOWER_FLOOR_H) + 1),
@@ -492,7 +505,7 @@ export function slideTower(x, z, dx, dz, doors = [], bodyR = BODY_PAD, walkY = T
 
 /**
  * Walkable support height at (x,z). Floors fill the disk inside the outer ring;
- * the stair annulus only has the outer-door landing + stepped spiral.
+ * the stair annulus only has the outer-door landing + a continuous helix ramp.
  */
 export function towerSupportY(x, z, preferY = 0) {
   const cx = TOWER_CENTER_X;
@@ -514,8 +527,7 @@ export function towerSupportY(x, z, preferY = 0) {
     return best;
   }
 
-  // Annulus between outer ring and shell: landing or stair tread.
-  // Prefer the band nearest preferY.
+  // Annulus: landing or continuous ramp.
   let band = Math.floor((preferY - TOWER_BASE_Y) / TOWER_FLOOR_H);
   band = Math.max(0, Math.min(TOWER_FLOORS - 1, band));
 
@@ -536,9 +548,7 @@ export function towerSupportY(x, z, preferY = 0) {
     if (u < 0) u += Math.PI * 2;
     if (u > span + 0.05) continue;
     u = Math.max(0, Math.min(span, u));
-    const t = u / span;
-    const step = Math.min(STEPS_PER_FLOOR - 1, Math.floor(t * STEPS_PER_FLOOR));
-    const y = y0 + ((step + 1) / STEPS_PER_FLOOR) * TOWER_FLOOR_H;
+    const y = y0 + (u / span) * TOWER_FLOOR_H;
     if (preferY <= y + 1.4 && preferY >= y0 - 0.4) return y;
   }
 
@@ -727,14 +737,8 @@ export function createTowerComplex({
     root.add(outerDoor.pivot);
     doors.push(outerDoor);
 
+    // Wire-mode floating label near the outer door (solid stamps ride on both door faces).
     const doorMid = pointOn(cx, cz, OUTER_RING_R, SOUTH);
-    const stamp = makeDoorStamp(String(floorNo), 0.55, 0.55);
-    stamp.position.set(doorMid.x, y0 + DOOR_H * 0.62, doorMid.z);
-    stamp.lookAt(doorMid.x, y0 + DOOR_H * 0.62, doorMid.z - 1);
-    markSolid(stamp);
-    stamp.raycast = () => {};
-    root.add(stamp);
-
     labelSpecs.push({
       text: String(floorNo),
       floor: floorNo,
