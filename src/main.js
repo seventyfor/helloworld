@@ -4228,7 +4228,10 @@ function applyFigureLook(group, look, showHair = true, floorOverride = null) {
       floorNo ? `${floorNo}层` : '',
     );
   }
-  group.scale.setScalar(look.cast === 'tower' ? TOWER_DOLL_SCALE : 1);
+  // Jailer matches tower 1–9 body/reminder scale.
+  group.scale.setScalar(
+    look.cast === 'tower' || look.cast === 'jailer' ? TOWER_DOLL_SCALE : 1,
+  );
   group.userData.dollId = look.id;
 }
 

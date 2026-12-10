@@ -100,6 +100,9 @@ test('jailer wears a grey police uniform and alone can open side gates', () => {
   assert.equal(jailer.hat, 'police');
   assert.equal(jailer.striped, false);
   assert.equal(jailer.outdoor, true);
+  assert.equal(jailer.bodyJin, 140);
+  assert.equal(jailer.bodyKg, 70);
+  assert.equal(jailer.cast, 'jailer');
   assert.equal(isOutdoorDoll('jailer'), true);
   assert.equal(canToggleSideGate('jailer'), true);
   assert.equal(canToggleSideGate('bolchi'), false);
