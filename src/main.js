@@ -3377,15 +3377,27 @@ function towerDefaultSpawn() {
 }
 
 function buildingDefaultSpawn() {
-  // Room 2-4 (Bolchi) — stand beside the sleep pod on floor 2.
-  const def = POD_DEFS.find((item) => item.room === '2-4') || POD_DEFS[0];
-  const side = -0.62;
+  // Scene entry default: Bolchi / 2-4.
+  return buildingDollSpawn(dollById('bolchi'));
+}
+
+/** Spawn beside the sleep pod in this building doll's own room. */
+function buildingDollSpawn(look) {
+  const room = look?.room || '2-4';
+  const def = POD_DEFS.find((item) => item.room === room) || POD_DEFS.find((item) => item.room === '2-4') || POD_DEFS[0];
+  const side = room === '2-2' || room === '2-1' ? 0.62 : -0.62;
   return {
     x: def.x + Math.sin(def.yaw) * side,
     y: FLOOR_H,
     z: def.z + Math.cos(def.yaw) * side,
     yaw: def.yaw,
+    room: def.room,
   };
+}
+
+function syncWalkPlaceToRoom(room) {
+  const el = document.getElementById('walkPlace');
+  if (el && room) el.value = room;
 }
 
 function applyDefaultSpawn(spawn) {
@@ -9387,10 +9399,11 @@ function switchDoll(id) {
     } else if (isOutdoorDoll(chosen.id)) {
       setStatus(`已选定 ${chosen.name}（${chosen.bodyJin} 斤）：小屋场景。平视出生在小屋门外`);
     } else if (nextExplore) {
+      syncWalkPlaceToRoom('2-1');
       setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。二层探索模式出生在 2-1`);
     } else {
-      syncWalkPlaceForScene('persp');
-      setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。平视出生在 2-4`);
+      syncWalkPlaceToRoom(chosen.room);
+      setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。平视出生在自己的房间 ${chosen.room}`);
     }
     return;
   }
@@ -9411,25 +9424,22 @@ function switchDoll(id) {
     return;
   }
   if (nextExplore) {
-    const def = POD_DEFS.find((item) => item.room === '2-1') || POD_DEFS[0];
-    const side = 0.62;
-    applyDefaultSpawn({
-      x: def.x + Math.sin(def.yaw) * side,
-      y: FLOOR_H,
-      z: def.z + Math.cos(def.yaw) * side,
-      yaw: def.yaw,
-    });
+    const spawn = buildingDollSpawn(dollById('andre')); // 2-1
+    applyDefaultSpawn(spawn);
+    syncWalkPlaceToRoom('2-1');
     walker.wakeUntil = performance.now() + 1400;
     setWalkerView('first');
     syncHealthBar();
     setStatus(`${chosen.name} 在 2-1 休眠仓醒来。二层探索模式：印章在 2-1`);
     return;
   }
-  applyDefaultSpawn(buildingDefaultSpawn());
+  const spawn = buildingDollSpawn(chosen);
+  applyDefaultSpawn(spawn);
+  syncWalkPlaceToRoom(chosen.room);
   walker.wakeUntil = performance.now() + 1400;
   setWalkerView('first');
   syncHealthBar();
-  setStatus(`${chosen.name} 已站在 2-4（初始位置）`);
+  setStatus(`${chosen.name} 在 ${chosen.room} 休眠仓旁醒来`);
 }
 
 function enterWalker() {
@@ -9439,8 +9449,8 @@ function enterWalker() {
     currentDoll = 'jailer';
   } else if (towerCast) {
     if (!isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) currentDoll = 'tower1';
-  } else {
-    // 三层建筑平视默认 Bolchi
+  } else if (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll) || !DOLLS.some((d) => d.id === currentDoll)) {
+    // Entering 三层建筑 from another cast → Bolchi; keep current building doll otherwise.
     currentDoll = 'bolchi';
   }
 
@@ -9465,11 +9475,11 @@ function enterWalker() {
   } else if (isFloor2Explore()) {
     spot = placeSpots().find((item) => item.value === '2-1');
   } else {
-    // Default building entry: room 2-4.
-    const walkPlaceEl = document.getElementById('walkPlace');
-    if (walkPlaceEl) walkPlaceEl.value = '2-4';
-    spawn = buildingDefaultSpawn();
-    spot = placeSpots().find((item) => item.value === '2-4');
+    // Building doll starts in their own room (Bolchi → 2-4 by default).
+    const look = dollById(currentDoll);
+    spawn = buildingDollSpawn(look);
+    syncWalkPlaceToRoom(look.room);
+    spot = placeSpots().find((item) => item.value === look.room);
   }
   if (!spawn && !spot) {
     setStatus('请选择一个房间或走廊标签');
