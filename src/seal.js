@@ -3,13 +3,13 @@ import { CORRIDORS } from './layout.js';
 /**
  * Seal mark lifecycle (building and tower share this; tower only adds pad alignment):
  * 1. Green brand → start recording reality into that mark's timeline.
- * 2. Red brand alone does nothing; trigger opens prep-in (then in / prep-out / reality).
- * 3. Trigger: red becomes the new green; old green vanishes; the live world keeps the
- *    old recording until 锚出. The new green starts a separate next* recording.
+ * 2. Red brand alone does nothing (any time); only trigger opens prep-in / later phases.
+ * 3. Trigger: red → new green; old green vanishes; live world keeps replaying reality
+ *    (including events after the trigger) until 锚出. New green starts next* recording.
  * 4. Erasing green voids its recording (and any leftover live world).
- * 5. The live world replays everything recorded after that brand began.
+ * 5. Live world replays everything recorded since that brand began, until destroyed.
  * 6–7. Anchor-world state is immutable / non-interactive.
- * 8. At most one green and one red exist at a time.
+ * 8. At most one green and one red; brand order between them does not matter.
  */
 
 const LENGTH = 20;
@@ -191,11 +191,15 @@ export function sealPhaseAction(id) {
 }
 
 /**
- * Which timeline receives a new reality event.
- * After trigger, nextBrandAt owns recording; the live world stays frozen.
+ * Which timeline(s) receive a new reality event.
+ * - events: green brand before any live world
+ * - live: active replay world (keeps receiving until 锚出, even past trigger)
+ * - next: new green created at trigger (next return's recording)
  */
-export function sealRecordLane(state) {
-  if (state?.nextBrandAt) return 'next';
-  if (state?.branded) return 'events';
-  return null;
+export function sealRecordLanes(state) {
+  const lanes = [];
+  if (state?.live) lanes.push('live');
+  if (state?.nextBrandAt) lanes.push('next');
+  else if (state?.branded && !state?.live) lanes.push('events');
+  return lanes;
 }

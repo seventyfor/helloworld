@@ -12,7 +12,7 @@ import {
   reduceSealState,
   replayBodiesSolid,
   replayLocalT,
-  sealRecordLane,
+  sealRecordLanes,
 } from './seal.js';
 
 test('a set clock accepts hours and minutes, and seconds default to zero', () => {
@@ -194,9 +194,12 @@ test('seal phases only move forward', () => {
   assert.equal(nextSealPhase('reality'), null);
 });
 
-test('after trigger, new reality events go to the next brand — not the live world', () => {
-  assert.equal(sealRecordLane({ branded: true, nextBrandAt: 0 }), 'events');
-  assert.equal(sealRecordLane({ branded: true, nextBrandAt: 100, live: {} }), 'next');
-  assert.equal(sealRecordLane({ branded: false, nextBrandAt: 0 }), null);
-  assert.equal(sealRecordLane({ branded: false, nextBrandAt: 50 }), 'next');
+test('until 锚出, live keeps receiving reality events; next brand records in parallel', () => {
+  assert.deepEqual(sealRecordLanes({ branded: true, nextBrandAt: 0 }), ['events']);
+  assert.deepEqual(
+    sealRecordLanes({ branded: true, nextBrandAt: 100, live: { brandAt: 1, events: [] } }),
+    ['live', 'next'],
+  );
+  assert.deepEqual(sealRecordLanes({ branded: false, nextBrandAt: 0 }), []);
+  assert.deepEqual(sealRecordLanes({ branded: false, nextBrandAt: 50 }), ['next']);
 });

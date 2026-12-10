@@ -31,7 +31,7 @@ import { TEX_SIZE, texturePixels } from './textures.js';
 import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
   CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
-  sealPhaseAction, sealPhaseLabel, sealRecordLane,
+  sealPhaseAction, sealPhaseLabel, sealRecordLanes,
 } from './seal.js';
 import {
   BODY_KG,   DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
@@ -3854,20 +3854,22 @@ function healthPercentLabel(vitals = vitalsOf()) {
 }
 
 /**
- * Record a reality-world change into the active brand timeline.
- * After a return trigger, seal.live is a frozen past world — never append to it.
- * New reality events belong only to the current green mark (next* or events).
+ * Record a reality-world change.
+ * Until 锚出, the live replay world keeps receiving every new reality event
+ * (even after the return trigger). The current green mark also records into
+ * next* / events for the next cycle.
  */
 function recordSeal(event) {
   if (applyingReplay) return;
   const now = sealNowSeconds();
-  const lane = sealRecordLane(seal);
-  if (lane === 'next') {
-    if (!seal.nextEvents || !seal.nextBrandAt) return;
-    seal.nextEvents.push({ t: now - seal.nextBrandAt, ...event });
-  } else if (lane === 'events') {
-    if (!seal.events || !seal.brandAt) return;
-    seal.events.push({ t: now - seal.brandAt, ...event });
+  const push = (list, brandAt) => {
+    if (!list || !brandAt) return;
+    list.push({ t: now - brandAt, ...event });
+  };
+  for (const lane of sealRecordLanes(seal)) {
+    if (lane === 'live') push(seal.live.events, seal.live.brandAt);
+    else if (lane === 'next') push(seal.nextEvents, seal.nextBrandAt);
+    else if (lane === 'events') push(seal.events, seal.brandAt);
   }
 }
 
@@ -4673,9 +4675,9 @@ function openSealChoices({ towerPad = false } = {}) {
   seal.menuOpen = true;
   syncTowerSealDirRow();
   if (towerPad && towerSeal.focus) {
-    setSealNotice('选朝向后：绿＝锚定并开始记录；红＝回归（仅烙下，触发才进锚入准备）', false);
+    setSealNotice('选朝向后：绿＝锚定并开始记录；红＝随时可烙（触发才进锚入准备）', false);
   } else {
-    setSealNotice('绿：烙锚定并开始记录；灰：擦绿印并作废记录；红：烙回归（触发才进锚入准备）', false);
+    setSealNotice('绿：开始记录；红：随时可烙（触发才进锚入准备）；灰：擦绿印并作废记录', false);
   }
 }
 
@@ -4700,16 +4702,12 @@ function stampAnchorMark() {
     return;
   }
   const towerPad = isTowerCastActive() ? towerSeal.focus : null;
-  // Rule 8: only one green and one red at a time — finish/clear red before rebranding green.
-  if (seal.returnMarked) {
-    setSealNotice('已有回归印记时请先处理回归，不能改烙锚定', true);
-    return;
-  }
+  // While a live world is up, the green from trigger→next* is the active recorder.
   if (seal.phase || seal.live) {
     setSealNotice('锚定世界还在时不能改烙新的锚定印记', true);
     return;
   }
-  // Replacing green voids the previous brand's recording and starts a new one.
+  // Green/red order free; replacing green starts a new recording (still at most one green).
   if (seal.branded) {
     paintArrow(alignDoor(reality), 'gray');
     clearTowerPadBrand('green');
@@ -4727,6 +4725,7 @@ function stampAnchorMark() {
   seal.nextSnapshot = null;
   seal.nextBrandAt = 0;
   seal.nextEvents = [];
+  seal.returnBind = null;
   seal.lastSample = {
     when: seal.brandAt,
     x: walker?.pos.x ?? 0,
@@ -4749,15 +4748,14 @@ function eraseAnchorMark() {
     setSealNotice('场上没有锚定印记可擦', true);
     return;
   }
-  if (seal.returnMarked) {
-    setSealNotice('已有回归印记时不能擦除锚定印记', true);
+  if (seal.phase || seal.live) {
+    setSealNotice('锚定世界还在时请先锚出回到现实，再擦除锚定印记', true);
     return;
   }
-  // Rule 4: erasing the green mark voids its recording and any live world still up.
+  // Erasing green voids its recording. Red may stay (stamp order free); bind cleared.
   destroySealLiveWorld();
   paintArrow(alignDoor(reality), 'gray');
   clearTowerPadBrand('green');
-  clearTowerPadBrand('red');
   seal.branded = false;
   seal.brandAt = 0;
   seal.snapshot = null;
@@ -4766,7 +4764,6 @@ function eraseAnchorMark() {
   seal.nextBrandAt = 0;
   seal.nextEvents = [];
   seal.returnBind = null;
-  seal.returnMarked = false;
   seal.boundIds = [];
   seal.boundEntries = [];
   seal.lastSample = null;
@@ -4774,7 +4771,9 @@ function eraseAnchorMark() {
   refreshEnterButton();
   refreshStateButtons();
   updateSealHud();
-  setSealNotice('已擦除锚定印记，其记录的锚定世界已作废。重新烙绿印后才会再开始记录', false);
+  setSealNotice(seal.returnMarked
+    ? '已擦除锚定印记与记录。红印仍在，但要先再烙绿印并记录后才能触发'
+    : '已擦除锚定印记，其记录已作废。重新烙绿印后才会再开始记录', false);
   setStatus('锚定印记已擦除，记录已清空');
 }
 
@@ -4783,18 +4782,9 @@ function stampReturnMark() {
     setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
-  if (!seal.branded) {
-    setSealNotice('要先有一个锚定印记，才能烙回归印记', true);
-    return;
-  }
-  // Rule 2: stamping red only binds — it does not open a world. Allowed even while
-  // an older live world is still up; the bind targets the current green's recording.
-  const bound = seal.nextBrandAt
-    ? { snapshot: seal.nextSnapshot, brandAt: seal.nextBrandAt, events: seal.nextEvents }
-    : { snapshot: seal.snapshot, brandAt: seal.brandAt, events: seal.events };
-  seal.returnBind = bound;
+  // Red may be stamped in any order relative to green — stamping itself has no world effect.
+  // Binding is resolved at trigger time from whatever green recording is active then.
   const towerPad = isTowerCastActive() ? towerSeal.focus : null;
-  // Rule 8: replacing red keeps a single return mark.
   if (seal.returnMarked) {
     const door = alignDoor(reality);
     if (door?.seal === 'red') paintArrow(door, 'gray');
@@ -4806,16 +4796,26 @@ function stampReturnMark() {
     clearTowerPadBrand('red');
     const door = alignDoor(reality);
     paintArrow(door, 'red');
-    if (door) recordSeal({ type: 'seal', id: door.id, seal: 'red' });
+    if (door && seal.branded) recordSeal({ type: 'seal', id: door.id, seal: 'red' });
   }
   seal.returnMarked = true;
+  seal.returnBind = null;
   const dirLabel = ({ north: '北', east: '东', south: '南', west: '西' })[towerSeal.brandDir] || '';
   const note = towerPad
-    ? `已在高塔 ${towerPad.floor} 层烙下红色回归印记（朝${dirLabel}）。尚未触发，世界不变`
-    : (seal.phase || seal.live
-      ? '已烙回归印记（尚未触发）。它绑定的是当前绿印正在记的新世界，与眼前重演的旧世界无关'
-      : '已烙下红色回归印记。尚未触发；触发后才进入锚入准备期');
+    ? `已在高塔 ${towerPad.floor} 层烙下红色回归印记（朝${dirLabel}）。烙下无效果，触发后才进锚入准备期`
+    : '已烙下红色回归印记。烙下本身无效果；触发后才进入锚入准备期';
   setSealNotice(note, false);
+}
+
+/** Active green mark recording used when a return is triggered. */
+function currentSealBind() {
+  if (seal.nextBrandAt && seal.nextSnapshot) {
+    return { snapshot: seal.nextSnapshot, brandAt: seal.nextBrandAt, events: seal.nextEvents || [] };
+  }
+  if (seal.branded && seal.snapshot && seal.brandAt) {
+    return { snapshot: seal.snapshot, brandAt: seal.brandAt, events: seal.events || [] };
+  }
+  return null;
 }
 
 function offerItemBinding() {
@@ -4823,8 +4823,12 @@ function offerItemBinding() {
     setSealNotice('先把印章放进背包', true);
     return;
   }
-  if (!seal.returnMarked || !seal.returnBind) {
+  if (!seal.returnMarked) {
     setSealNotice('还没有回归印记', true);
+    return;
+  }
+  if (!currentSealBind()) {
+    setSealNotice('要先烙下锚定印记并开始记录，才能触发回归', true);
     return;
   }
   if (seal.phase || seal.live) {
@@ -4890,7 +4894,7 @@ function triggerReturnMark() {
     setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
-  if (!seal.returnMarked || !seal.returnBind) {
+  if (!seal.returnMarked) {
     setSealNotice('还没有回归印记', true);
     return;
   }
@@ -4898,9 +4902,15 @@ function triggerReturnMark() {
     setSealNotice('当前锚定世界还在，要锚出回到现实后才能再触发回归', true);
     return;
   }
+  // Bind at trigger time from the current green recording (red stamp itself stored nothing).
+  const bind = currentSealBind();
+  if (!bind) {
+    setSealNotice('要先烙下锚定印记并开始记录，才能触发回归', true);
+    return;
+  }
   const now = sealNowSeconds();
-  const bind = seal.returnBind;
-  // Freeze the bound recording as the live replay world (do not keep writing into it).
+  // Copy events so clearing nextEvents below does not wipe the live timeline.
+  // Live keeps receiving new reality events via recordSeal until 锚出.
   seal.live = {
     snapshot: bind.snapshot,
     brandAt: bind.brandAt,
@@ -4908,6 +4918,7 @@ function triggerReturnMark() {
     triggerAt: now,
   };
   seal.triggerAt = now;
+  seal.returnBind = null;
   makeAnchor('seal');
   // Tower-only difference vs the three-storey building: overlap by green+red pads.
   const usedTowerSeals = !!(towerSeal.greenId && towerSeal.redId);
@@ -4917,9 +4928,8 @@ function triggerReturnMark() {
   }
   seal.phase = 'prep-in';
   seal.returnMarked = false;
-  seal.returnBind = null;
   seal.branded = true;
-  // Rule 3: red becomes the new green; old green disappears. Live world stays until 锚出.
+  // Red becomes the new green; old green disappears. Live world stays until 锚出.
   if (towerSeal.redId) {
     const redPad = findTowerPad(towerSeal.redId);
     const keepDir = towerSeal.redDir || redPad?.dir || 'north';
@@ -4933,7 +4943,7 @@ function triggerReturnMark() {
     const door = alignDoor(reality);
     paintArrow(door, 'green');
   }
-  // New green mark starts a fresh recording for the *next* return (unrelated to seal.live).
+  // New green also starts next* recording for the following return cycle.
   seal.nextSnapshot = captureSealSnapshot();
   seal.nextBrandAt = now;
   seal.nextEvents = [];
@@ -4947,8 +4957,8 @@ function triggerReturnMark() {
   refreshStateButtons();
   updateSealHud();
   setStatus(usedTowerSeals
-    ? '回归已触发：进入锚入准备期；红印已成新绿印并开始记下一世界。高塔已按旧绿/红印重合'
-    : '回归已触发：进入锚入准备期。眼前锚定世界属旧印记；红印已成新绿印，开始记录下一世界');
+    ? '回归已触发：进入锚入准备期；旧世界继续重演至锚出。红印已成新绿印。高塔已按绿/红印重合'
+    : '回归已触发：进入锚入准备期。旧世界继续重演至锚出；红印已成新绿印，另记下一世界');
 }
 
 function advanceSealPhase() {
@@ -8159,29 +8169,30 @@ function updateSealHud() {
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
   if (stampAnchorBtn) {
-    // One green at a time; cannot replace while red exists or a live world is up.
-    stampAnchorBtn.disabled = !!(seal.phase || seal.live || seal.returnMarked);
+    // Green anytime except during a live world; replacing keeps a single green.
+    stampAnchorBtn.disabled = !!(seal.phase || seal.live);
   }
   if (eraseAnchorBtn) {
-    eraseAnchorBtn.disabled = !seal.branded || !!seal.returnMarked || !!(seal.phase || seal.live);
+    eraseAnchorBtn.disabled = !seal.branded || !!(seal.phase || seal.live);
   }
-  // Rule 2: red may be stamped anytime there is a green; trigger waits for 锚出.
-  if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded;
-  if (triggerBtn) triggerBtn.disabled = !seal.returnMarked || !!(seal.phase || seal.live);
+  // Red anytime (order free); trigger needs red + a green recording, and no live world.
+  if (stampReturnBtn) stampReturnBtn.disabled = false;
+  if (triggerBtn) {
+    triggerBtn.disabled = !seal.returnMarked || !currentSealBind() || !!(seal.phase || seal.live);
+  }
   syncTowerSealDirRow();
   const hint = document.getElementById('sealHint');
   if (hint) {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
-    let text = '绿：烙锚定并开始记录；红：只烙回归（触发才进锚入准备）；灰：擦绿印并作废其记录。';
+    let text = '绿：烙锚定并开始记录；红：随时可烙（本身无效果）；触发回归才进锚入准备；灰：擦绿印并作废记录。';
     if (noticed) text = seal.notice;
-    else if (seal.phase === 'prep-in') text = '锚入准备期：锚定世界重演过去，只是影像，不可交互、不可改变。';
-    else if (seal.phase === 'in') text = '锚入期：重演中的刚体会推开人偶；锚定世界仍不可改。可烙下一枚红印，但不能触发。';
-    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实；人偶仍在锚定世界。回到现实才会删除这个旧锚定世界。';
-    else if (seal.returnMarked && (seal.phase || seal.live)) text = '回归印记已烙下（未触发）。它绑定当前绿印正在记的新世界，与眼前重演的旧世界无关。';
-    else if (seal.returnMarked && seal.nextBrandAt) text = '回归印记已烙下。它绑定当前绿印记下的世界；触发后才进入锚入准备期。';
-    else if (seal.returnMarked) text = '回归印记已烙下，尚未触发。触发后才进入锚入准备期。';
-    else if (seal.branded && seal.nextBrandAt && !(seal.phase || seal.live)) text = '已锚出：旧世界已删。当前绿印是新锚定，正在记录；可烙回归，或灰色擦除印记。';
-    else if (seal.branded) text = '锚定印记已开始记录现实。可烙回归，或用灰色擦除（作废记录）。';
+    else if (seal.phase === 'prep-in') text = '锚入准备期：锚定世界持续重演现实（含触发之后），影像不可交互。';
+    else if (seal.phase === 'in') text = '锚入期：继续重演现实至锚出；锚定世界不可改。可再烙红印，但不能触发。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实；人偶仍在锚定世界。回到现实才会销毁这个锚定世界。';
+    else if (seal.returnMarked && !seal.branded) text = '已有红印。先烙绿印开始记录，再触发回归。';
+    else if (seal.returnMarked) text = '回归印记已烙下（尚未触发）。触发后才进入锚入准备期。';
+    else if (seal.branded && seal.nextBrandAt && !(seal.phase || seal.live)) text = '已锚出：旧世界已删。当前绿印正在记录；可烙/触发回归，或灰色擦除印记。';
+    else if (seal.branded) text = '锚定印记已开始记录现实。可随时烙回归，或用灰色擦除（作废记录）。';
     if (hint.textContent !== text) hint.textContent = text;
     hint.classList.toggle('is-warn', !!(noticed && seal.noticeWarn));
   }
