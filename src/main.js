@@ -3421,6 +3421,10 @@ function defaultDollForView(name) {
 }
 
 function dollFitsView(dollId, name) {
+  // Require an explicit id — dollById(undefined) falls back to André.
+  if (!dollId) return false;
+  const known = DOLLS.concat(TOWER_DOLLS, OUTDOOR_DOLLS).some((d) => d.id === dollId);
+  if (!known) return false;
   const look = dollById(dollId);
   if (!look) return false;
   if (name === 'hut') return isOutdoorDoll(dollId);
@@ -3454,9 +3458,10 @@ function setView(name, { doll, quiet = false } = {}) {
     btn.classList.toggle('active', btn.dataset.view === next);
   });
 
+  // View → doll: 三层建筑 Bolchi / 高塔 1号 / 小屋 新狱卒
+  // Only keep an explicit doll override when it belongs to this scene.
   const chosen = dollFitsView(doll, next) ? doll : defaultDollForView(next);
 
-  // View → doll: 三层建筑 Bolchi / 高塔 1号 / 小屋 新狱卒（可被 doll 覆盖）
   if (next === 'hut') {
     setOutdoorExplore(true, { syncView: false });
     currentDoll = chosen;
@@ -3484,19 +3489,20 @@ function setView(name, { doll, quiet = false } = {}) {
     return;
   }
 
-  // 三层建筑及其方位/俯视
+  // 三层建筑及其方位/俯视：默认 Bolchi（在 2-4）
   if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
-  currentDoll = chosen;
+  // Scene buttons (no doll override) always land on Bolchi.
+  currentDoll = dollFitsView(doll, next) ? doll : 'bolchi';
   applyWalkerOutfit();
   refreshCharMenu();
   syncTowerSealPadVisibility();
   syncWalkPlaceForScene(next);
   if (wasTower && !walker) moveSealToHome();
   if (walker) applyDefaultSpawn(buildingDefaultSpawn());
-  if (!quiet && next === 'persp') {
-    setStatus(chosen === 'bolchi'
-      ? '三层建筑视角：平视出生在 2-4，默认「Bolchi」'
-      : `三层建筑视角：已切换到「${dollById(chosen).name}」，平视出生在 2-4`);
+  if (!quiet && (next === 'persp' || currentDoll === 'bolchi')) {
+    setStatus(currentDoll === 'bolchi'
+      ? '三层建筑视角：人偶「Bolchi」，平视出生在 2-4'
+      : `三层建筑视角：已切换到「${dollById(currentDoll).name}」，平视出生在 2-4`);
   }
 }
 
@@ -9432,8 +9438,9 @@ function enterWalker() {
   if (outdoorCast) {
     currentDoll = 'jailer';
   } else if (towerCast) {
-    if (!isTowerDoll(currentDoll)) currentDoll = 'tower1';
-  } else if (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) {
+    if (!isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) currentDoll = 'tower1';
+  } else {
+    // 三层建筑平视默认 Bolchi
     currentDoll = 'bolchi';
   }
 
