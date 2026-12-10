@@ -1,5 +1,17 @@
 import { CORRIDORS } from './layout.js';
 
+/**
+ * Seal mark lifecycle (building and tower share this; tower only adds pad alignment):
+ * 1. Green brand → start recording reality into that mark's timeline.
+ * 2. Red brand alone does nothing; trigger opens prep-in (then in / prep-out / reality).
+ * 3. Trigger: red becomes the new green; old green vanishes; the live world keeps the
+ *    old recording until 锚出. The new green starts a separate next* recording.
+ * 4. Erasing green voids its recording (and any leftover live world).
+ * 5. The live world replays everything recorded after that brand began.
+ * 6–7. Anchor-world state is immutable / non-interactive.
+ * 8. At most one green and one red exist at a time.
+ */
+
 const LENGTH = 20;
 const corridorII = CORRIDORS.find((part) => part.id === 'II');
 
@@ -176,4 +188,14 @@ export function sealPhaseAction(id) {
   if (id === 'in') return '进入锚出准备期';
   if (id === 'prep-out') return '回到现实';
   return '';
+}
+
+/**
+ * Which timeline receives a new reality event.
+ * After trigger, nextBrandAt owns recording; the live world stays frozen.
+ */
+export function sealRecordLane(state) {
+  if (state?.nextBrandAt) return 'next';
+  if (state?.branded) return 'events';
+  return null;
 }
