@@ -1311,10 +1311,16 @@ const CORRIDOR_LIGHT_ON = 2.55;
 const CORRIDOR_LIGHT_DISTANCE = 13;
 
 function addExploreRoomFill(group, roomFills, xLayout, z, floorY) {
-  const light = new THREE.PointLight(0xd8e6f4, 1.25, 3.7, 2.25);
-  // Keep the fill deep in the room so the hall stays black when corridor lights are off.
-  light.position.set(mx(xLayout), floorY + 2.15, z);
-  light.castShadow = false;
+  // Soft room night light: bright enough to read labels/objects, shadowed so the
+  // hall and 2-5 stay black when corridor lamps are off.
+  const light = new THREE.PointLight(0xe4eef8, 2.15, 5.8, 1.65);
+  light.position.set(mx(xLayout), floorY + 2.35, z);
+  light.castShadow = true;
+  light.shadow.mapSize.set(256, 256);
+  light.shadow.bias = -0.012;
+  light.shadow.normalBias = 0.03;
+  light.shadow.camera.near = 0.1;
+  light.shadow.camera.far = 5.8;
   group.add(light);
   roomFills.push(light);
 }
@@ -1327,7 +1333,7 @@ function createExploreRig(building) {
   // Soft fill for every floor-2 room except 2-5 (stays dark until hall light spills in).
   for (const room of ROOMS) {
     if (room.room === 5) continue;
-    const z = room.side === 'south' ? room.z0 + 1.15 : room.z1 - 1.15;
+    const z = (room.z0 + room.z1) / 2;
     if (room.room === 2) {
       addExploreRoomFill(group, roomFills, 7.5, z, floorY);
       addExploreRoomFill(group, roomFills, 12.5, z, floorY);
@@ -1412,6 +1418,7 @@ function syncExploreCeilingEmissive(explore = isFloor2Explore()) {
     if (!pack) continue;
     const hallOn = explore && exploreLightState.corridorOn;
     if (pack.ceiling?.emissiveIntensity != null) {
+      // Shared with 2-5, so keep off in explore; room fills provide the night light instead.
       pack.ceiling.emissiveIntensity = explore ? 0 : 0.28;
     }
     if (pack.corridorCeiling?.emissiveIntensity != null) {
