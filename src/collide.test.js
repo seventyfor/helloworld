@@ -140,3 +140,21 @@ test('closed side gates block the east/west openings; open gates allow transit',
   }
   assert.ok(x > 0.5, `expected to walk in through the open east gate, still at x=${x}`);
 });
+
+test('open side gates allow indoor slide to exit past the building AABB', () => {
+  const opts = { sideGates: { west: true, east: true }, allowSideExit: true };
+  let x = 19.5;
+  let z = SIDE_GATE_Z;
+  for (let i = 0; i < 20; i += 1) {
+    const next = slide(x, z, 0.2, 0, 0, [], opts);
+    x = next.x;
+    z = next.z;
+  }
+  assert.ok(x > 20, `expected to walk out the open west gate, still at x=${x}`);
+  // Closed gates still clamp inside.
+  const stuck = slide(19.5, SIDE_GATE_Z, 0.5, 0, 0, [], {
+    sideGates: { west: false, east: false },
+    allowSideExit: true,
+  });
+  assert.ok(stuck.x < 20, `closed west gate should not exit, got x=${stuck.x}`);
+});

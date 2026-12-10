@@ -197,10 +197,17 @@ function slideAgainst(x, z, dx, dz, segs, radius, options = {}) {
   }
   if (options.noClamp) return { x: nx, z: nz };
   const margin = radius + 0.04;
-  return {
-    x: Math.min(BUILD_L - margin, Math.max(margin, nx)),
-    z: Math.min(BUILD_W - margin, Math.max(margin, nz)),
-  };
+  let outX = Math.min(BUILD_L - margin, Math.max(margin, nx));
+  let outZ = Math.min(BUILD_W - margin, Math.max(margin, nz));
+  // Open E/W ground-floor gates: allow X past the building AABB in the gate band.
+  if (options.allowSideExit && options.sideGates) {
+    const g0 = SIDE_GATE_Z - SIDE_GATE_W / 2 + margin;
+    const g1 = SIDE_GATE_Z + SIDE_GATE_W / 2 - margin;
+    const inBand = (outZ >= g0 && outZ <= g1) || (z >= g0 && z <= g1);
+    if (inBand && options.sideGates.east && nx < margin) outX = nx;
+    if (inBand && options.sideGates.west && nx > BUILD_L - margin) outX = nx;
+  }
+  return { x: outX, z: outZ };
 }
 
 export function slide(x, z, dx, dz, floor, doors, options = {}) {

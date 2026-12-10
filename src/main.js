@@ -9050,7 +9050,9 @@ function nearTowerOuterDoorInside() {
  * While mounted, W/↑ climbs up and S/↓ climbs down.
  */
 function tryRopeLadderPass() {
-  if (!walker || !(isOutdoorExploreActive() || isOutdoorDoll(currentDoll))) return false;
+  if (!walker || !(isOutdoorExploreActive() || isOutdoorDoll(currentDoll) || isTowerDoll(currentDoll))) {
+    return false;
+  }
   if (!nearRopeLadder(walker.pos.x, walker.pos.z, walker.pos.y)) return false;
   const path = ropeLadderPath();
   if (walker.ladderLock) {
@@ -10246,20 +10248,43 @@ function stepWalker(dt) {
   const immobile = playerImmobile();
   const outdoorNow = isOutdoorExploreActive();
   const onLadder = !!(walker?.ladderLock);
-  const inWellShaft = !!(outdoorNow && walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
-  const onBridgeDeck = !!(outdoorNow && walker && pointOnDrawbridge(
+  // Bridge / well-floor are outdoor locomotion even for 1–9 (after west-gate exit).
+  const inWellShaft = !!(walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
+  const onBridgeDeck = !!(walker && pointOnDrawbridge(
     walker.pos.x, walker.pos.z, BODY_R, walker.pos.y,
   ));
-  // Outdoor jailer on the bridge / in the well must NOT flip into tower physics
+  const onWellFloor = !!(
+    walker
+    && inWellShaft
+    && walker.pos.y < -1.0
+    && !pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+  );
+  const outsideBuilding = !!(walker && (
+    walker.pos.x < 0 || walker.pos.x > BUILD_L
+    || walker.pos.z < 0 || walker.pos.z > BUILD_W
+  ));
+  // Tower dolls on bridge / well floor / dirt (after west-gate exit) use yard physics.
+  const towerOnOutdoorPad = !!(
+    isTowerDoll(currentDoll)
+    && walker
+    && !onLadder
+    && !walker.stairLock
+    && walker.pos.y > -0.5
+    && !pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+  );
+  const yardMove = outdoorNow || onBridgeDeck || onWellFloor || towerOnOutdoorPad
+    || (outsideBuilding && !isTowerDoll(currentDoll) && !onLadder);
+  // Outdoor / bridge / well-annulus must NOT flip into tower physics
   // (pointInTower's pad would otherwise swallow the bridge's east end).
   const inTower = isTowerDoll(currentDoll)
     && !onLadder
     && !onBridgeDeck
-    && !(outdoorNow && inWellShaft && !walker?.stairLock)
+    && !onWellFloor
+    && !towerOnOutdoorPad
     && (
-      !outdoorNow
+      !yardMove
       || !!walker?.stairLock
-      || (pointInTower(walker.pos.x, walker.pos.z, walker.pos.y) && !pointInWell(walker.pos.x, walker.pos.z, BODY_R))
+      || (pointInTower(walker.pos.x, walker.pos.z, walker.pos.y) && !inWellShaft)
     );
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
@@ -10324,7 +10349,7 @@ function stepWalker(dt) {
         p.x = moved.x;
         p.z = moved.z;
       }
-    } else if (outdoorNow) {
+    } else if (yardMove) {
       let nx = p.x + dx;
       let nz = p.z + dz;
       const onDeck = pointOnDrawbridge(p.x, p.z, BODY_R, p.y);
@@ -10366,7 +10391,7 @@ function stepWalker(dt) {
         );
         nx = hutMoved.x;
         nz = hutMoved.z;
-        // Three-storey shell + room doors; open E/W gates let the jailer in/out.
+        // Three-storey shell + room doors; open E/W gates let dolls in/out.
         if (realMode) {
           const build = walker.building?.doors ? walker.building : reality;
           const segs = blockersForFloor(0, build?.doors || [], {
@@ -10381,6 +10406,7 @@ function stepWalker(dt) {
       p.z = nz;
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
+      const gates = sideGateOpenState(walker.building || reality);
       let moved;
       if (nuke.shellCarried) {
         moved = slideRadius(p.x, p.z, dx, dz, floor, walker.building.doors, BODY_R, NUKE_MIN_OPENING);
@@ -10393,7 +10419,10 @@ function stepWalker(dt) {
           }
         }
       } else {
-        moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors);
+        moved = slide(p.x, p.z, dx, dz, floor, walker.building.doors, {
+          sideGates: gates,
+          allowSideExit: true,
+        });
       }
       p.x = moved.x;
       p.z = moved.z;
@@ -10410,11 +10439,12 @@ function stepWalker(dt) {
   } else if (inTower) {
     feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 12, hatchOpen);
     syncTowerBackFloorTag();
-  } else if (outdoorNow) {
+  } else if (yardMove) {
     if (pointOnDrawbridge(feet.x, feet.z, BODY_R, feet.y)) {
       // Stand on top of the planks so legs are not buried in the deck.
       feet.y = drawbridgeWalkBounds(BODY_R).deckY;
-    } else if (pointInWell(feet.x, feet.z, BODY_R * 0.35)) {
+    } else if (pointInWell(feet.x, feet.z, BODY_R * 0.35)
+      && !pointInTower(feet.x, feet.z, feet.y)) {
       // Well shaft has a solid floor at the bottom — never snap up onto the bridge.
       const fall = feet.y - 16 * dt;
       feet.y = Math.max(TOWER_BASE_Y, fall);

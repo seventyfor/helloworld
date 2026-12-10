@@ -58,7 +58,7 @@ export function drawbridgeStandNearGate() {
   const bounds = drawbridgeWalkBounds(0.2);
   return {
     x: bounds.minX + 0.35,
-    y: 0,
+    y: bounds.deckY,
     z: bounds.z,
     yaw: Math.PI / 2,
   };
@@ -68,7 +68,7 @@ export function drawbridgeStandNearRim() {
   const bounds = drawbridgeWalkBounds(0.2);
   return {
     x: bounds.maxX - 0.25,
-    y: 0,
+    y: bounds.deckY,
     z: bounds.z,
     yaw: -Math.PI / 2,
   };
