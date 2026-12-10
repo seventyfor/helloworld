@@ -82,20 +82,26 @@ export function drawbridgeWalkBounds(bodyR = 0.2) {
   const towerFace = TOWER_CENTER_X + TOWER_RADIUS;
   const rim = WELL_WEST_X;
   return {
-    minX: towerFace + Math.max(0.08, bodyR * 0.35),
+    // Keep a full body radius outside the tower shell so outdoor mode
+    // never flips into pointInTower / dropTowardTower.
+    minX: towerFace + bodyR + 0.22,
     maxX: rim - 0.04,
     z: TOWER_CENTER_Z,
     halfW: 0.62,
+    deckY: 0.18,
   };
 }
 
-export function pointOnDrawbridge(x, z, bodyR = 0.2) {
+/** True only when standing on the deck near ground level (not down in the well). */
+export function pointOnDrawbridge(x, z, bodyR = 0.2, y = 0) {
+  if (Number.isFinite(y) && y < -1.0) return false;
   const b = drawbridgeWalkBounds(bodyR);
   return x >= b.minX - 0.02 && x <= b.maxX + 0.02 && Math.abs(z - b.z) <= b.halfW + 0.04;
 }
 
 /** Standing on west dirt just off the rim (left the bridge). */
-export function pointAtDrawbridgeExit(x, z) {
+export function pointAtDrawbridgeExit(x, z, y = 0) {
+  if (Number.isFinite(y) && y < -1.0) return false;
   return x >= WELL_WEST_X - 0.02 && Math.abs(z - TOWER_CENTER_Z) <= 1.4;
 }
 
@@ -114,7 +120,7 @@ export function nearRopeLadder(x, z, y, radius = 1.25) {
   return y >= path.yBottom - 0.5 && y <= path.yTop + 0.7;
 }
 
-export function climbRopeLadder(y, dy, speed = 1.6) {
+export function climbRopeLadder(y, dy, speed = 4.8) {
   const path = ropeLadderPath();
   const next = Math.max(path.yBottom, Math.min(path.yTop, y + dy * speed));
   return {
@@ -198,9 +204,9 @@ export function createDrawbridge({ markSolid, markVisual } = {}) {
   markSolid?.(ledge);
   group.add(ledge);
 
-  // Continuous under-beam, flush end-to-end.
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.16, deckW + 0.08), darkWood);
-  beam.position.set(midX, 0.04, midZ);
+  // Continuous under-beam, flush end-to-end (kept low so legs stay visible).
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, deckW + 0.08), darkWood);
+  beam.position.set(midX, 0.02, midZ);
   markSolid?.(beam);
   group.add(beam);
 
@@ -209,8 +215,8 @@ export function createDrawbridge({ markSolid, markVisual } = {}) {
   for (let i = 0; i < plankN; i += 1) {
     const t = (i + 0.5) / plankN;
     const x = x0 + (x1 - x0) * t;
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.07, deckW), wood);
-    plank.position.set(x, 0.135, midZ);
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, deckW), wood);
+    plank.position.set(x, 0.085, midZ);
     markSolid?.(plank);
     group.add(plank);
   }

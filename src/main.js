@@ -53,7 +53,7 @@ import {
   forcedOpen, segmentHitsSphere,
 } from './rules.js';
 import {
-  createOutdoorEnvironment, clampToOutdoor, outdoorWestGateSpawn,
+  createOutdoorEnvironment, clampToOutdoor,
   pointInWell, slideInWell, WELL_WEST_X,
 } from './grounds.js';
 import {
@@ -61,6 +61,7 @@ import {
   drawbridgeStandNearGate, drawbridgeWalkBounds, nearRopeLadder, outerDoorCodeForFloor,
   pointOnDrawbridge, ropeLadderPath,
 } from './outdoors.js';
+import { createJailerHut, jailerHutSpawn, jailerHutView } from './jailerHut.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
 } from './radiation.js';
@@ -2956,6 +2957,7 @@ let outdoorExplore = false;
 let outdoorRoot = null;
 let ropeLadder = null;
 let drawbridge = null;
+let jailerHut = null;
 let pendingGateAuth = null;
 
 function syncOutdoorVisual() {
@@ -2978,6 +2980,9 @@ function buildOutdoorEnvironment() {
   outdoorRoot.add(drawbridge.group);
   if (drawbridge.pick) pickList.push(drawbridge.pick);
   if (drawbridge.gate) pickList.push(drawbridge.gate);
+  jailerHut = createJailerHut({ markSolid: markOutdoor, markVisual });
+  outdoorRoot.add(jailerHut.group);
+  if (jailerHut.pick) pickList.push(jailerHut.pick);
   syncOutdoorVisual();
 }
 
@@ -2987,7 +2992,7 @@ function isOutdoorExploreActive() {
   return !!outdoorExplore && !!walker && isOutdoorDoll(currentDoll);
 }
 
-function setOutdoorExplore(on) {
+function setOutdoorExplore(on, { syncView = true } = {}) {
   outdoorExplore = !!on;
   const btn = document.getElementById('outdoorExploreBtn');
   if (btn) {
@@ -2997,12 +3002,12 @@ function setOutdoorExplore(on) {
   const hint = document.getElementById('outdoorHint');
   if (hint) hint.hidden = !outdoorExplore;
   if (outdoorExplore) {
-    // Leave tower cast when entering outdoor exploration.
-    if (isTowerViewMode()) setView('persp');
     currentDoll = 'jailer';
-    setStatus('已进入外部探索：平视将使用「新狱卒」，出生在西侧大门外');
+    if (syncView && orbitView !== 'hut') setView('hut');
+    setStatus('已进入小屋视角：平视将使用「新狱卒」，出生在狱卒小屋门外');
   } else if (isOutdoorDoll(currentDoll)) {
     currentDoll = 'bolchi';
+    if (syncView && orbitView === 'hut') setView('persp');
   }
   refreshCharMenu();
 }
@@ -3161,6 +3166,7 @@ const VIEWS = {
   east: { pos: [-16, 8, 7.5], target: [10, 6, 7.5] },
   west: { pos: [78, 18, 7.5], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
   tower: { pos: [TOWER_CENTER_X + 42, 28, TOWER_CENTER_Z + 28], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
+  hut: jailerHutView(),
 };
 
 function isTowerViewMode() {
@@ -3168,7 +3174,8 @@ function isTowerViewMode() {
 }
 
 function isTowerCastActive() {
-  return isTowerViewMode() || isTowerDoll(currentDoll);
+  return isTowerViewMode()
+    || (isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !outdoorExplore);
 }
 
 function towerFloorY(floorNo) {
@@ -3195,6 +3202,7 @@ function currentBodyKg() {
 function setView(name) {
   const next = VIEWS[name] ? name : 'persp';
   const wasTower = isTowerViewMode();
+  const wasHut = orbitView === 'hut';
   orbitView = next;
   const v = VIEWS[next];
   camera.position.set(v.pos[0], v.pos[1], v.pos[2]);
@@ -3203,15 +3211,31 @@ function setView(name) {
   document.querySelectorAll('[data-view]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === next);
   });
-  if (next === 'tower' && !wasTower) {
-    if (!isTowerDoll(currentDoll)) currentDoll = 'tower1';
+  if (next === 'hut') {
+    setOutdoorExplore(true, { syncView: false });
+    currentDoll = 'jailer';
+    applyWalkerOutfit();
+    refreshCharMenu();
+    syncTowerSealPadVisibility();
+    setStatus('小屋视角：狱卒单间在三层建筑南侧 15 米。平视使用「新狱卒」');
+  } else if (wasHut && next !== 'hut') {
+    setOutdoorExplore(false, { syncView: false });
+    if (!walker && isOutdoorDoll(currentDoll)) {
+      currentDoll = 'bolchi';
+      applyWalkerOutfit();
+    }
+    refreshCharMenu();
+    syncTowerSealPadVisibility();
+  } else if (next === 'tower' && !wasTower) {
+    if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
+    if (!isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) currentDoll = 'tower1';
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
     moveSealToTowerFloor1();
     setStatus('高塔视角：印章已放到 1 层内圈；内圈白点可烙印（选朝向+绿/红）');
   } else if (next !== 'tower' && wasTower) {
-    if (isTowerDoll(currentDoll) && !walker) {
+    if (isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !walker) {
       currentDoll = 'bolchi';
       applyWalkerOutfit();
     }
@@ -8797,30 +8821,40 @@ function tryRopeLadderPass() {
   if (!nearRopeLadder(walker.pos.x, walker.pos.z, walker.pos.y)) return false;
   const path = ropeLadderPath();
   if (walker.ladderLock) {
-    const atTop = walker.pos.y >= path.yTop - 0.12;
-    const atBottom = walker.pos.y <= path.yBottom + 0.12;
-    if (!atTop && !atBottom) {
+    const distTop = Math.abs(walker.pos.y - path.yTop);
+    const distBot = Math.abs(walker.pos.y - path.yBottom);
+    if (distTop > 1.8 && distBot > 1.8) {
       setStatus('请先爬到绳梯顶端或底端，再按 P 离开');
       return true;
     }
     walker.ladderLock = false;
-    if (atTop) {
+    if (distTop <= distBot) {
       // Step onto east rim ground, slightly outside the shaft.
       walker.pos.set(path.x - 0.85, 0, path.z);
       walker.yaw = Math.PI / 2;
       setStatus('已离开绳梯，站在深井东侧地面');
     } else {
-      walker.pos.set(path.x, path.yBottom, path.z);
+      // Step into the well annulus at the bottom (do not snap to the top).
+      walker.pos.set(path.x + 0.95, path.yBottom, path.z);
+      walker.yaw = -Math.PI / 2;
       setStatus('已离开绳梯，可在井底自由活动');
     }
     syncWalkerCamera();
     return true;
   }
+  // Mount at the current height — never jump to the other end.
   clearTowerStairLock();
   walker.ladderLock = true;
   walker.pos.x = path.x;
   walker.pos.z = path.z;
-  walker.pos.y = Math.max(path.yBottom, Math.min(path.yTop, walker.pos.y));
+  if (!(walker.pos.y > path.yBottom - 0.5 && walker.pos.y < path.yTop + 0.5)) {
+    // Prefer the nearer end when y is wild.
+    const distTop = Math.abs(walker.pos.y - path.yTop);
+    const distBot = Math.abs(walker.pos.y - path.yBottom);
+    walker.pos.y = distTop <= distBot ? path.yTop : path.yBottom;
+  } else {
+    walker.pos.y = Math.max(path.yBottom, Math.min(path.yTop, walker.pos.y));
+  }
   setStatus('已抓住绳梯：W/↑ 上、S/↓ 下；到顶或底再按 P 离开');
   syncWalkerCamera();
   return true;
@@ -9134,7 +9168,7 @@ function enterWalker() {
   let spot = null;
   let spawn = null;
   if (outdoorCast) {
-    spawn = outdoorWestGateSpawn();
+    spawn = jailerHutSpawn();
   } else if (towerCast) {
     const look = dollById(currentDoll);
     spawn = towerInnerSpawn(look.towerFloor || 1);
@@ -9206,7 +9240,7 @@ function enterWalker() {
   syncBackpackUi();
   refreshCharMenu();
   if (outdoorCast) {
-    setStatus('新狱卒已站在西侧大门外。可在平地探索；深井东侧绳梯上下，西侧吊桥通往六层高塔大门');
+    setStatus('新狱卒已站在小屋门外。可在平地探索；深井东侧绳梯按 P 上下，西侧吊桥通往六层高塔大门');
     return;
   }
   if (towerCast) {
@@ -9969,12 +10003,19 @@ function stepWalker(dt) {
   const outdoorNow = isOutdoorExploreActive();
   const onLadder = !!(walker?.ladderLock);
   const inWellShaft = !!(outdoorNow && walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
+  const onBridgeDeck = !!(outdoorNow && walker && pointOnDrawbridge(
+    walker.pos.x, walker.pos.z, BODY_R, walker.pos.y,
+  ));
+  // Outdoor jailer on the bridge / in the well must NOT flip into tower physics
+  // (pointInTower's pad would otherwise swallow the bridge's east end).
   const inTower = isTowerDoll(currentDoll)
     && !onLadder
+    && !onBridgeDeck
+    && !(outdoorNow && inWellShaft && !walker?.stairLock)
     && (
       !outdoorNow
-      || walker?.stairLock
-      || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+      || !!walker?.stairLock
+      || (pointInTower(walker.pos.x, walker.pos.z, walker.pos.y) && !pointInWell(walker.pos.x, walker.pos.z, BODY_R))
     );
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
@@ -9999,7 +10040,7 @@ function stepWalker(dt) {
     const up = moveKeys.has('KeyW') || moveKeys.has('ArrowUp') || joy.y < -0.35;
     const down = moveKeys.has('KeyS') || moveKeys.has('ArrowDown') || joy.y > 0.35;
     if (up || down) {
-      const stepped = climbRopeLadder(walker.pos.y, (up ? 1 : -1) * dt, 1.85);
+      const stepped = climbRopeLadder(walker.pos.y, (up ? 1 : -1) * dt, 5.2);
       walker.pos.x = stepped.x;
       walker.pos.z = stepped.z;
       walker.pos.y = stepped.y;
@@ -10042,10 +10083,10 @@ function stepWalker(dt) {
     } else if (outdoorNow) {
       let nx = p.x + dx;
       let nz = p.z + dz;
-      const onDeck = pointOnDrawbridge(p.x, p.z, BODY_R);
+      const onDeck = pointOnDrawbridge(p.x, p.z, BODY_R, p.y);
       const bounds = drawbridgeWalkBounds(BODY_R);
       if (onDeck) {
-        // Stay on the flush deck; never walk into the tower cylinder.
+        // Stay on the flush deck; hard-stop outside the tower shell.
         nz = Math.max(bounds.z - bounds.halfW, Math.min(bounds.z + bounds.halfW, nz));
         nx = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
         // Stepping west off the rim → free dirt (no lingering invisible bridge clamp).
@@ -10056,7 +10097,7 @@ function stepWalker(dt) {
             nz = step.z;
           }
         }
-      } else if (pointInWell(nx, nz, -0.05) || (inWellShaft && p.y < -0.35)) {
+      } else if ((pointInWell(nx, nz, -0.05) || inWellShaft) && p.y < -1.0) {
         // Free roam on the well floor between tower shell and well wall.
         const moved = slideInWell(p.x, p.z, nx - p.x, nz - p.z, BODY_R);
         nx = moved.x;
@@ -10115,10 +10156,11 @@ function stepWalker(dt) {
     feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 12, hatchOpen);
     syncTowerBackFloorTag();
   } else if (outdoorNow) {
-    if (pointOnDrawbridge(feet.x, feet.z, BODY_R)) {
-      feet.y = 0;
+    if (pointOnDrawbridge(feet.x, feet.z, BODY_R, feet.y)) {
+      // Stand on top of the planks so legs are not buried in the deck.
+      feet.y = drawbridgeWalkBounds(BODY_R).deckY;
     } else if (pointInWell(feet.x, feet.z, BODY_R * 0.35)) {
-      // Well shaft has a solid floor at the bottom — stand / fall onto it.
+      // Well shaft has a solid floor at the bottom — never snap up onto the bridge.
       const fall = feet.y - 16 * dt;
       feet.y = Math.max(TOWER_BASE_Y, fall);
       if (feet.y <= TOWER_BASE_Y + 0.4) feet.y = TOWER_BASE_Y;
@@ -10601,9 +10643,6 @@ document.getElementById('observerMode').addEventListener('click', () => {
   document.getElementById('walkPanel').hidden = false;
   document.querySelector('#walkBuilding option[value="anchor"]').disabled = !anchor;
   setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
-});
-document.getElementById('outdoorExploreBtn')?.addEventListener('click', () => {
-  setOutdoorExplore(!outdoorExplore);
 });
 document.getElementById('gatePadClose')?.addEventListener('click', () => closeGatePad());
 document.getElementById('gatePadSubmit')?.addEventListener('click', () => submitGatePad());
