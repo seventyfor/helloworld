@@ -61,7 +61,9 @@ import {
   drawbridgeStandNearGate, drawbridgeWalkBounds, nearRopeLadder, outerDoorCodeForFloor,
   pointOnDrawbridge, ropeLadderPath,
 } from './outdoors.js';
-import { createJailerHut, jailerHutSpawn, jailerHutView } from './jailerHut.js';
+import {
+  createJailerHut, jailerHutSpawn, jailerHutView, setJailerHutDoorOpen, slideJailerHut,
+} from './jailerHut.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
 } from './radiation.js';
@@ -2982,8 +2984,20 @@ function buildOutdoorEnvironment() {
   if (drawbridge.gate) pickList.push(drawbridge.gate);
   jailerHut = createJailerHut({ markSolid: markOutdoor, markVisual });
   outdoorRoot.add(jailerHut.group);
-  if (jailerHut.pick) pickList.push(jailerHut.pick);
+  if (jailerHut.door?.pick) pickList.push(jailerHut.door.pick);
+  if (jailerHut.door?.leaf) pickList.push(jailerHut.door.leaf);
   syncOutdoorVisual();
+}
+
+function tryJailerHutDoor(door = jailerHut?.door) {
+  if (!door) return false;
+  if (!isOutdoorExploreActive() || !isOutdoorDoll(currentDoll)) {
+    setStatus('只有新狱卒可以开关这座小屋的门');
+    return true;
+  }
+  setJailerHutDoorOpen(door, !door.open);
+  setStatus(door.open ? '小屋门已打开' : '小屋门已关闭');
+  return true;
 }
 
 buildOutdoorEnvironment();
@@ -3719,6 +3733,10 @@ function activatePick(result) {
     }
     if (type === 'rope-ladder') {
       setStatus('绳梯：靠近后按 P 抓住，再用 W/↑、S/↓ 上下，到顶/底再按 P 离开');
+      return;
+    }
+    if (type === 'jailer-hut-door') {
+      tryJailerHutDoor(chosen.object.userData.door);
       return;
     }
     if (type === 'tower-door') {
@@ -10115,6 +10133,13 @@ function stepWalker(dt) {
           nx = TOWER_CENTER_X + (dxw / r) * outR;
           nz = TOWER_CENTER_Z + (dzw / r) * outR;
         }
+        // Jailer hut walls are solid; only an open door leaves a gap.
+        const hutMoved = slideJailerHut(
+          p.x, p.z, nx - p.x, nz - p.z,
+          !!jailerHut?.door?.open, BODY_R,
+        );
+        nx = hutMoved.x;
+        nz = hutMoved.z;
         const inside = nx >= 0 && nx <= BUILD_L && nz >= 0 && nz <= BUILD_W;
         if (inside && realMode && walker.building?.doors) {
           const moved = slide(p.x, p.z, nx - p.x, nz - p.z, 0, walker.building.doors);
@@ -10369,6 +10394,11 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     }
     else if (type === 'rope-ladder') {
       setStatus('深井东侧绳梯：靠近后按 P 抓住，W/↑ 上、S/↓ 下，到顶/底再按 P 离开');
+    }
+    else if (type === 'jailer-hut-door') {
+      setStatus(door?.open
+        ? '狱卒小屋门（已开）：仅新狱卒可关闭'
+        : '狱卒小屋门：仅新狱卒可打开');
     }
     else if (type === 'tower-door') {
       if (door.isHatch) {
