@@ -3157,6 +3157,31 @@ function markerUnderCursor(event) {
   return best;
 }
 
+/** True when a pick mesh belongs to the seal/copy anchor image (building or tower). */
+function objectInAnchorWorld(obj) {
+  if (!obj) return false;
+  let node = obj;
+  while (node) {
+    if (anchor?.root && node === anchor.root) return true;
+    if (towerAnchorMount && node === towerAnchorMount) return true;
+    node = node.parent;
+  }
+  const ud = obj.userData || {};
+  if (ud.door?.building?.kind === 'anchor') return true;
+  if (ud.building?.kind === 'anchor') return true;
+  if (ud.type === 'tower-door' && isAnchorTowerDoor(ud.door)) return true;
+  if (ud.type === 'tower-seal' && ud.reality === false) return true;
+  return false;
+}
+
+/**
+ * prep-in: still in reality with both worlds visible — never let overlapping
+ * anchor-image meshes steal the click from the reality door underneath.
+ */
+function preferRealityPicks() {
+  return !!seal.phase && !inSealAnchorPresence();
+}
+
 function pickPointer(event) {
   const markerHit = markerUnderCursor(event);
   if (markerHit) {
@@ -3166,11 +3191,16 @@ function pickPointer(event) {
   ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
-  const hits = raycaster.intersectObjects(pickList, false).filter((h) => {
+  let hits = raycaster.intersectObjects(pickList, false).filter((h) => {
     if (!isShown(h.object)) return false;
     if (markMode === 'off' && h.object.userData.type === 'marker') return false;
     return true;
   });
+  // Overlapping reality + image doors: keep image for viewing, pick reality for interaction.
+  if (preferRealityPicks()) {
+    const realHits = hits.filter((h) => !objectInAnchorWorld(h.object));
+    if (realHits.length) hits = realHits;
+  }
   const roomHit = roomAlongRay(raycaster.ray);
   const floorHit = floorAlongRay(raycaster.ray);
   let chosen = null;
@@ -3213,7 +3243,8 @@ function pickPointer(event) {
   if (!heldBarrierHit && !filmChosen && termHit && (!chosen || chosen.object.userData.type !== 'terminal')) {
     if (!chosen || termHit.distance <= (chosen.distance || 0) + 0.55) chosen = termHit;
   }
-  if (event.shiftKey && anchor) {
+  // Shift-inspect anchor only outside seal prep-in (image must not steal opens).
+  if (event.shiftKey && anchor && !preferRealityPicks()) {
     const anchorHit = hits.find((h) => (h.object.userData.door?.building ?? h.object.userData.building)?.kind === 'anchor');
     if (anchorHit && (!chosen || anchorHit.distance <= chosen.distance + 0.3)) chosen = anchorHit;
   }
@@ -3445,8 +3476,8 @@ function activatePick(result) {
     if (type === 'tower-door') {
       const door = chosen.object.userData.door;
       if (!door) return;
-      if (isAnchorTowerDoor(door)) {
-        setStatus('锚定高塔正在重演过去，不能改变门');
+      if (objectInAnchorWorld(chosen.object) || isAnchorTowerDoor(door)) {
+        setStatus('锚定高塔是影像，不能改变门');
         return;
       }
       if (door.isHatch) {
@@ -3459,6 +3490,10 @@ function activatePick(result) {
       return;
     }
     if (type === 'door') {
+      if (objectInAnchorWorld(chosen.object) || chosen.object.userData.door?.building?.kind === 'anchor') {
+        setStatus('锚定世界是影像，不能改变门');
+        return;
+      }
       tryPlayerDoor(chosen.object.userData.door);
       return;
     }
