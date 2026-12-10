@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>透明三维房间 20</title>
+  <title>透明三维房间 21</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="app">
     <aside id="panel">
       <header class="title">
-        <h1>透明三维房间 20</h1>
+        <h1>透明三维房间 21</h1>
         <p>20 × 15 × 15 米三层楼 · 西侧深井高塔 · 楼外平地/悬崖大海</p>
       </header>
 
@@ -42,17 +42,6 @@
       </section>
 
       <section>
-        <h2>房门</h2>
-        <p class="hint">点击门扇，在关闭和向内打开 90° 之间切换，没有中间角度。一层东西大门固定不开启。</p>
-        <div class="row">
-          <button type="button" id="openAll">全部打开</button>
-          <button type="button" id="closeAll">全部关闭</button>
-        </div>
-        <div id="doorList"></div>
-        <p class="hint">画面右下角（仅三层建筑人偶在楼内时出现）：外是关门，内是开门，锁是箭头向上，开是箭头朝东。亮着的就是当前状态。</p>
-      </section>
-
-      <section>
         <h2>现实与锚定</h2>
         <div class="color-line">
           <label class="color-field">现实<input type="color" id="realColor" value="#6EAFD4" aria-label="现实建筑颜色" /></label>
@@ -65,16 +54,7 @@
         <label class="check"><input type="checkbox" id="overlap" /> 重叠区域光影</label>
         <label class="check"><input type="checkbox" id="overlapOnly" /> 只显示重叠区域，隐藏其余</label>
         <p class="hint">锚定建筑复制后固定不动，并带上现实建筑当时每一扇门的开关。两边 1-2 门上的箭头会贴在同一位置，朝向相同，正反面也相同。任意一边的门或箭头一变，现实建筑会马上转过去重新贴合。两栋重合时按住 Shift 再点击，选中的是锚定建筑。</p>
-      </section>
-
-      <section>
-        <h2>锚定房门</h2>
-        <p class="hint">复制锚定建筑后，可以在这里自由开关它的每一扇门。人偶走到锚定建筑里时，仍然不能在画面里点门。</p>
-        <div class="row">
-          <button type="button" id="openAllAnchor" disabled>全部打开</button>
-          <button type="button" id="closeAllAnchor" disabled>全部关闭</button>
-        </div>
-        <div id="anchorDoorList"></div>
+        <p class="hint">画面右下角（仅三层建筑人偶在楼内时出现）：外是关门，内是开门，锁是箭头向上，开是箭头朝东。亮着的就是当前状态。场景内仍可点击门扇开关。</p>
       </section>
 
       <section id="masterConsoleSection">

@@ -1685,12 +1685,6 @@ function removeAnchor() {
   reality.root.updateMatrixWorld(true);
   const btn = document.getElementById('removeAnchor');
   if (btn) btn.disabled = true;
-  const openAll = document.getElementById('openAllAnchor');
-  const closeAll = document.getElementById('closeAllAnchor');
-  if (openAll) openAll.disabled = true;
-  if (closeAll) closeAll.disabled = true;
-  const anchorDoors = document.getElementById('anchorDoorList');
-  if (anchorDoors) anchorDoors.replaceChildren();
   meteor.stones = meteor.stones.filter((entry) => entry.building !== doomed);
   for (let i = sightMeshes.length - 1; i >= 0; i -= 1) {
     let node = sightMeshes[i];
@@ -1737,11 +1731,10 @@ function makeAnchor(source = 'copy') {
   beginBuilding('anchor', document.getElementById('anchorColor').value);
   buildShell();
   rebuildWallLines();
-  buildDoorsAndLabels(false);
+  buildDoorsAndLabels();
   anchor = active;
   active = saved;
   anchorSource = source === 'seal' ? 'seal' : 'copy';
-  mountDoorButtons(anchor, document.getElementById('anchorDoorList'));
   aligning = true;
   for (const src of reality.doors) {
     const dst = anchor.doors.find((d) => d.id === src.id);
@@ -1769,8 +1762,6 @@ function makeAnchor(source = 'copy') {
   applyShownBuildings();
   syncAnchorLampEcho();
   document.getElementById('removeAnchor').disabled = false;
-  document.getElementById('openAllAnchor').disabled = false;
-  document.getElementById('closeAllAnchor').disabled = false;
   refreshStateButtons();
   refreshMasterConsole();
   syncAnchorHudTools();
@@ -2186,70 +2177,11 @@ function refreshMasterConsole() {
   }
 }
 
-function mountDoorButtons(building, list) {
-  if (!list) return;
-  list.replaceChildren();
-  if (!building) return;
+function buildDoorsAndLabels() {
   for (let floor = 0; floor < FLOORS; floor += 1) {
-    const doors = building.doors.filter((door) => door.floor === floor);
-    if (!doors.length) continue;
-    const block = document.createElement('div');
-    block.className = 'floor-block';
-    const title = document.createElement('span');
-    title.className = 'fl';
-    title.textContent = `${floor + 1} 层`;
-    block.appendChild(title);
-    const row = document.createElement('div');
-    row.className = 'row';
-    for (const door of doors) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `door-btn${door.special ? ' special' : ''}`;
-      btn.textContent = `${door.id} ${door.open ? '开' : '关'}`;
-      btn.classList.toggle('open', door.open);
-      btn.addEventListener('click', () => {
-        if (!setDoorOpen(door, !door.open)) return;
-        setStatus(`${buildingName(building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
-      });
-      door.button = btn;
-      row.appendChild(btn);
-    }
-    block.appendChild(row);
-    list.appendChild(block);
-  }
-}
-
-function buildDoorsAndLabels(makeButtons) {
-  const list = makeButtons ? document.getElementById('doorList') : null;
-  for (let floor = 0; floor < FLOORS; floor += 1) {
-    const block = makeButtons ? document.createElement('div') : null;
-    const row = makeButtons ? document.createElement('div') : null;
-    if (makeButtons) {
-      block.className = 'floor-block';
-      const title = document.createElement('span');
-      title.className = 'fl';
-      title.textContent = `${floor + 1} 层`;
-      block.appendChild(title);
-      row.className = 'row';
-    }
     for (const room of ROOMS) {
       const spec = doorPlacement(floor, room);
       const door = createDoor(floor, room, spec);
-      if (makeButtons) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `door-btn${door.special ? ' special' : ''}`;
-        btn.textContent = `${door.id} ${door.open ? '开' : '关'}`;
-        btn.classList.toggle('open', door.open);
-        btn.addEventListener('click', () => {
-          if (door.building?.kind === 'real') tryPlayerDoor(door);
-          else if (setDoorOpen(door, !door.open)) {
-            setStatus(`${buildingName(door.building)} ${door.id} 房门已${door.open ? '向内打开 90°' : '关闭'}`);
-          }
-        });
-        door.button = btn;
-        row.appendChild(btn);
-      }
 
       const rx0 = Math.min(mx(room.x0), mx(room.x1));
       const rx1 = Math.max(mx(room.x0), mx(room.x1));
@@ -2277,10 +2209,6 @@ function buildDoorsAndLabels(makeButtons) {
         z1: room.z1,
         yLift: active.kind === 'anchor' ? -0.35 : 0.95,
       });
-    }
-    if (makeButtons) {
-      block.appendChild(row);
-      list.appendChild(block);
     }
   }
 
@@ -2584,7 +2512,7 @@ scene.add(north, south, east, west);
 beginBuilding('real', THEME_COLORS.night.real);
 buildShell();
 rebuildWallLines();
-buildDoorsAndLabels(true);
+buildDoorsAndLabels();
 reality = active;
 
 let towerComplex = null;
@@ -10798,14 +10726,6 @@ document.getElementById('floorOcc').addEventListener('change', (event) => {
   applyFloorVisibility();
   setStatus(floorOcclusion ? '楼板参与遮挡' : '楼板不参与遮挡');
 });
-document.getElementById('openAll').addEventListener('click', () => {
-  for (const door of reality.doors) setDoorOpen(door, true);
-  setStatus('现实建筑全部门已向内打开 90°');
-});
-document.getElementById('closeAll').addEventListener('click', () => {
-  for (const door of reality.doors) setDoorOpen(door, false);
-  setStatus('现实建筑全部门已关闭');
-});
 document.getElementById('masterOverride')?.addEventListener('change', (event) => {
   const on = !!event.target.checked;
   setStatus(on
@@ -10835,30 +10755,6 @@ document.getElementById('masterAnchorHatchesOpen')?.addEventListener('click', ()
 });
 document.getElementById('masterAnchorHatchesClose')?.addEventListener('click', () => {
   masterSetAll(anchor, { hatches: false });
-});
-document.getElementById('openAllAnchor').addEventListener('click', () => {
-  if (!anchor) {
-    setStatus('请先复制锚定建筑');
-    return;
-  }
-  if (seal.phase) {
-    setStatus('锚定建筑正在重演过去，不能改变');
-    return;
-  }
-  for (const door of anchor.doors) setDoorOpen(door, true);
-  setStatus('锚定建筑全部门已向内打开 90°');
-});
-document.getElementById('closeAllAnchor').addEventListener('click', () => {
-  if (!anchor) {
-    setStatus('请先复制锚定建筑');
-    return;
-  }
-  if (seal.phase) {
-    setStatus('锚定建筑正在重演过去，不能改变');
-    return;
-  }
-  for (const door of anchor.doors) setDoorOpen(door, false);
-  setStatus('锚定建筑全部门已关闭');
 });
 function bindStateChip(id, kind, apply) {
   document.getElementById(id).addEventListener('click', () => {
