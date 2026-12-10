@@ -503,6 +503,15 @@ function markSolid(obj) {
   obj.receiveShadow = true;
 }
 
+/** Outdoor grounds / ladder / bridge: always drawn in both wire and real modes. */
+function markOutdoor(obj) {
+  obj.userData.visual = true;
+  obj.userData.kind = 'outdoor';
+  obj.visible = true;
+  obj.castShadow = true;
+  obj.receiveShadow = true;
+}
+
 const STYLE_NAMES = ['medieval', 'japanese', 'chinese'];
 const SURFACE_KEYS = ['wall', 'corridorWall', 'floor', 'corridorFloor', 'ceiling', 'corridorCeiling', 'doorOut', 'doorIn'];
 const overlapUniforms = {
@@ -2948,21 +2957,28 @@ let ropeLadder = null;
 let drawbridge = null;
 let pendingGateAuth = null;
 
+function syncOutdoorVisual() {
+  if (outdoorRoot) applyVisualVisibility(outdoorRoot, true, realMode);
+}
+
 function buildOutdoorEnvironment() {
   if (outdoorRoot) {
     scene.remove(outdoorRoot);
     outdoorRoot = null;
   }
-  const env = createOutdoorEnvironment({ markSolid });
+  // Use markOutdoor (not markSolid): solids start hidden until real-mode sync,
+  // and the yard must remain visible in both wire and real modes.
+  const env = createOutdoorEnvironment({ markSolid: markOutdoor });
   outdoorRoot = env.root;
   scene.add(outdoorRoot);
-  ropeLadder = createRopeLadder({ markSolid, markVisual });
+  ropeLadder = createRopeLadder({ markSolid: markOutdoor, markVisual });
   outdoorRoot.add(ropeLadder.group);
   if (ropeLadder.pick) pickList.push(ropeLadder.pick);
-  drawbridge = createDrawbridge({ markSolid, markVisual });
+  drawbridge = createDrawbridge({ markSolid: markOutdoor, markVisual });
   outdoorRoot.add(drawbridge.group);
   if (drawbridge.pick) pickList.push(drawbridge.pick);
   if (drawbridge.gate) pickList.push(drawbridge.gate);
+  syncOutdoorVisual();
 }
 
 buildOutdoorEnvironment();
@@ -10632,11 +10648,12 @@ function setRealMode(on) {
   syncExploreLighting();
   applyFloorVisibility();
   syncTowerVisual();
+  syncOutdoorVisual();
   refreshStateButtons();
   updateSealHud();
   setStatus(on
-    ? `真实模式：一层中世纪，二层日式，三层中式喜庆。平视从 08:00:00 计时。印章在 ${sealHomeRoom()}。点门切换外内，点箭头切换锁开。`
-    : '已回到透明线框');
+    ? `真实模式：一层中世纪，二层日式，三层中式喜庆。楼外平地/绳梯/吊桥已显示。平视从 08:00:00 计时。印章在 ${sealHomeRoom()}。`
+    : '已回到透明线框（楼外场景仍可见）');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
 document.getElementById('corridorLightBtn')?.addEventListener('click', () => toggleCorridorLight());
