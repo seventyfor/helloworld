@@ -481,6 +481,7 @@ body.walking #scalebar { bottom: 210px; }
 
 #bindBox,
 #codePad,
+#gatePad,
 #barrierAimPanel {
   position: absolute;
   z-index: 9;
@@ -495,6 +496,7 @@ body.walking #scalebar { bottom: 210px; }
 }
 
 #bindBox,
+#gatePad,
 #barrierAimPanel {
   padding: 14px;
   background: rgba(12, 18, 24, 0.94);
@@ -503,6 +505,7 @@ body.walking #scalebar { bottom: 210px; }
 
 #bindBox[hidden],
 #codePad[hidden],
+#gatePad[hidden],
 #barrierAimPanel[hidden],
 #docViewPanel[hidden],
 #matchPanel[hidden],
@@ -510,8 +513,22 @@ body.walking #scalebar { bottom: 210px; }
 
 #bindBox p,
 #codePad p,
+#gatePad p,
 #barrierAimPanel p,
 #docViewPanel p { margin: 0 0 8px; }
+
+#gatePadEntry {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(190, 170, 120, 0.45);
+  background: rgba(8, 12, 16, 0.9);
+  color: #f2efe6;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
 
 #docViewPanel {
   position: absolute;

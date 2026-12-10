@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  GROUND_EAST_X, GROUND_WEST_X, GROUND_NORTH_Z, GROUND_SOUTH_Z, GROUND_SPLIT_X,
+  WELL_EAST_X, WELL_WEST_X, WEST_GATE_X, WEST_GATE_Z, EAST_GATE_X,
+  clampToOutdoor, outdoorWestGateSpawn, pointOnOutdoorGround,
+} from './grounds.js';
+import {
+  TOWER_OUTER_FLOOR_CODES, TOWER_WEST_GATE_CODE, codesMatch, outerDoorCodeForFloor,
+} from './outdoors.js';
+
+test('outdoor extents match the design distances', () => {
+  assert.equal(GROUND_EAST_X, EAST_GATE_X - 5);
+  assert.equal(GROUND_WEST_X, WELL_WEST_X + 75);
+  assert.equal(GROUND_NORTH_Z, WEST_GATE_Z + 75);
+  assert.equal(GROUND_SOUTH_Z, WEST_GATE_Z - 75);
+  assert.equal(GROUND_SPLIT_X, WEST_GATE_X + 15);
+  assert.ok(WELL_EAST_X < WELL_WEST_X);
+});
+
+test('west gate spawn sits just outside on the dirt side', () => {
+  const spot = outdoorWestGateSpawn();
+  assert.ok(spot.x > WEST_GATE_X);
+  assert.ok(spot.x < GROUND_SPLIT_X);
+  assert.equal(pointOnOutdoorGround(spot.x, spot.z), true);
+});
+
+test('clamp keeps walkers out of the well disk', () => {
+  const mid = clampToOutdoor(55, 7.5, 0.2);
+  assert.ok(Math.hypot(mid.x - 55, mid.z - 7.5) >= 15);
+});
+
+test('36-digit west gate code is nine outer-door codes joined', () => {
+  assert.equal(TOWER_OUTER_FLOOR_CODES.length, 9);
+  assert.equal(TOWER_WEST_GATE_CODE.length, 36);
+  assert.equal(TOWER_WEST_GATE_CODE, TOWER_OUTER_FLOOR_CODES.join(''));
+  assert.equal(outerDoorCodeForFloor(1), '7384');
+  assert.equal(outerDoorCodeForFloor(9), '6301');
+  assert.equal(codesMatch('7384', '7384'), true);
+  assert.equal(codesMatch('73 84', '7384'), true);
+});

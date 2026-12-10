@@ -11,6 +11,23 @@ export const DOLLS = [
   { id: 'fina', name: 'Fina', room: '2-7', hair: 0x6b4423, coat: 0x141414, shirt: 0xf4f4f4, pants: 0x141414, hairLong: false },
 ];
 
+/** Outdoor exploration cast — only available in 外部探索 mode. */
+export const OUTDOOR_DOLLS = [
+  {
+    id: 'jailer',
+    name: '新狱卒',
+    room: '楼外',
+    hair: 0x1c1410,
+    coat: 0x2c3a2e,
+    shirt: 0xd8d2c4,
+    pants: 0x1a1a1a,
+    hairLong: false,
+    cast: 'outdoor',
+    bodyJin: 145,
+    bodyKg: 72.5,
+  },
+];
+
 // Tower cast: 1号–9号. Weight starts at 130 斤 (=65 kg) and rises 5 斤 each.
 // 1–4 female, 5–9 male; all short hair, striped black/white uniforms.
 export const TOWER_DOLLS = Array.from({ length: 9 }, (_, i) => {
@@ -80,6 +97,7 @@ export function door13Open(seconds) {
 export function dollById(id) {
   return DOLLS.find((doll) => doll.id === id)
     || TOWER_DOLLS.find((doll) => doll.id === id)
+    || OUTDOOR_DOLLS.find((doll) => doll.id === id)
     || DOLLS[0];
 }
 
@@ -87,7 +105,12 @@ export function isTowerDoll(id) {
   return TOWER_DOLLS.some((doll) => doll.id === id);
 }
 
-export function dollsForCast(towerMode) {
+export function isOutdoorDoll(id) {
+  return OUTDOOR_DOLLS.some((doll) => doll.id === id);
+}
+
+export function dollsForCast(towerMode, outdoorMode = false) {
+  if (outdoorMode) return OUTDOOR_DOLLS;
   return towerMode ? TOWER_DOLLS : DOLLS;
 }
 

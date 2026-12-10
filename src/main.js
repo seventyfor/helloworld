@@ -49,9 +49,17 @@ import {
 } from './solid.js';
 import {
   DEFAULT_OPEN, DOOR_HOLD, DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, dollById, dollsForCast,
-  isTowerDoll, dollRooms,
+  isTowerDoll, isOutdoorDoll, dollRooms,
   forcedOpen, segmentHitsSphere,
 } from './rules.js';
+import {
+  createOutdoorEnvironment, clampToOutdoor, outdoorWestGateSpawn,
+} from './grounds.js';
+import {
+  TOWER_WEST_GATE_CODE, climbRopeLadder, codesMatch, createDrawbridge, createRopeLadder,
+  drawbridgeStandNearGate, drawbridgeStandNearRim, nearRopeLadder, outerDoorCodeForFloor,
+  pointOnDrawbridge,
+} from './outdoors.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
 } from './radiation.js';
@@ -2934,6 +2942,181 @@ function makeTowerAnchor() {
 
 buildTowerComplex();
 
+let outdoorExplore = false;
+let outdoorRoot = null;
+let ropeLadder = null;
+let drawbridge = null;
+let pendingGateAuth = null;
+
+function buildOutdoorEnvironment() {
+  if (outdoorRoot) {
+    scene.remove(outdoorRoot);
+    outdoorRoot = null;
+  }
+  const env = createOutdoorEnvironment({ markSolid });
+  outdoorRoot = env.root;
+  scene.add(outdoorRoot);
+  ropeLadder = createRopeLadder({ markSolid, markVisual });
+  outdoorRoot.add(ropeLadder.group);
+  if (ropeLadder.pick) pickList.push(ropeLadder.pick);
+  drawbridge = createDrawbridge({ markSolid, markVisual });
+  outdoorRoot.add(drawbridge.group);
+  if (drawbridge.pick) pickList.push(drawbridge.pick);
+  if (drawbridge.gate) pickList.push(drawbridge.gate);
+}
+
+buildOutdoorEnvironment();
+
+function isOutdoorExploreActive() {
+  return !!outdoorExplore && !!walker && isOutdoorDoll(currentDoll);
+}
+
+function setOutdoorExplore(on) {
+  outdoorExplore = !!on;
+  const btn = document.getElementById('outdoorExploreBtn');
+  if (btn) {
+    btn.classList.toggle('active', outdoorExplore);
+    btn.setAttribute('aria-pressed', outdoorExplore ? 'true' : 'false');
+  }
+  const hint = document.getElementById('outdoorHint');
+  if (hint) hint.hidden = !outdoorExplore;
+  if (outdoorExplore) {
+    // Leave tower cast when entering outdoor exploration.
+    if (isTowerViewMode()) setView('persp');
+    currentDoll = 'jailer';
+    setStatus('已进入外部探索：平视将使用「新狱卒」，出生在西侧大门外');
+  } else if (isOutdoorDoll(currentDoll)) {
+    currentDoll = 'bolchi';
+  }
+  refreshCharMenu();
+}
+
+function closeGatePad() {
+  pendingGateAuth = null;
+  const pad = document.getElementById('gatePad');
+  if (pad) pad.hidden = true;
+  const entry = document.getElementById('gatePadEntry');
+  if (entry) entry.value = '';
+}
+
+function openGatePad({ title, note, expected, maxLen = 36, onOk }) {
+  pendingGateAuth = { expected, onOk };
+  const pad = document.getElementById('gatePad');
+  const titleEl = document.getElementById('gatePadTitle');
+  const noteEl = document.getElementById('gatePadNote');
+  const entry = document.getElementById('gatePadEntry');
+  if (titleEl) titleEl.textContent = title || '输入大门密钥';
+  if (noteEl) noteEl.textContent = note || '请输入数字密钥。';
+  if (entry) {
+    entry.value = '';
+    entry.maxLength = maxLen;
+  }
+  if (pad) pad.hidden = false;
+  entry?.focus?.();
+}
+
+function submitGatePad() {
+  if (!pendingGateAuth) return;
+  const entry = document.getElementById('gatePadEntry');
+  const value = entry?.value || '';
+  if (!codesMatch(value, pendingGateAuth.expected)) {
+    setStatus('密钥不对，请重试');
+    const note = document.getElementById('gatePadNote');
+    if (note) note.textContent = '密钥不对，请重试。';
+    return;
+  }
+  const { onOk } = pendingGateAuth;
+  closeGatePad();
+  onOk?.();
+}
+
+function requestTowerOuterDoorToggle(door) {
+  if (!door || door.isHatch) return;
+  if (door.ring !== 'outer') {
+    applyTowerDoorOpen(door, !door.open);
+    const where = door.ring === 'inner' ? '内圈' : '外圈';
+    setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
+    return;
+  }
+  if (door.open) {
+    applyTowerDoorOpen(door, false);
+    setStatus(`高塔 ${door.floor} 层外圈门已关闭`);
+    return;
+  }
+  const code = outerDoorCodeForFloor(door.floor);
+  openGatePad({
+    title: `高塔 ${door.floor} 层外门 · 4 位密钥`,
+    note: '打开外门（里外）需要本层 4 位数字密钥；关闭不需要密码。',
+    expected: code,
+    maxLen: 4,
+    onOk: () => {
+      applyTowerDoorOpen(door, true);
+      setStatus(`密钥正确，高塔 ${door.floor} 层外圈门已打开`);
+    },
+  });
+}
+
+function teleportJailerToFloor6Platform() {
+  if (!walker) return;
+  const spot = landingCenterPoint(6);
+  walker.pos.set(spot.x, spot.y, spot.z);
+  walker.stairLock = true;
+  walker.stairMode = null;
+  walker._wasOnLanding = true;
+  walker.landingFloorAnnounced = 6;
+  applyTowerCorridorFacing(true);
+  showHeadWarning('已到6层', { kind: 'info', ms: 2200 });
+  syncWalkerCamera();
+}
+
+function tryOpenTowerWestGateFromBridge() {
+  if (!walker) return;
+  if (sealBlocksWorldInteraction(false) || inSealAnchorPresence()) {
+    setStatus('人偶仍在锚定世界里，不能交互');
+    return;
+  }
+  if (!pointOnDrawbridge(walker.pos.x, walker.pos.z) && !isOutdoorExploreActive()) {
+    setStatus('请站在吊桥上，再点击六层高塔大门');
+    return;
+  }
+  if (!pointOnDrawbridge(walker.pos.x, walker.pos.z)) {
+    setStatus('请站在吊桥上，再点击六层高塔大门');
+    return;
+  }
+  // Opening the exterior gate from the bridge immediately lands on the floor-6 platform.
+  if (drawbridge?.gate) drawbridge.gate.userData.open = true;
+  teleportJailerToFloor6Platform();
+  setStatus('六层高塔大门已开，已传到 6 层外门平台。在平台按 O 可输入 36 位密钥走出大门');
+}
+
+function tryExitTowerWestGateWithCode() {
+  if (!walker) return false;
+  const floorNo = towerFloorNoAt(walker.pos.y);
+  const hatch = towerHatchOpen();
+  const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
+  if (!(floorNo === 6 && state.onLanding)) {
+    setStatus('请站在 6 层外门平台上，再按 O 输入大门密钥');
+    return false;
+  }
+  openGatePad({
+    title: '六层高塔大门 · 36 位密钥',
+    note: '输入九层外门 4 位密钥拼接而成的 36 位数字，正确后传到吊桥。',
+    expected: TOWER_WEST_GATE_CODE,
+    maxLen: 36,
+    onOk: () => {
+      const spot = drawbridgeStandNearGate();
+      clearTowerStairLock();
+      walker.pos.set(spot.x, spot.y, spot.z);
+      walker.yaw = spot.yaw;
+      walker.pitch = -0.08;
+      if (drawbridge?.gate) drawbridge.gate.userData.open = false;
+      syncWalkerCamera();
+      setStatus('密钥正确，已传到西侧吊桥');
+    },
+  });
+  return true;
+}
+
 let floorOcclusion = true;
 let occlusionOn = true;
 function applyFloorVisibility() {
@@ -3490,6 +3673,14 @@ function activatePick(result) {
       })[pad.slot]}白点。先选朝向，再点绿锚定 / 红回归（可反复烙）`, false);
       return;
     }
+    if (type === 'tower-west-gate') {
+      tryOpenTowerWestGateFromBridge();
+      return;
+    }
+    if (type === 'rope-ladder') {
+      setStatus('绳梯：靠近后按 W/↑ 上、S/↓ 下，可下到井底或回到地面');
+      return;
+    }
     if (type === 'tower-door') {
       const door = chosen.object.userData.door;
       if (!door) return;
@@ -3500,9 +3691,7 @@ function activatePick(result) {
       if (door.isHatch) {
         toggleTowerRoofHatch(door);
       } else {
-        applyTowerDoorOpen(door, !door.open);
-        const where = door.ring === 'inner' ? '内圈' : '外圈';
-        setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
+        requestTowerOuterDoorToggle(door);
       }
       return;
     }
@@ -8611,7 +8800,7 @@ function tryTowerRoofHatchPass() {
  * - Inside near the outer door → exit onto the platform label circle.
  */
 function tryTowerOuterDoorPass() {
-  if (!walker || !isTowerDoll(currentDoll) || isOnRoofDeck(walker.pos.y)) return false;
+  if (!walker || !(isTowerDoll(currentDoll) || isOutdoorExploreActive()) || isOnRoofDeck(walker.pos.y)) return false;
   const hatch = towerHatchOpen();
   const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
   const floorNo = towerFloorNoAt(walker.pos.y);
@@ -8790,6 +8979,14 @@ function transferAlignSealPaint(prevExplore, nextExplore) {
 
 function switchDoll(id) {
   const look = dollById(id);
+  if (outdoorExplore && look.cast !== 'outdoor') {
+    setStatus('外部探索模式下只能使用「新狱卒」');
+    return;
+  }
+  if (!outdoorExplore && look.cast === 'outdoor') {
+    setStatus('请先打开「外部探索」，再使用新狱卒');
+    return;
+  }
   if (isTowerViewMode() && look.cast !== 'tower') {
     setStatus('高塔视角下只能切换 1号–9号人偶，不能使用三层楼的人偶');
     return;
@@ -8859,9 +9056,12 @@ function switchDoll(id) {
 
 function enterWalker() {
   const towerCast = isTowerViewMode();
-  if (towerCast) {
+  const outdoorCast = outdoorExplore;
+  if (outdoorCast) {
+    currentDoll = 'jailer';
+  } else if (towerCast) {
     if (!isTowerDoll(currentDoll)) currentDoll = 'tower1';
-  } else if (isTowerDoll(currentDoll)) {
+  } else if (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) {
     currentDoll = 'bolchi';
   }
 
@@ -8879,7 +9079,9 @@ function enterWalker() {
 
   let spot = null;
   let spawn = null;
-  if (towerCast) {
+  if (outdoorCast) {
+    spawn = outdoorWestGateSpawn();
+  } else if (towerCast) {
     const look = dollById(currentDoll);
     spawn = towerInnerSpawn(look.towerFloor || 1);
   } else {
@@ -8921,6 +9123,7 @@ function enterWalker() {
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
+  clearTowerStairLock();
   if (spawn) walker.pos.set(spawn.x, spawn.y, spawn.z);
   else walker.pos.set(mx(spot.x), floor * FLOOR_H, spot.z);
   if (!savedCamera) {
@@ -8948,6 +9151,10 @@ function enterWalker() {
   setPackOpen(false);
   syncBackpackUi();
   refreshCharMenu();
+  if (outdoorCast) {
+    setStatus('新狱卒已站在西侧大门外。可在平地探索；深井东侧绳梯上下，西侧吊桥通往六层高塔大门');
+    return;
+  }
   if (towerCast) {
     const look = dollById(currentDoll);
     setStatus(realMode
@@ -9534,7 +9741,7 @@ function walkTowerFacingForward(distance, hatchOpen) {
 }
 
 function updateTowerStairMode() {
-  if (!walker || !isTowerDoll(currentDoll)) {
+  if (!walker || !(isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
     if (walker) {
       walker.stairLock = false;
       walker.stairMode = null;
@@ -9704,7 +9911,16 @@ function stepWalker(dt) {
   walker._stairDt = dt;
   if (inPod) lockWalkerInPod();
   const immobile = playerImmobile();
-  const inTower = isTowerDoll(currentDoll);
+  const outdoorNow = isOutdoorExploreActive();
+  const onLadder = !!(outdoorNow && walker && nearRopeLadder(
+    walker.pos.x, walker.pos.z, walker.pos.y,
+  ));
+  const onBridge = !!(outdoorNow && walker && pointOnDrawbridge(walker.pos.x, walker.pos.z));
+  const inTower = isTowerDoll(currentDoll)
+    || (outdoorNow && !onBridge && !onLadder && (
+      walker?.stairLock
+      || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+    ));
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
   const onStairsRun = !!(stairState && stairState.onStairs);
@@ -9724,14 +9940,28 @@ function stepWalker(dt) {
     walker.yaw = godViewYaw();
   }
 
+  // Rope ladder: W/S climb while standing on the east-rim ladder.
+  if (!immobile && !inPod && onLadder) {
+    const up = moveKeys.has('KeyW') || moveKeys.has('ArrowUp') || joy.y < -0.35;
+    const down = moveKeys.has('KeyS') || moveKeys.has('ArrowDown') || joy.y > 0.35;
+    if (up || down) {
+      const stepped = climbRopeLadder(walker.pos.y, (up ? 1 : -1) * dt, 1.85);
+      walker.pos.x = stepped.x;
+      walker.pos.z = stepped.z;
+      walker.pos.y = stepped.y;
+      if (stepped.atTop) setStatus('已到深井东侧地面（绳梯顶端）');
+      else if (stepped.atBottom) setStatus('已到井底（绳梯底端）');
+    }
+  }
+
   // Free move only off the stair lock (interior / roof). No L/R door strafe on platform.
   const keys = keyboardAxes({
-    allowStrafe: !walker?.stairLock,
-    allowForward: !walker?.stairLock,
+    allowStrafe: !walker?.stairLock && !onLadder,
+    allowForward: !walker?.stairLock && !onLadder,
   });
   let axisX = 0;
   let axisY = 0;
-  if (!immobile && !walker.stairLock) {
+  if (!immobile && !walker.stairLock && !onLadder) {
     axisX = joy.x + keys.x;
     axisY = joy.y + keys.y;
   }
@@ -9740,7 +9970,7 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
-  const freeMove = !walker.stairLock;
+  const freeMove = !walker.stairLock && !onLadder;
   if (mag > 0.12 && !inPod && freeMove) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
@@ -9757,6 +9987,30 @@ function stepWalker(dt) {
         p.x = moved.x;
         p.z = moved.z;
       }
+    } else if (outdoorNow || onBridge) {
+      let nx = p.x + dx;
+      let nz = p.z + dz;
+      if (onBridge) {
+        // Stay on the west drawbridge strip.
+        const midZ = TOWER_CENTER_Z;
+        nz = Math.max(midZ - 0.7, Math.min(midZ + 0.7, nz));
+        const minX = Math.min(drawbridgeStandNearRim().x, drawbridgeStandNearGate().x) - 0.2;
+        const maxX = Math.max(drawbridgeStandNearRim().x, drawbridgeStandNearGate().x) + 0.2;
+        nx = Math.max(minX, Math.min(maxX, nx));
+      } else {
+        const clamped = clampToOutdoor(nx, nz, BODY_R);
+        nx = clamped.x;
+        nz = clamped.z;
+        // Entering the building footprint uses indoor collision.
+        const inside = nx >= 0 && nx <= BUILD_L && nz >= 0 && nz <= BUILD_W;
+        if (inside && realMode && walker.building?.doors) {
+          const moved = slide(p.x, p.z, nx - p.x, nz - p.z, 0, walker.building.doors);
+          nx = moved.x;
+          nz = moved.z;
+        }
+      }
+      p.x = nx;
+      p.z = nz;
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.
@@ -9784,10 +10038,14 @@ function stepWalker(dt) {
   const feet = walker.pos;
   if (inPod) {
     lockWalkerInPod();
+  } else if (onLadder) {
+    // Y driven by climbRopeLadder.
   } else if (inTower) {
     // Auto-stair already set Y; still settle onto the nearest surface.
     feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 12, hatchOpen);
     syncTowerBackFloorTag();
+  } else if (outdoorNow || onBridge) {
+    feet.y = 0;
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
     feet.y = dropTowardFloor(feet.y, inside, dt);
@@ -9884,6 +10142,11 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
+  if (event.code === 'Escape' && !document.getElementById('gatePad')?.hidden) {
+    closeGatePad();
+    event.preventDefault();
+    return;
+  }
   if (event.code === 'Escape' && !document.getElementById('codePad')?.hidden) {
     if (termView !== 'desktop') setTerminalView('desktop');
     else closeTerminalPad();
@@ -9893,13 +10156,19 @@ window.addEventListener('keydown', (event) => {
   const tag = event.target && event.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   // Platform / stair corridor: Space flips facing without moving.
-  if (event.code === 'Space' && walker && isTowerDoll(currentDoll) && walker.stairLock) {
+  if (event.code === 'Space' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive()) && walker.stairLock) {
     if (!event.repeat) toggleTowerCorridorFacing();
     event.preventDefault();
     return;
   }
+  // O: 6F west gate exit code while on the outer landing.
+  if (event.code === 'KeyO' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
+    if (!event.repeat) tryExitTowerWestGateWithCode();
+    event.preventDefault();
+    return;
+  }
   // P: roof hatch first (hard to click overhead), else outer-door pass.
-  if (event.code === 'KeyP' && walker && isTowerDoll(currentDoll)) {
+  if (event.code === 'KeyP' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
     if (!event.repeat) {
       if (!tryTowerRoofHatchPass()) tryTowerOuterDoorPass();
     }
@@ -9974,11 +10243,21 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         ? `高塔 ${pad?.floor || '?'} 层${slotName}白点（${markHint}）：点击选择朝向并烙印`
         : `高塔 ${pad?.floor || '?'} 层${slotName}白点（${markHint}）：先把印章放入背包再烙印`);
     }
+    else if (type === 'tower-west-gate') {
+      setStatus('六层高塔大门：站在吊桥上点击，立即传到 6 层外门平台');
+    }
+    else if (type === 'rope-ladder') {
+      setStatus('深井东侧绳梯：靠近后 W/↑ 上、S/↓ 下');
+    }
     else if (type === 'tower-door') {
       if (door.isHatch) {
         setStatus(door.open
           ? '天台门（已开）：按 P 或点击关闭并回到楼道'
           : '天台门：按 P 或点击打开并上到天台');
+      } else if (door.ring === 'outer') {
+        setStatus(door.open
+          ? `高塔 ${door.floor} 层外圈门（已开）：点击可直接关闭`
+          : `高塔 ${door.floor} 层外圈门：打开需输入本层 4 位密钥`);
       } else {
         const where = door.ring === 'inner' ? '内圈' : '外圈';
         setStatus(`高塔 ${door.floor} 层${where}门，点击${door.open ? '关闭' : '打开'}`);
@@ -10213,13 +10492,25 @@ document.getElementById('observerMode').addEventListener('click', () => {
     exitWalker();
     return;
   }
+  if (outdoorExplore) {
+    if (!reality) {
+      setStatus('请先生成现实建筑');
+      return;
+    }
+    const walkBuilding = document.getElementById('walkBuilding');
+    if (walkBuilding) walkBuilding.value = 'real';
+    currentDoll = 'jailer';
+    refreshCharMenu();
+    enterWalker();
+    return;
+  }
   if (isTowerViewMode()) {
     if (!reality) {
       setStatus('请先复制锚定建筑');
       return;
     }
     const walkBuilding = document.getElementById('walkBuilding');
-    if (walkBuilding) walkBuilding.value = 'reality';
+    if (walkBuilding) walkBuilding.value = 'real';
     currentDoll = 'tower1';
     refreshCharMenu();
     enterWalker();
@@ -10231,6 +10522,17 @@ document.getElementById('observerMode').addEventListener('click', () => {
   document.getElementById('walkPanel').hidden = false;
   document.querySelector('#walkBuilding option[value="anchor"]').disabled = !anchor;
   setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
+});
+document.getElementById('outdoorExploreBtn')?.addEventListener('click', () => {
+  setOutdoorExplore(!outdoorExplore);
+});
+document.getElementById('gatePadClose')?.addEventListener('click', () => closeGatePad());
+document.getElementById('gatePadSubmit')?.addEventListener('click', () => submitGatePad());
+document.getElementById('gatePadEntry')?.addEventListener('keydown', (event) => {
+  if (event.code === 'Enter') {
+    event.preventDefault();
+    submitGatePad();
+  }
 });
 const walkPlace = document.getElementById('walkPlace');
 for (const spot of placeSpots()) {
@@ -10520,8 +10822,9 @@ function refreshCharMenu() {
   if (!list) return;
   list.replaceChildren();
   // While walking, menu follows the active cast; otherwise follow the orbit view.
-  const towerMode = walker ? isTowerDoll(currentDoll) : isTowerViewMode();
-  for (const doll of dollsForCast(towerMode)) {
+  const outdoorMode = outdoorExplore || (walker && isOutdoorDoll(currentDoll));
+  const towerMode = !outdoorMode && (walker ? isTowerDoll(currentDoll) : isTowerViewMode());
+  for (const doll of dollsForCast(towerMode, outdoorMode)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.doll = doll.id;
