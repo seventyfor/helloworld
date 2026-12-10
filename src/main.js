@@ -223,6 +223,8 @@ let reality = null;
 let anchor = null;
 // 'copy' = sidebar duplicate; 'seal' = return-mark world. Only copy shows the walk HUD tools.
 let anchorSource = null;
+// Declared early: tower boot calls isTowerCastActive → must not hit TDZ on walker.
+let walker = null;
 
 function beginBuilding(kind, color) {
   ensurePacks();
@@ -2559,6 +2561,7 @@ let orbitView = 'persp';
 let currentDoll = 'bolchi';
 let showReal = true;
 let showAnchor = true;
+let outdoorExplore = false;
 
 /** Shared medieval tower materials (reality + seal-anchor copies). */
 function makeTowerSurfaceMaterials() {
@@ -3071,7 +3074,6 @@ function makeTowerAnchor() {
 
 buildTowerComplex();
 
-let outdoorExplore = false;
 let outdoorRoot = null;
 let ropeLadder = null;
 let drawbridge = null;
@@ -3313,9 +3315,11 @@ function isTowerViewMode() {
 }
 
 function isTowerCastActive() {
-  // Orbit tower view, or any walker currently in tower gameplay (incl. 新狱卒).
+  // Orbit tower view, or 1–9 / 新狱卒 eligible to use tower floor brands.
+  // Do not call inTowerGameplay() here: tower boot runs before later helpers settle,
+  // and region matching already uses inTowerGameplay() at brand / 锚入 time.
   if (isTowerViewMode()) return true;
-  if (walker && inTowerGameplay()) return true;
+  if (isOutdoorDoll(currentDoll) && outdoorExplore) return true;
   return isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !outdoorExplore;
 }
 
@@ -4006,7 +4010,6 @@ function activatePick(result) {
 
 let pointerDown = null;
 let observer = false;
-let walker = null;
 let savedCamera = null;
 const joy = { x: 0, y: 0 };
 const moveKeys = new Set();
