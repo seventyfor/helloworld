@@ -3349,11 +3349,6 @@ function applyFloorVisibility() {
 
 const VIEWS = {
   persp: { pos: [-6, 16, -14], target: [10, 6, 7.5] },
-  top: { pos: [10, 46, 1.2], target: [10, 4, 7.5] },
-  south: { pos: [10, 8, -16], target: [10, 6, 7.5] },
-  north: { pos: [10, 8, 31], target: [10, 6, 7.5] },
-  east: { pos: [-16, 8, 7.5], target: [10, 6, 7.5] },
-  west: { pos: [78, 18, 7.5], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
   tower: { pos: [TOWER_CENTER_X + 42, 28, TOWER_CENTER_Z + 28], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
   hut: jailerHutView(),
 };
@@ -3522,7 +3517,7 @@ function setView(name, { doll, quiet = false } = {}) {
     return;
   }
 
-  // 三层建筑及其方位/俯视：默认 Bolchi（在 2-4）
+  // 三层建筑：默认 Bolchi（在 2-4）
   if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
   // Scene buttons (no doll override) always land on Bolchi.
   currentDoll = dollFitsView(doll, next) ? doll : 'bolchi';
@@ -3537,20 +3532,6 @@ function setView(name, { doll, quiet = false } = {}) {
       ? '三层建筑视角：人偶「Bolchi」，平视出生在 2-4'
       : `三层建筑视角：已切换到「${dollById(currentDoll).name}」，平视出生在 2-4`);
   }
-}
-
-const cursorNdc = new THREE.Vector2();
-let cursorValid = false;
-function zoomBy(factor) {
-  const prevDist = camera.position.distanceTo(controls.target);
-  const newDist = Math.min(controls.maxDistance, Math.max(controls.minDistance, prevDist * factor));
-  if (Math.abs(newDist - prevDist) < 1e-4) return;
-  const mouse = cursorValid ? cursorNdc : new THREE.Vector2(0, 0);
-  const dir = new THREE.Vector3(mouse.x, mouse.y, 1).unproject(camera).sub(camera.position).normalize();
-  const delta = prevDist - newDist;
-  camera.position.addScaledVector(dir, delta);
-  controls.target.addScaledVector(dir, delta);
-  controls.update();
 }
 
 function setStatus(text) { statusEl.textContent = text; }
@@ -10647,12 +10628,6 @@ window.addEventListener('keyup', (event) => {
 });
 window.addEventListener('blur', () => moveKeys.clear());
 renderer.domElement.addEventListener('pointermove', (event) => {
-  const rect = renderer.domElement.getBoundingClientRect();
-  cursorNdc.set(
-    ((event.clientX - rect.left) / rect.width) * 2 - 1,
-    -((event.clientY - rect.top) / rect.height) * 2 + 1,
-  );
-  cursorValid = true;
   if (walker && pointerDown && (event.buttons & 1)) {
     const dx = event.clientX - pointerDown.x;
     const dy = event.clientY - pointerDown.y;
@@ -10792,16 +10767,7 @@ renderer.domElement.addEventListener('contextmenu', (event) => event.preventDefa
 document.querySelectorAll('[data-view]').forEach((btn) => {
   btn.addEventListener('click', () => {
     setView(btn.dataset.view);
-    // setView already sets status for 三层建筑 / 高塔 / 小屋.
-    if (!['persp', 'tower', 'hut'].includes(btn.dataset.view)) {
-      setStatus(`已切换到${btn.textContent}视角（默认 Bolchi）`);
-    }
   });
-});
-document.getElementById('zoomIn').addEventListener('click', () => zoomBy(0.8));
-document.getElementById('zoomOut').addEventListener('click', () => zoomBy(1.25));
-document.getElementById('resetView').addEventListener('click', () => {
-  setView('persp');
 });
 document.getElementById('floorToggle').addEventListener('click', (event) => {
   const btn = event.target.closest('[data-floor]');
