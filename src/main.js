@@ -2781,8 +2781,16 @@ function alignTowerBySeals() {
   return true;
 }
 
+/** Park the reality tower back at the unaligned origin (after seal overlap). */
+function resetTowerRealityMount() {
+  if (!towerRealityMount) return;
+  towerRealityMount.position.set(0, 0, 0);
+  towerRealityMount.quaternion.identity();
+  towerRealityMount.scale.set(1, 1, 1);
+  towerRealityMount.updateMatrixWorld(true);
+}
+
 function removeTowerAnchor() {
-  if (!towerAnchorMount && !towerAnchorComplex) return;
   clearTowerPadPicks(towerSeal.anchorPads);
   towerSeal.anchorPads = [];
   // Drop any ray picks that still hang under the doomed mount (doors / leaves).
@@ -2804,14 +2812,40 @@ function removeTowerAnchor() {
     towerAnchorMount = null;
   }
   towerAnchorComplex = null;
-  // Reality tower may have been rotated to match seals — park it back at origin.
-  if (towerRealityMount) {
-    towerRealityMount.position.set(0, 0, 0);
-    towerRealityMount.quaternion.identity();
-    towerRealityMount.scale.set(1, 1, 1);
-    towerRealityMount.updateMatrixWorld(true);
-  }
+  // Same as removing the building anchor: reality tower returns to its own pose.
+  resetTowerRealityMount();
   syncTowerVisual();
+}
+
+/**
+ * Tear down the live seal-created anchor world (building + tower).
+ * Same lifecycle as the three-storey building: 锚出 / erase always deletes the world.
+ * Tower-only extra: reality/anchor towers were overlapped by green+red pads.
+ */
+function destroySealLiveWorld() {
+  seal.phase = null;
+  seal.live = null;
+  seal.triggerAt = 0;
+  seal.echo = null;
+  seal.echoPods = null;
+  seal.echoBarriers = null;
+  echoItems.seal = null;
+  echoItems.key = null;
+  echoItems.pot = null;
+  echoItems.nuke = null;
+  echoItems.lamp = null;
+  if (walker?.building?.kind === 'anchor' && reality) {
+    walker.building = reality;
+  }
+  // removeAnchor refuses while phase is set — phase already cleared above.
+  if (anchor) removeAnchor();
+  removeTowerAnchor();
+  showReal = true;
+  showAnchor = false;
+  applyShownBuildings();
+  updatePairs();
+  refreshEnterButton();
+  refreshStateButtons();
 }
 
 function makeTowerAnchor() {
@@ -4716,27 +4750,9 @@ function eraseAnchorMark() {
     setSealNotice('已有回归印记时不能擦除锚定印记', true);
     return;
   }
-  // Void any live / seal-built anchor world tied to this brand first.
-  const hadLive = !!(seal.phase || seal.live);
-  seal.phase = null;
-  seal.live = null;
-  seal.triggerAt = 0;
-  seal.echo = null;
-  seal.echoPods = null;
-  seal.echoBarriers = null;
-  if (walker?.building?.kind === 'anchor') {
-    walker.building = reality;
-    walker.pose = 'stand';
-    walker.eye = EYE_HEIGHT;
-    walker.podIndex = -1;
-  }
-  if (anchor && (anchorSource === 'seal' || hadLive)) {
-    removeAnchor();
-  }
-  removeTowerAnchor();
-  showReal = true;
-  showAnchor = false;
-  applyShownBuildings();
+  // World is deleted on 锚出 already; erase also destroys any leftover live world,
+  // then voids the brand itself (same as the three-storey building).
+  destroySealLiveWorld();
   paintArrow(alignDoor(reality), 'gray');
   clearTowerPadBrand('green');
   clearTowerPadBrand('red');
@@ -4748,6 +4764,7 @@ function eraseAnchorMark() {
   seal.nextBrandAt = 0;
   seal.nextEvents = [];
   seal.returnBind = null;
+  seal.returnMarked = false;
   seal.boundIds = [];
   seal.boundEntries = [];
   seal.lastSample = null;
@@ -4755,8 +4772,8 @@ function eraseAnchorMark() {
   refreshEnterButton();
   refreshStateButtons();
   updateSealHud();
-  setSealNotice('已擦除锚定印记，相关锚定世界已作废。可重新烙下新的锚定印记', false);
-  setStatus('锚定印记已擦除，旧的锚定世界作废');
+  setSealNotice('已擦除锚定印记。可重新烙下新的锚定印记', false);
+  setStatus('锚定印记已擦除');
 }
 
 function stampReturnMark() {
@@ -5004,19 +5021,11 @@ function advanceSealPhase() {
     shiftBoundItems('real');
     seal.boundIds = [];
     seal.boundEntries = [];
-    seal.phase = null;
-    seal.live = null;
-    seal.triggerAt = 0;
-    seal.echo = null;
     seal.lastSample = null;
-    removeAnchor();
-    // Seal also spawned a tower+well copy; delete it with the building world.
-    removeTowerAnchor();
-    showReal = true;
-    showAnchor = false;
-    applyShownBuildings();
-    refreshEnterButton();
-    setStatus('已锚出回到现实，这个锚定世界已删除。锚定印记还在，下一个回归印记用的是触发时记下的新起点');
+    // Same as the three-storey building: returning to reality deletes the old
+    // anchor world immediately (building copy + tower copy). The brand mark stays.
+    destroySealLiveWorld();
+    setStatus('已锚出回到现实，旧的锚定世界已删除。锚定印记还在，下一个回归印记用的是触发时记下的新起点');
   }
   refreshStateButtons();
   updateSealHud();
@@ -8172,9 +8181,9 @@ function updateSealHud() {
     else if (seal.phase === 'prep-in') text = '锚入准备期：门、窗和物体只是过去的影像，碰不到，也不能改。';
     else if (seal.phase === 'in') text = '锚入期：它们按过去运动，会把人偶推开，人偶推不动它们。重叠才会湮灭。';
     else if (seal.phase === 'prep-out') text = '锚出准备期：人偶还在锚定世界里，刚体仍会把人偶推开。现在不会湮灭，回到现实才挖。';
-    else if (seal.returnMarked && seal.nextBrandAt) text = '这个回归印记绑定的是上一次触发时记下的新世界，和已经锚出或仍在的旧世界无关。';
-    else if (seal.returnMarked) text = '回归印记已在门上。点它选择是否触发。';
-    else if (seal.branded && seal.nextBrandAt) text = '当前锚定印记由回归印记转成。可再烙回归，或用灰色擦除此锚定（世界作废）。';
+    else if (seal.returnMarked && seal.nextBrandAt) text = '这个回归印记绑定的是上一次触发时记下的新世界，和已经锚出的旧世界无关。';
+    else if (seal.returnMarked) text = '回归印记已烙下。点它选择是否触发。';
+    else if (seal.branded && seal.nextBrandAt) text = '已回到现实，旧锚定世界已删除。当前绿印是新的锚定印记起点，可再烙回归，或灰色擦除印记。';
     else if (seal.branded) text = '锚定印记已记下起点。可烙回归，或用灰色擦除锚定印记。';
     if (hint.textContent !== text) hint.textContent = text;
     hint.classList.toggle('is-warn', !!(noticed && seal.noticeWarn));
@@ -8982,7 +8991,8 @@ function switchWalkerTowerWorld(kind) {
   applyWalkerOutfit();
   if (kind === 'anchor') {
     showAnchor = true;
-    if (towerAnchorMount) showReal = false;
+    // Match three-storey 锚入期: only the anchor world is shown.
+    if (towerAnchorMount || seal.phase === 'in') showReal = false;
   } else {
     showReal = true;
   }
