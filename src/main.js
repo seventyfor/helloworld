@@ -7613,7 +7613,19 @@ function placeWalkerGroup() {
     walker.group.quaternion.copy(buildingQ).multiply(podLieQuaternion(pod?.rotation.y || 0));
     if (feet) planted.set(feet.x, feet.y, feet.z);
   } else {
-    const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -walker.yaw);
+    // Tower corridor: final yaw comes from travel direction (down = reverse of up).
+    let faceYaw = walker.yaw;
+    if (
+      isTowerDoll(currentDoll)
+      && walker.stairLock
+      && !isOnRoofDeck(walker.pos.y)
+    ) {
+      const goingUp = towerCorridorAscending();
+      faceYaw = stairYawAtPoint(walker.pos.x, walker.pos.z, goingUp);
+      walker.yaw = faceYaw;
+      walker.stairAscending = goingUp;
+    }
+    const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -faceYaw);
     walker.group.quaternion.copy(buildingQ).multiply(yawQ);
     planted.y += 0.03;
   }
@@ -7757,18 +7769,20 @@ function syncWalkerCamera() {
     else inward.set(0, 0, 1);
     const focus = walker.pos.clone().add(new THREE.Vector3(0, 0.55 * TOWER_DOLL_SCALE, 0));
     const ascending = towerCorridorAscending();
-    // Downstairs faces the opposite tangent from upstairs (always look along travel).
+    // Body faces travel: downhill is the reverse tangent of uphill.
     const yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-    const pitch = ascending ? -0.14 : 0.18;
+    const pitch = ascending ? -0.14 : 0.2;
     walker.yaw = yaw;
     walker.pitch = pitch;
     walker.stairAscending = ascending;
     placeWalkerGroup();
-    const forward = lookLocal(yaw, 0).normalize();
+    // Keep the camera on the "behind when ascending" side of the corridor so a
+    // downhill turn is visible (you see the doll face the other way).
+    const upTangent = lookLocal(stairYawAtPoint(walker.pos.x, walker.pos.z, true), 0).normalize();
     const camLocal = focus.clone()
-      .addScaledVector(forward, -1.35)
+      .addScaledVector(upTangent, -1.35)
       .addScaledVector(inward, 0.55)
-      .add(new THREE.Vector3(0, 0.55, 0));
+      .add(new THREE.Vector3(0, ascending ? 0.55 : 0.7, 0));
     const camR = Math.hypot(camLocal.x - TOWER_CENTER_X, camLocal.z - TOWER_CENTER_Z);
     if (camR > 0.01) {
       const want = Math.min(TOWER_RADIUS - 0.35, Math.max(OUTER_RING_R + 0.25, rMid - 0.15));
@@ -8388,16 +8402,20 @@ function updateTowerStairMode() {
   }
   if (state.onStairs || state.onLanding) {
     const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
-    if (moveKeys.has('ArrowUp')) {
+    const wantUp = moveKeys.has('ArrowUp') || (walker.stairLock && moveKeys.has('KeyW'));
+    const wantDown = moveKeys.has('ArrowDown') || (walker.stairLock && moveKeys.has('KeyS'));
+    if (wantUp) {
       walker.stairMode = 'up';
       walker.stairAscending = true;
-    } else if (moveKeys.has('ArrowDown')) {
+    } else if (wantDown) {
       // Floor-1 outer door is the well floor: no further downward stair.
       if (onFloor1Deck && state.onLanding) {
         if (walker.stairMode === 'down') walker.stairMode = null;
       } else {
         walker.stairMode = 'down';
         walker.stairAscending = false;
+        // Snap facing downhill immediately when switching to descend.
+        walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, false);
       }
     }
   }
@@ -8552,8 +8570,6 @@ function stepWalker(dt) {
     if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
       walker.stairMode = null;
     } else {
-      const prevX = walker.pos.x;
-      const prevZ = walker.pos.z;
       const step = stepAlongStair(
         walker.pos.x, walker.pos.z, walker.pos.y,
         ascending, 1.55 * dt, hatchOpen,
@@ -8566,9 +8582,8 @@ function stepWalker(dt) {
       walker.pos.x = moved.x;
       walker.pos.z = moved.z;
       walker.pos.y = step.y;
-      // Face along the step taken: downstairs is the reverse tangent of upstairs.
-      const tangYaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-      walker.yaw = yawFromStep(walker.pos.x - prevX, walker.pos.z - prevZ, tangYaw);
+      // Downstairs always faces the reverse outer-ring tangent of upstairs.
+      walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
       walker.pitch = ascending ? -0.14 : 0.2;
       if (step.atHatch && !hatchOpen) {
         setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
