@@ -485,7 +485,7 @@ function makeRingDoor({
   const pivot = new THREE.Group();
   pivot.position.set(j0.x, 0, j0.z);
 
-  const { geo, feedA0, feedA1, feedY1 } = makeArcDoorGeometry(
+  const { geo } = makeArcDoorGeometry(
     radius, y0, doorA0, doorA1, withFeed,
   );
   // Shift geometry so hinge jamb (j0) is at local origin.
@@ -532,41 +532,7 @@ function makeRingDoor({
   markSolid(stampOut);
   stampOut.raycast = () => {};
   pivot.add(stampOut);
-
-  // Feed-window frame: zero-thickness strips on the door surface (no box depth).
-  if (withFeed) {
-    const frameMat = new THREE.MeshBasicMaterial({
-      color: 0x2a1c12,
-      side: THREE.DoubleSide,
-    });
-    const faceOut = radial.clone();
-    const mkEdge = (ax, ay, az, bx, by, bz) => {
-      const a = toLocal(ax, ay, az);
-      const b = toLocal(bx, by, bz);
-      const mid = a.clone().add(b).multiplyScalar(0.5);
-      const edge = new THREE.Vector3().subVectors(b, a);
-      const len = edge.length() || 1;
-      edge.multiplyScalar(1 / len);
-      // PlaneGeometry lies in XY facing +Z; map X→across strip, Y→along edge, Z→outward.
-      let across = new THREE.Vector3().crossVectors(faceOut, edge);
-      if (across.lengthSq() < 1e-8) across = new THREE.Vector3(1, 0, 0);
-      across.normalize();
-      const face = new THREE.Vector3().crossVectors(edge, across).normalize();
-      const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.022, len), frameMat);
-      bar.position.copy(mid);
-      bar.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, edge, face));
-      markSolid(bar);
-      bar.raycast = () => {};
-      pivot.add(bar);
-    };
-    const f0 = pointOn(cx, cz, radius, feedA0);
-    const f1 = pointOn(cx, cz, radius, feedA1);
-    // Exact 30×30 cm rectangle on the door arc.
-    mkEdge(f0.x, y0, f0.z, f1.x, y0, f1.z);
-    mkEdge(f0.x, feedY1, f0.z, f1.x, feedY1, f1.z);
-    mkEdge(f0.x, y0, f0.z, f0.x, feedY1, f0.z);
-    mkEdge(f1.x, y0, f1.z, f1.x, feedY1, f1.z);
-  }
+  // Feed opening is cut into the leaf itself (no extra frame bars — they read as stray strips).
 
   // Invisible pick volume along the chord (easier to click than the thin arc).
   const chord = Math.hypot(j1.x - j0.x, j1.z - j0.z);
