@@ -115,7 +115,7 @@ export function slideJailerHut(x, z, dx, dz, doorOpen, bodyR = 0.18) {
  * Floor flush with ground; empty interior; north door only.
  * Wire edges show in 透视图; solids show in 真实模式.
  */
-export function createJailerHut({ markSolid, markWire, markVisual } = {}) {
+export function createJailerHut({ markSolid, markWire, markVisual, markSurface, doorOutMat, doorInMat } = {}) {
   const group = new THREE.Group();
   group.name = 'jailer-hut';
   group.position.set(HUT_CENTER_X, 0, HUT_CENTER_Z);
@@ -178,49 +178,52 @@ export function createJailerHut({ markSolid, markWire, markVisual } = {}) {
   boxPart(doorW + 0.24, 0.2, t + 0.06, wood, 0, doorH + 0.05, half - t / 2);
 
   // Door leaf (hinge on west jamb of the north opening).
+  // Opaque Chinese studded door texture (no translucent fill).
   const leafW = doorW - 0.06;
   const leafH = doorH - 0.08;
   const hingeLocalX = -doorW / 2 + 0.03;
   const pivot = new THREE.Group();
   pivot.position.set(hingeLocalX, leafH / 2 + 0.04, half - t / 2);
-  const leafGeo = new THREE.BoxGeometry(leafW, leafH, 0.07);
-  const leaf = new THREE.Mesh(
-    leafGeo,
-    new THREE.MeshLambertMaterial({ color: 0x5c3317 }),
-  );
+  const leafGeo = new THREE.BoxGeometry(leafW, leafH, 0.1);
+  const outMat = doorOutMat
+    ? doorOutMat.clone()
+    : new THREE.MeshStandardMaterial({ color: 0x8b1e1e, roughness: 0.84, metalness: 0.08 });
+  const inMat = doorInMat
+    ? doorInMat.clone()
+    : new THREE.MeshStandardMaterial({ color: 0x5c3317, roughness: 0.84, metalness: 0.05 });
+  if (outMat.map) {
+    outMat.map = outMat.map.clone();
+    outMat.map.repeat.set(1, 2);
+    outMat.map.needsUpdate = true;
+  }
+  if (inMat.map) {
+    inMat.map = inMat.map.clone();
+    inMat.map.repeat.set(1, 2);
+    inMat.map.needsUpdate = true;
+  }
+  // ±Z: outside (+Z / north) uses doorOut, inside uses doorIn.
+  const leaf = new THREE.Mesh(leafGeo, [
+    outMat, outMat, outMat, outMat, outMat, inMat,
+  ]);
   leaf.position.set(leafW / 2, 0, 0);
-  markSolid?.(leaf);
+  (markSurface || markSolid)?.(leaf);
   pivot.add(leaf);
   if (markWire) {
     const leafWire = new THREE.LineSegments(new THREE.EdgesGeometry(leafGeo), wireMat);
     leafWire.position.copy(leaf.position);
     markWire(leafWire);
     pivot.add(leafWire);
-    // Brown fill so the hut door is obvious in 透视图.
-    const fill = new THREE.Mesh(
-      new THREE.PlaneGeometry(leafW * 0.95, leafH * 0.95),
-      new THREE.MeshBasicMaterial({
-        color: 0x8b5a2b,
-        transparent: true,
-        opacity: 0.5,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    fill.position.copy(leaf.position);
-    markWire(fill);
-    pivot.add(fill);
   }
-  // Studs (real-mode detail only).
+  // Decorative gold studs on the outside face.
   for (let r = 0; r < 4; r += 1) {
     for (let c = 0; c < 2; c += 1) {
       const stud = new THREE.Mesh(
         new THREE.SphereGeometry(0.04, 8, 6),
-        new THREE.MeshLambertMaterial({ color: 0xc2a35a }),
+        new THREE.MeshStandardMaterial({ color: 0xc2a35a, roughness: 0.45, metalness: 0.55 }),
       );
-      stud.position.set(0.22 + c * 0.35, -0.7 + r * 0.45, 0.045);
+      stud.position.set(0.22 + c * 0.35, -0.7 + r * 0.45, 0.06);
       leaf.add(stud);
-      markSolid?.(stud);
+      (markSurface || markSolid)?.(stud);
     }
   }
   // 「小屋门」label on both faces (wire + solid).

@@ -49,3 +49,18 @@ test('solid mode swaps wire drawings for textured surfaces', () => {
   assert.equal(wire.visible, true);
   assert.equal(solid.visible, false);
 });
+
+test('surface doors stay opaque in both wire and real modes', () => {
+  const root = new THREE.Group();
+  const door = new THREE.Mesh();
+  door.userData.visual = true;
+  door.userData.kind = 'surface';
+  root.add(door);
+
+  applyVisualVisibility(root, true, false);
+  assert.equal(door.visible, true);
+  applyVisualVisibility(root, true, true);
+  assert.equal(door.visible, true);
+  applyVisualVisibility(root, false, true);
+  assert.equal(door.visible, false);
+});

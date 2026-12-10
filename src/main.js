@@ -101,7 +101,7 @@ const HANDLE_R = 0.05;
 const LEAF_GAP = 0.02;
 const GATE_W = 2.5;
 const GATE_H = 3.2;
-const GATE_T = 0.1;
+const GATE_T = 0.16;
 
 const COLOR = {
   wall: 0xd5e6f2,
@@ -513,6 +513,15 @@ function markSolid(obj) {
   obj.receiveShadow = true;
 }
 
+/** Opaque textured surface visible in both 透视图 and 真实模式 (gates / hut door). */
+function markSurface(obj) {
+  obj.userData.visual = true;
+  obj.userData.kind = 'surface';
+  obj.visible = true;
+  obj.castShadow = true;
+  obj.receiveShadow = true;
+}
+
 /** Outdoor grounds / ladder / bridge: shown only in real mode. */
 function markOutdoor(obj) {
   obj.userData.visual = true;
@@ -913,26 +922,6 @@ function makeDualStamp(text, width, height) {
   return { wire: mk(true), solid: mk(false) };
 }
 
-/** Translucent door fill so gates/doors read clearly in wire mode. */
-function makeDoorFill(width, height, color, asWire = true) {
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: asWire ? 0.42 : 0.55,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    }),
-  );
-  mesh.raycast = () => {};
-  if (asWire) markWire(mesh);
-  else markSolid(mesh);
-  return mesh;
-}
 
 function placeFacing(mesh, faceZ) {
   mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
@@ -2328,19 +2317,37 @@ function addGate(x, floor) {
   pivot.add(leaf);
 
   const box = new THREE.BoxGeometry(GATE_T, leafH, leafW);
+  // Stretch door stud texture along the tall leaf.
+  const pack = active.packs[floor] || active.packs[0];
+  const outsidePositive = x > BUILD_L / 2;
+  const outMat = pack.doorOut.clone();
+  const inMat = pack.doorIn.clone();
+  if (outMat.map) {
+    outMat.map = outMat.map.clone();
+    outMat.map.repeat.set(1.2, 2.4);
+    outMat.map.needsUpdate = true;
+  }
+  if (inMat.map) {
+    inMat.map = inMat.map.clone();
+    inMat.map.repeat.set(1.2, 2.4);
+    inMat.map.needsUpdate = true;
+  }
+  // ±X are the visible faces of the side gate (thin door in YZ).
+  const gateMesh = new THREE.Mesh(box, [
+    outsidePositive ? outMat : inMat,
+    outsidePositive ? inMat : outMat,
+    outMat, outMat, outMat, outMat,
+  ]);
+  markSurface(gateMesh);
+  gateMesh.userData.blocksSight = true;
+  sightMeshes.push(gateMesh);
+  leaf.add(gateMesh);
+
   const edgesGeo = new THREE.EdgesGeometry(box);
   const [solid, dash] = makeEdgeLines(edgesGeo, gateSolidMat, gateDashMat);
   markWire(solid);
   markWire(dash);
   leaf.add(solid, dash);
-
-  // Gold fill so the gate reads clearly in 透视图 (not just thin edges).
-  const fillWire = makeDoorFill(leafW * 0.96, leafH * 0.96, COLOR.gate, true);
-  fillWire.rotation.y = Math.PI / 2;
-  leaf.add(fillWire);
-  const fillSolid = makeDoorFill(leafW * 0.96, leafH * 0.96, 0xc9952e, false);
-  fillSolid.rotation.y = Math.PI / 2;
-  leaf.add(fillSolid);
 
   const rail = new LineSegmentsGeometry();
   rail.setPositions([
@@ -2367,16 +2374,6 @@ function addGate(x, floor) {
   const occ = new THREE.Mesh(box, occMat);
   markOcc(occ);
   leaf.add(occ);
-
-  const pack = active.packs[floor] || active.packs[0];
-  const outsidePositive = x > BUILD_L / 2;
-  const gateMesh = new THREE.Mesh(box, [
-    outsidePositive ? pack.doorOut : pack.doorIn,
-    outsidePositive ? pack.doorIn : pack.doorOut,
-    pack.doorOut, pack.doorOut, pack.doorOut, pack.doorOut,
-  ]);
-  markSolid(gateMesh);
-  leaf.add(gateMesh);
 
   // Labels on both faces (透视 + 真实).
   const outSign = outsidePositive ? 1 : -1;
@@ -2413,10 +2410,8 @@ function addGate(x, floor) {
   };
   pick.userData = { type: 'building-gate', door: record, gate: record };
   gateMesh.userData = { type: 'building-gate', door: record, gate: record };
-  fillWire.userData = { type: 'building-gate', door: record, gate: record };
   pickList.push(pick);
   pickList.push(gateMesh);
-  pickList.push(fillWire);
   active.gates.push(record);
   active.floorGroups[floor].add(pivot);
 }
@@ -3132,8 +3127,15 @@ function buildOutdoorEnvironment() {
   outdoorRoot.add(drawbridge.group);
   if (drawbridge.pick) pickList.push(drawbridge.pick);
   if (drawbridge.gate) pickList.push(drawbridge.gate);
-  // Hut uses wire+solid (visible in 透视图 and 真实模式), not outdoor-only.
-  jailerHut = createJailerHut({ markSolid, markWire, markVisual });
+  // Hut door uses Chinese studded door textures (opaque, both view modes).
+  ensurePacks();
+  const hutDoorOut = realPacks?.[2]?.doorOut; // chinese
+  const hutDoorIn = realPacks?.[2]?.doorIn;
+  jailerHut = createJailerHut({
+    markSolid, markWire, markVisual, markSurface,
+    doorOutMat: hutDoorOut,
+    doorInMat: hutDoorIn,
+  });
   outdoorRoot.add(jailerHut.group);
   if (jailerHut.door?.pick) pickList.push(jailerHut.door.pick);
   if (jailerHut.door?.leaf) pickList.push(jailerHut.door.leaf);
