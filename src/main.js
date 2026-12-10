@@ -7798,10 +7798,13 @@ function syncWalkerCamera() {
     const orbitYaw = walker.orbitYaw || 0;
     const orbitPitch = walker.orbitPitch ?? -0.28;
     const dir = lookLocal(orbitYaw, orbitPitch);
+    const towerGod = isTowerDoll(currentDoll);
     const focus = (podPose
       ? new THREE.Vector3(podPose.x, podPose.mattressY + 0.12, podPose.z)
-      : walker.pos.clone().add(new THREE.Vector3(0, 0.48, 0)));
-    const camLocal = focus.clone().addScaledVector(dir, inPod ? -1.45 : -1.65);
+      : walker.pos.clone().add(new THREE.Vector3(0, towerGod ? 0.32 : 0.48, 0)));
+    // Tower inmates are smaller — keep god view closer so the doll fills the frame.
+    const godDist = inPod ? -1.45 : (towerGod ? -1.05 : -1.65);
+    const camLocal = focus.clone().addScaledVector(dir, godDist);
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
     camera.up.copy(lookUpLocal(orbitYaw, orbitPitch).transformDirection(root.matrixWorld));
     controls.target.copy(focus).applyMatrix4(root.matrixWorld);
