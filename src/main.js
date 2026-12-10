@@ -7699,6 +7699,14 @@ function godViewYaw() {
   return Math.atan2(-dir.x, dir.z);
 }
 
+/** Travel up the helix? Down mode always reverses facing. */
+function towerCorridorAscending() {
+  if (!walker) return true;
+  if (walker.stairMode === 'down') return false;
+  if (walker.stairMode === 'up') return true;
+  return walker.stairAscending ?? true;
+}
+
 /** Keep tower-corridor facing on the live outer-ring tangent (rotates with the helix). */
 function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   if (!walker || !stairState || !isTowerDoll(currentDoll)) return false;
@@ -7706,16 +7714,17 @@ function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   if (stairState.onRoof || isOnRoofDeck(walker.pos.y)) return false;
   // Stairs and outer-door platforms share the same corridor tangent facing.
   if (!(stairState.onStairs || stairState.onLanding || stairState.inAnnulus)) return false;
-  const ascending = walker.stairMode === 'down'
-    ? false
-    : walker.stairMode === 'up'
-      ? true
-      : (walker.stairAscending ?? true);
-  walker.stairAscending = ascending;
+  const ascending = towerCorridorAscending();
   const target = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-  // Fine-tune toward the current tangent so facing visibly turns with the spiral.
-  const maxStep = Math.max(0.25, Math.min(3.2, (dt || 1 / 60) * 12));
-  walker.yaw = approachYaw(walker.yaw, target, maxStep);
+  // Going down flips 180° — snap so the doll does not keep facing uphill.
+  const flipped = walker.stairAscending != null && walker.stairAscending !== ascending;
+  walker.stairAscending = ascending;
+  if (flipped || !ascending) {
+    walker.yaw = target;
+  } else {
+    const maxStep = Math.max(0.25, Math.min(3.2, (dt || 1 / 60) * 12));
+    walker.yaw = approachYaw(walker.yaw, target, maxStep);
+  }
   walker.pitch = ascending ? -0.14 : 0.18;
   return true;
 }
@@ -7747,11 +7756,8 @@ function syncWalkerCamera() {
     if (inward.lengthSq() > 1e-6) inward.normalize();
     else inward.set(0, 0, 1);
     const focus = walker.pos.clone().add(new THREE.Vector3(0, 0.55 * TOWER_DOLL_SCALE, 0));
-    const ascending = walker.stairMode === 'down'
-      ? false
-      : walker.stairMode === 'up'
-        ? true
-        : (walker.stairAscending ?? true);
+    const ascending = towerCorridorAscending();
+    // Downstairs faces the opposite tangent from upstairs (always look along travel).
     const yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
     const pitch = ascending ? -0.14 : 0.18;
     walker.yaw = yaw;
@@ -8540,12 +8546,14 @@ function stepWalker(dt) {
   // Auto-walk along stairs when ArrowUp/Down mode is active.
   if (inTower && !inPod && !immobile && walker.stairMode && stairState && !isOnRoofDeck(walker.pos.y)
     && (stairState.onStairs || stairState.onLanding || walker.stairLock)) {
-    const ascending = walker.stairMode === 'up';
+    const ascending = walker.stairMode !== 'down';
     walker.stairAscending = ascending;
     // Floor-1 outer door is floor level — down mode ends on that landing (no stairs below).
     if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
       walker.stairMode = null;
     } else {
+      const prevX = walker.pos.x;
+      const prevZ = walker.pos.z;
       const step = stepAlongStair(
         walker.pos.x, walker.pos.z, walker.pos.y,
         ascending, 1.55 * dt, hatchOpen,
@@ -8558,8 +8566,9 @@ function stepWalker(dt) {
       walker.pos.x = moved.x;
       walker.pos.z = moved.z;
       walker.pos.y = step.y;
-      // Live outer-ring tangent at the new position (turns continuously around the helix).
-      walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
+      // Face along the step taken: downstairs is the reverse tangent of upstairs.
+      const tangYaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
+      walker.yaw = yawFromStep(walker.pos.x - prevX, walker.pos.z - prevZ, tangYaw);
       walker.pitch = ascending ? -0.14 : 0.2;
       if (step.atHatch && !hatchOpen) {
         setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');

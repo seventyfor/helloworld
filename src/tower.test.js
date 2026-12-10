@@ -217,11 +217,27 @@ test('stair facing stays tangent to the outer wall and reverses downhill', () =>
   const ccz = Math.cos(ang);
   assert.ok(Math.abs(fx(up) * ccx + fz(up) * ccz - 1) < 1e-9);
   assert.ok(Math.abs(fx(down) * -ccx + fz(down) * -ccz - 1) < 1e-9);
-  // Down is the reverse of up.
+  // Down is the reverse of up (about 180°).
   assert.ok(Math.abs(fx(up) * fx(down) + fz(up) * fz(down) + 1) < 1e-9);
+  let turn = Math.abs(down - up);
+  if (turn > Math.PI) turn = Math.PI * 2 - turn;
+  assert.ok(Math.abs(turn - Math.PI) < 1e-9);
   // yawFromStep follows the chord of travel.
   assert.ok(Math.abs(yawFromStep(ccx, ccz) - up) < 1e-9);
   assert.ok(Math.abs(yawFromStep(-ccx, -ccz) - down) < 1e-9);
+
+  // A downhill step returns the reversed facing yaw.
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const a = SOUTH + landingHalfAngle() + 1.0;
+  const x = TOWER_CENTER_X + Math.cos(a) * r;
+  const z = TOWER_CENTER_Z + Math.sin(a) * r;
+  const y = TOWER_BASE_Y + TOWER_FLOOR_H + 2;
+  const upStep = stepAlongStair(x, z, y, true, 0.4);
+  const downStep = stepAlongStair(x, z, y, false, 0.4);
+  assert.ok(upStep.yaw != null && downStep.yaw != null);
+  let stepTurn = Math.abs(downStep.yaw - upStep.yaw);
+  if (stepTurn > Math.PI) stepTurn = Math.PI * 2 - stepTurn;
+  assert.ok(stepTurn > 2.5);
 });
 
 test('stair facing rotates with plan angle around the outer ring', () => {
