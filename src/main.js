@@ -51,7 +51,8 @@ import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
-  DEFAULT_OPEN, DOOR_HOLD, DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, canToggleSideGate,
+  DEFAULT_OPEN, DOOR_HOLD, DOLLS, OUTDOOR_DOLLS, TOWER_DOLLS,
+  canToggleDoor, canToggleHatch, canToggleSideGate,
   dollById, dollsForCast,
   isTowerDoll, isOutdoorDoll, dollRooms,
   forcedOpen, segmentHitsSphere,
@@ -3300,7 +3301,35 @@ function currentBodyKg() {
   return look.bodyKg ?? BODY_KG;
 }
 
-function setView(name) {
+function defaultDollForView(name) {
+  if (name === 'hut') return 'jailer';
+  if (name === 'tower') return 'tower1';
+  return 'bolchi';
+}
+
+function dollFitsView(dollId, name) {
+  const look = dollById(dollId);
+  if (!look) return false;
+  if (name === 'hut') return isOutdoorDoll(dollId);
+  if (name === 'tower') return look.cast === 'tower';
+  return look.cast !== 'tower' && !isOutdoorDoll(dollId);
+}
+
+function viewForDoll(look) {
+  if (!look) return 'persp';
+  if (isOutdoorDoll(look.id)) return 'hut';
+  if (look.cast === 'tower') return 'tower';
+  return 'persp';
+}
+
+function dollSceneReady(look) {
+  const next = viewForDoll(look);
+  if (next === 'hut') return orbitView === 'hut' && outdoorExplore;
+  if (next === 'tower') return orbitView === 'tower' && !outdoorExplore;
+  return orbitView !== 'hut' && orbitView !== 'tower' && !outdoorExplore;
+}
+
+function setView(name, { doll, quiet = false } = {}) {
   const next = VIEWS[name] ? name : 'persp';
   const wasTower = isTowerViewMode();
   orbitView = next;
@@ -3312,37 +3341,45 @@ function setView(name) {
     btn.classList.toggle('active', btn.dataset.view === next);
   });
 
-  // View → default doll: 三层建筑 Bolchi / 高塔 1号 / 小屋 新狱卒
+  const chosen = dollFitsView(doll, next) ? doll : defaultDollForView(next);
+
+  // View → doll: 三层建筑 Bolchi / 高塔 1号 / 小屋 新狱卒（可被 doll 覆盖）
   if (next === 'hut') {
     setOutdoorExplore(true, { syncView: false });
-    currentDoll = 'jailer';
+    currentDoll = chosen;
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
-    setStatus('小屋视角：已切至小屋透视图，平视默认「新狱卒」');
+    if (!quiet) setStatus('小屋视角：已切至小屋透视图，平视默认「新狱卒」');
     return;
   }
 
   if (next === 'tower') {
     if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
-    currentDoll = 'tower1';
+    currentDoll = chosen;
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
     moveSealToTowerFloor1();
-    setStatus('高塔视角：默认「1号」；印章在 1 层内圈，内圈白点可烙印');
+    if (!quiet) {
+      setStatus(chosen === 'tower1'
+        ? '高塔视角：默认「1号」；印章在 1 层内圈，内圈白点可烙印'
+        : `高塔视角：已切换到「${dollById(chosen).name}」`);
+    }
     return;
   }
 
-  // 三层建筑及其方位/俯视：退出小屋/高塔 cast，默认 Bolchi
+  // 三层建筑及其方位/俯视
   if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
-  currentDoll = 'bolchi';
+  currentDoll = chosen;
   applyWalkerOutfit();
   refreshCharMenu();
   syncTowerSealPadVisibility();
   if (wasTower && !walker) moveSealToHome();
-  if (next === 'persp') {
-    setStatus('三层建筑视角：默认「Bolchi」');
+  if (!quiet && next === 'persp') {
+    setStatus(chosen === 'bolchi'
+      ? '三层建筑视角：默认「Bolchi」'
+      : `三层建筑视角：已切换到「${dollById(chosen).name}」`);
   }
 }
 
@@ -9189,51 +9226,54 @@ function transferAlignSealPaint(prevExplore, nextExplore) {
   }
 }
 
+function sameCastWalk(look) {
+  if (!walker) return false;
+  if (isOutdoorDoll(look.id)) return isOutdoorDoll(currentDoll);
+  if (look.cast === 'tower') return isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll);
+  return !isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll);
+}
+
 function switchDoll(id) {
-  const look = dollById(id);
-  if (outdoorExplore && !isOutdoorDoll(look.id)) {
-    setStatus('外部探索模式下只能使用「新狱卒」');
-    return;
-  }
-  if (!outdoorExplore && isOutdoorDoll(look.id)) {
-    setStatus('请先打开「外部探索」，再使用新狱卒');
-    return;
-  }
-  if (isTowerViewMode() && look.cast !== 'tower') {
-    setStatus('高塔视角下只能切换 1号–9号人偶，不能使用三层楼的人偶');
-    return;
-  }
-  if (!isTowerViewMode() && look.cast === 'tower' && !walker) {
-    setStatus('请先切到「高塔」视角，再选择塔内人偶');
-    return;
-  }
-  if (walker && isTowerDoll(currentDoll) && look.cast !== 'tower') {
-    setStatus('塔内平视只能切换 1号–9号人偶');
-    return;
-  }
-  if (walker && !isTowerDoll(currentDoll) && look.cast === 'tower') {
-    setStatus('三层楼平视不能切换高塔人偶，请先退出平视并切到高塔视角');
-    return;
-  }
+  const known = DOLLS.concat(TOWER_DOLLS, OUTDOOR_DOLLS).some((d) => d.id === id);
+  if (!known) return;
+  const chosen = dollById(id);
+  const nextView = viewForDoll(chosen);
   const prevExplore = isFloor2Explore();
-  currentDoll = look.id;
+
+  // Cross-cast while walking → leave first-person, then switch the orbit scene.
+  if (walker && !sameCastWalk(chosen)) {
+    exitWalker(true);
+  }
+
+  if (!dollSceneReady(chosen)) {
+    setView(nextView, { doll: chosen.id, quiet: true });
+  } else {
+    currentDoll = chosen.id;
+    applyWalkerOutfit();
+    refreshCharMenu();
+  }
+
   const nextExplore = isFloor2Explore();
   transferAlignSealPaint(prevExplore, nextExplore);
-  applyWalkerOutfit();
-  refreshCharMenu();
   applyExploreMode();
   if (anchor) alignReality();
+
   if (!walker) {
-    setStatus(look.cast === 'tower'
-      ? `已选定 ${look.name}（${look.room}，${look.bodyJin} 斤）。高塔平视会在该层内圈出现`
-      : nextExplore
-        ? `已选定 ${look.name}（${look.room}）。二层探索模式：出生在 2-1，印章也在 2-1`
-        : `已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
+    if (chosen.cast === 'tower') {
+      setStatus(`已选定 ${chosen.name}（${chosen.bodyJin} 斤）：高塔场景。平视出现在 ${chosen.towerFloor} 层内圈`);
+    } else if (isOutdoorDoll(chosen.id)) {
+      setStatus(`已选定 ${chosen.name}（${chosen.bodyJin} 斤）：小屋场景。平视出生在小屋门外`);
+    } else if (nextExplore) {
+      setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。二层探索模式出生在 2-1`);
+    } else {
+      setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。进入平视后在休眠仓醒来`);
+    }
     return;
   }
+
   if (walker.podIndex >= 0) exitSleepPod(null);
-  if (look.cast === 'tower') {
-    const spawn = towerInnerSpawn(look.towerFloor);
+  if (chosen.cast === 'tower') {
+    const spawn = towerInnerSpawn(chosen.towerFloor);
     walker.pos.set(spawn.x, spawn.y, spawn.z);
     walker.yaw = spawn.yaw;
     walker.pitch = 0.15;
@@ -9241,13 +9281,29 @@ function switchDoll(id) {
     walker.eye = EYE_HEIGHT;
     walker.podIndex = -1;
     walker.wakeUntil = performance.now() + 900;
+    clearTowerStairLock();
     setWalkerView('first');
     syncHealthBar();
-    setStatus(`${look.name} 出现在高塔 ${look.towerFloor} 层内圈（${look.bodyJin} 斤）`);
+    setStatus(`${chosen.name} 出现在高塔 ${chosen.towerFloor} 层内圈（${chosen.bodyJin} 斤）`);
     return;
   }
-  const def = POD_DEFS.find((item) => item.room === look.room) || POD_DEFS[0];
-  const side = look.room === '2-2' || look.room === '2-1' ? 0.62 : -0.62;
+  if (isOutdoorDoll(chosen.id)) {
+    const spawn = jailerHutSpawn();
+    walker.pos.set(spawn.x, spawn.y, spawn.z);
+    walker.yaw = spawn.yaw;
+    walker.pitch = 0.1;
+    walker.pose = 'stand';
+    walker.eye = EYE_HEIGHT;
+    walker.podIndex = -1;
+    walker.wakeUntil = performance.now() + 900;
+    clearTowerStairLock();
+    setWalkerView('first');
+    syncHealthBar();
+    setStatus(`${chosen.name} 已站在小屋门外（${chosen.bodyJin} 斤）`);
+    return;
+  }
+  const def = POD_DEFS.find((item) => item.room === chosen.room) || POD_DEFS[0];
+  const side = chosen.room === '2-2' || chosen.room === '2-1' ? 0.62 : -0.62;
   walker.pos.set(
     def.x + Math.sin(def.yaw) * side,
     5,
@@ -9262,8 +9318,8 @@ function switchDoll(id) {
   setWalkerView('first');
   syncHealthBar();
   setStatus(nextExplore
-    ? `${look.name} 在 ${look.room} 休眠仓醒来。二层探索模式：印章在 2-1`
-    : `${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
+    ? `${chosen.name} 在 ${chosen.room} 休眠仓醒来。二层探索模式：印章在 2-1`
+    : `${chosen.name} 在 ${chosen.room} 休眠仓醒来。世界没有改变`);
 }
 
 function enterWalker() {
@@ -11089,10 +11145,17 @@ function refreshCharMenu() {
   const list = document.getElementById('charMenuList');
   if (!list) return;
   list.replaceChildren();
-  // While walking, menu follows the active cast; otherwise follow the orbit view.
-  const outdoorMode = outdoorExplore || (walker && isOutdoorDoll(currentDoll));
-  const towerMode = !outdoorMode && (walker ? isTowerDoll(currentDoll) : isTowerViewMode());
-  for (const doll of dollsForCast(towerMode, outdoorMode)) {
+  // Orbit: show all casts so picking a doll also switches the scene.
+  // Walking: keep the active cast only (cross-cast exits flat-view first via switchDoll).
+  let dolls;
+  if (walker) {
+    const outdoorMode = isOutdoorDoll(currentDoll);
+    const towerMode = !outdoorMode && isTowerDoll(currentDoll);
+    dolls = dollsForCast(towerMode, outdoorMode);
+  } else {
+    dolls = [...DOLLS, ...TOWER_DOLLS, ...OUTDOOR_DOLLS];
+  }
+  for (const doll of dolls) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.doll = doll.id;
