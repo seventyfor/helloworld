@@ -1250,6 +1250,12 @@ function applyExploreMode() {
     if (lockBtn) lockBtn.hidden = explore;
   }
   syncExploreArrows();
+  moveSealToHome();
+  const walkPlaceEl = document.getElementById('walkPlace');
+  if (walkPlaceEl) {
+    if (explore) walkPlaceEl.value = '2-1';
+    else if (walkPlaceEl.value === '2-1') walkPlaceEl.value = '1-II';
+  }
   applyFloorVisibility();
   refreshStateButtons();
 }
@@ -3417,7 +3423,7 @@ function closeSealMenu() {
 
 function openSealChoices() {
   if (!seal.carried) {
-    setSealNotice('印章在 1-4 房间里，点击它才能拾取', true);
+    setSealNotice(`印章在 ${sealHomeRoom()} 房间里，点击它才能拾取`, true);
     return;
   }
   seal.menuOpen = true;
@@ -3433,7 +3439,7 @@ function takeSeal() {
     return;
   }
   if (!addToBackpack({ type: 'seal' })) return;
-  seal.parked = walker ? walkerCellLabel() : '1-4';
+  seal.parked = walker ? walkerCellLabel() : sealHomeRoom();
   if (seal.token) seal.token.visible = false;
   setSealNotice('印章已放入背包。随身携带即可烙印或切换锚定时期', false);
   setPackOpen(true);
@@ -3441,7 +3447,7 @@ function takeSeal() {
 
 function stampAnchorMark() {
   if (!seal.carried) {
-    setSealNotice('先到 1-4 拾取印章', true);
+    setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
   if (seal.branded) {
@@ -3521,7 +3527,7 @@ function eraseAnchorMark() {
 
 function stampReturnMark() {
   if (!seal.carried) {
-    setSealNotice('先到 1-4 拾取印章', true);
+    setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
   if (!seal.branded) {
@@ -3615,7 +3621,7 @@ function confirmItemBinding(skip) {
 
 function triggerReturnMark() {
   if (!seal.carried) {
-    setSealNotice('先到 1-4 拾取印章', true);
+    setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
   if (!seal.returnMarked || !seal.returnBind) {
@@ -3799,15 +3805,46 @@ function syncHeldStamp(show) {
 }
 
 const SEAL_HOME = { x: 17.5, z: 12.5 };
+// André explore-mode home: 2-1 floor, clear of the sleep pod at z≈2.35.
+const SEAL_HOME_ANDRE = { x: 2.5, z: 3.55, floor: 1 };
 const SEAL_SHOW_SCALE = 3;
 // World-space half-thickness when the stamp lies on its side (long axis horizontal).
 const SEAL_GROUND_HALF = 0.034 * 0.5 * SEAL_SHOW_SCALE;
+
+function sealHomeRoom() {
+  return isFloor2Explore() ? '2-1' : '1-4';
+}
+
+function sealHomePose() {
+  if (isFloor2Explore()) {
+    return {
+      x: SEAL_HOME_ANDRE.x,
+      y: SEAL_HOME_ANDRE.floor * FLOOR_H,
+      z: SEAL_HOME_ANDRE.z,
+      floor: SEAL_HOME_ANDRE.floor,
+      hover: false,
+    };
+  }
+  const spot = hoverPoint('1-4') || { x: SEAL_HOME.x, y: 0.72, z: SEAL_HOME.z };
+  return { x: spot.x, y: spot.y, z: spot.z, floor: 0, hover: true };
+}
 
 function poseSealToken(mesh, x, supportY, z, { hover = false } = {}) {
   if (!mesh) return;
   // Lie flat: long axis along +X, resting on a face so it does not clip the floor.
   mesh.rotation.set(0, 0, Math.PI / 2);
   mesh.position.set(x, hover ? supportY : supportY + SEAL_GROUND_HALF + 0.002, z);
+}
+
+function moveSealToHome() {
+  if (!seal.token || seal.carried || findPackSlot('seal') >= 0) return;
+  const home = sealHomePose();
+  const parent = reality?.floorGroups?.[home.floor];
+  if (!parent) return;
+  if (seal.token.parent !== parent) parent.add(seal.token);
+  poseSealToken(seal.token, home.x, home.y, home.z, { hover: home.hover });
+  seal.token.visible = true;
+  seal.parked = sealHomeRoom();
 }
 
 function placeRoomSeal() {
@@ -3829,6 +3866,7 @@ function placeRoomSeal() {
   poseSealToken(group, spot.x, spot.y, spot.z, { hover: true });
   reality.floorGroups[0].add(group);
   seal.token = group;
+  seal.parked = '1-4';
 }
 placeRoomSeal();
 
@@ -6846,7 +6884,7 @@ function switchDoll(id) {
   if (anchor) alignReality();
   if (!walker) {
     setStatus(nextExplore
-      ? `已选定 ${look.name}（${look.room}）。二层探索模式：只显示 2 层，对齐 2-5 箭头`
+      ? `已选定 ${look.name}（${look.room}）。二层探索模式：出生在 2-1，印章也在 2-1`
       : `已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
     return;
   }
@@ -6867,7 +6905,7 @@ function switchDoll(id) {
   setWalkerView('first');
   syncHealthBar();
   setStatus(nextExplore
-    ? `${look.name} 在 ${look.room} 休眠仓醒来。二层探索模式：只显示 2 层，对齐 2-5 箭头`
+    ? `${look.name} 在 ${look.room} 休眠仓醒来。二层探索模式：印章在 2-1`
     : `${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
 }
 
@@ -7271,7 +7309,9 @@ function parkLooseMetal(id, mesh) {
   }
   const entered = Math.hypot(mesh.position.x - pad.x, mesh.position.z - pad.z) > 0.03
     || Math.abs(mesh.position.y - pad.y) > 0.03;
-  if (mesh.parent !== reality.floorGroups[0]) reality.floorGroups[0].add(mesh);
+  const padFloor = pad.y >= FLOOR_H - 0.2 ? Math.floor(pad.y / FLOOR_H + 1e-6) : 0;
+  const padParent = reality.floorGroups[padFloor] || reality.floorGroups[0];
+  if (mesh.parent !== padParent) padParent.add(mesh);
   if (id === 'seal') {
     poseSealToken(mesh, pad.x, pad.y, pad.z, { hover: true });
   } else {
@@ -7543,7 +7583,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     const { type, door } = chosen.object.userData;
     renderer.domElement.style.cursor = 'pointer';
     if (type === 'held') setStatus('点击放到面前的地上');
-    else if (type === 'seal') setStatus(seal.carried ? '印章已在背包中，可直接烙印' : '1-4 的印章，点击放入背包');
+    else if (type === 'seal') setStatus(seal.carried ? '印章已在背包中，可直接烙印' : `${sealHomeRoom()} 的印章，点击放入背包`);
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
     else if (type === 'door') {
@@ -7847,7 +7887,7 @@ function setRealMode(on) {
   refreshStateButtons();
   updateSealHud();
   setStatus(on
-    ? '真实模式：一层中世纪，二层日式，三层中式喜庆。平视从 08:00:00 计时。印章在 1-4。点门切换外内，点箭头切换锁开。'
+    ? `真实模式：一层中世纪，二层日式，三层中式喜庆。平视从 08:00:00 计时。印章在 ${sealHomeRoom()}。点门切换外内，点箭头切换锁开。`
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
