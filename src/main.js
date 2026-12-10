@@ -846,11 +846,6 @@ function placeFacing(mesh, faceZ) {
   mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
 }
 
-// Stamp on an X-facing wall. faceX > 0 means the readable side looks toward +X.
-function placeFacingX(mesh, faceX) {
-  mesh.rotation.y = faceX > 0 ? Math.PI / 2 : -Math.PI / 2;
-}
-
 function doorLeafGeometry(leafW, leafH, closedDirX) {
   const x0 = Math.min(0, closedDirX * leafW);
   const x1 = Math.max(0, closedDirX * leafW);
