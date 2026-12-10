@@ -21,7 +21,8 @@ import {
   TOWER_SEAL_DIRS, TOWER_SEAL_SPOT_R,
 } from './towerSeal.js';
 import {
-  overlappingTowerRegions, parseTowerRegionLabel, towerRegionAt, towerRegionSpot,
+  mapTowerPointBetweenMounts, mapTowerYawBetweenMounts, overlappingTowerRegions,
+  parseTowerRegionLabel, towerRegionAt, towerRegionSpot,
   TOWER_ZONES, towerZoneName,
 } from './towerRegions.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
@@ -5010,18 +5011,20 @@ function advanceSealPhase() {
     applyShownBuildings();
     // Drop unbound backpack items in reality first, but only if the transfer spot exists.
     updatePairs();
-    const here = walker ? walkerCellLabel() : '';
-    const dash = here.indexOf('-');
-    const hereFloor = dash < 0 ? NaN : Number(here.slice(0, dash));
-    const hereRoom = dash < 0 ? '' : here.slice(dash + 1);
-    const target = walker
-      ? transferTarget(activePairRows(), hereFloor, hereRoom, walker.building?.kind === 'anchor')
-      : null;
-    const towerTarget = target && parseTowerRegionLabel(`${target.floor}-${target.room}`);
-    const hasSpot = towerTarget
-      ? !!towerRegionSpot(towerTarget.floor, towerTarget.zone)
-      : !!(target && spotInSpace(target.floor, target.room));
-    if (!target || !hasSpot) {
+    // Tower: land by live mount relative transform (not the overlap table).
+    // Building: still uses the room overlap table.
+    let canEnter = false;
+    if (walker && inTowerGameplay()) {
+      canEnter = !!towerTransferLanding(mapWalkerTowerPose('anchor'));
+    } else if (walker) {
+      const here = walkerCellLabel();
+      const dash = here.indexOf('-');
+      const hereFloor = dash < 0 ? NaN : Number(here.slice(0, dash));
+      const hereRoom = dash < 0 ? '' : here.slice(dash + 1);
+      const target = transferTarget(activePairRows(), hereFloor, hereRoom, walker.building?.kind === 'anchor');
+      canEnter = !!(target && spotInSpace(target.floor, target.room));
+    }
+    if (!canEnter) {
       showReal = true;
       applyShownBuildings();
       setStatus('对应位置在建筑外，还不能进入锚入期');
@@ -8367,7 +8370,9 @@ function headAreaLines() {
   const here = walkerCellLabel();
   const inAnchor = walker.building?.kind === 'anchor';
   updatePairs();
-  const other = counterpartLabel(here, inAnchor);
+  const other = inTowerGameplay()
+    ? towerCounterpartLabel(inAnchor)
+    : counterpartLabel(here, inAnchor);
   return { top: here, bottom: other, inAnchor };
 }
 
@@ -8384,6 +8389,51 @@ function counterpartLabel(here, inAnchor) {
   const roomRaw = here.slice(dash + 1);
   const room = /^[0-9]+$/.test(roomRaw) ? Number(roomRaw) : roomRaw;
   return labelCounterparts(rows, floor, room, inAnchor);
+}
+
+/** Live region under the other tower mount at the walker's mapped world point. */
+function towerCounterpartLabel(inAnchor) {
+  const mapped = mapWalkerTowerPose(inAnchor ? 'real' : 'anchor');
+  if (!mapped) return '无';
+  const reg = towerRegionAt(mapped.x, mapped.z, mapped.y + 0.5);
+  return reg?.label || '楼外';
+}
+
+/**
+ * Map the doll's tower-local pose into the other mount via current relative transform.
+ * kind = destination world ('anchor' | 'real').
+ */
+function mapWalkerTowerPose(kind) {
+  if (!walker) return null;
+  const fromMount = walker.building?.kind === 'anchor' ? towerAnchorMount : towerRealityMount;
+  const toMount = kind === 'anchor' ? towerAnchorMount : towerRealityMount;
+  if (!fromMount || !toMount) return null;
+  fromMount.updateWorldMatrix(true, false);
+  toMount.updateWorldMatrix(true, false);
+  const point = mapTowerPointBetweenMounts(
+    walker.pos.x, walker.pos.y, walker.pos.z,
+    fromMount.matrixWorld, toMount.matrixWorld,
+  );
+  if (!point) return null;
+  const yaw = mapTowerYawBetweenMounts(
+    walker.yaw, fromMount.matrixWorld, toMount.matrixWorld,
+  );
+  return { ...point, yaw };
+}
+
+/** Whether a mapped tower pose is a safe landing for 锚入/锚出. */
+function towerTransferLanding(mapped, { preferHatch = null } = {}) {
+  if (!mapped || !pointInTower(mapped.x, mapped.z, mapped.y)) return null;
+  const hatch = preferHatch == null ? towerHatchOpen() : !!preferHatch;
+  const support = towerSupportY(mapped.x, mapped.z, mapped.y, hatch);
+  if (support == null) return null;
+  return {
+    x: mapped.x,
+    y: support,
+    z: mapped.z,
+    yaw: mapped.yaw,
+    region: towerRegionAt(mapped.x, mapped.z, support + 0.5),
+  };
 }
 
 function paintHeadTag(tag, top, bottom, inAnchor) {
@@ -9028,34 +9078,27 @@ function switchWalkerTowerWorld(kind) {
   if (walker.building === next) return;
   const leftKind = walker.building.kind;
   updatePairs();
-  const here = walkerCellLabel();
-  const parsed = parseTowerRegionLabel(here);
-  if (!parsed) {
+  // Continuous map through the current reality/anchor mount alignment — not the zone table.
+  const destDoors = kind === 'anchor' ? towerAnchorComplex?.doors : towerDoors;
+  const destHatch = !!destDoors?.find((d) => d.isHatch && d.open);
+  const landing = towerTransferLanding(mapWalkerTowerPose(kind), { preferHatch: destHatch });
+  if (!landing) {
     showHeadWarning('此处危险，不能闪现');
-    setStatus('此处危险，不在高塔分区内，已取消闪现');
+    setStatus('对应位置落在高塔外，已取消闪现');
     return;
   }
-  const inAnchor = walker.building.kind === 'anchor';
-  let target = transferTarget(towerPairRows, parsed.floor, towerZoneName(parsed.zone), inAnchor);
-  if (!target) {
-    // No paired row yet: stay on the same region in the other world.
-    target = { floor: parsed.floor, room: towerZoneName(parsed.zone) };
-  }
-  const zoneKey = parseTowerRegionLabel(`${target.floor}-${target.room}`)?.zone || parsed.zone;
-  const spot = towerRegionSpot(target.floor, zoneKey);
-  const hatch = towerHatchOpen();
-  const support = towerSupportY(spot.x, spot.z, spot.y, hatch) ?? spot.y;
-  walker.pos.set(spot.x, support, spot.z);
+  walker.pos.set(landing.x, landing.y, landing.z);
   walker.building = next;
   walker.pitch = 0;
   walker.gait = 0;
+  const zoneKey = landing.region?.zone;
   if (zoneKey === 'corridor' || zoneKey === 'platform') {
     walker.stairLock = true;
     walker.stairAscending = true;
     applyTowerCorridorFacing(true);
   } else {
     clearTowerStairLock();
-    commitWalkerFacing(spot.yaw ?? walker.yaw);
+    commitWalkerFacing(landing.yaw ?? walker.yaw);
   }
   setPose('stand');
   applyWalkerOutfit();
@@ -9082,7 +9125,8 @@ function switchWalkerTowerWorld(kind) {
     });
   }
   const where = kind === 'anchor' ? '锚定高塔' : '现实高塔';
-  setStatus(`已进入${where} ${spot.label}，与高塔重叠表对应`);
+  const label = landing.region?.label || '高塔';
+  setStatus(`已进入${where} ${label}（按两塔相对位置映射）`);
 }
 
 function applyShownBuildings() {

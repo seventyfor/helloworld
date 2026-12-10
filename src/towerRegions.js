@@ -191,8 +191,32 @@ function sortZone(zone) {
 }
 
 /**
- * Overlap table for two tower mounts.
- * Floor kernels still use mutual center containment; corridor↔room pairs keep inner/outer distinct.
+ * Map a pose from one tower mount's local space into the other's.
+ * Used for 锚入/锚出: same world point under the current relative alignment,
+ * not a discrete overlap-table cell (tower regions are unequal).
+ */
+export function mapTowerPointBetweenMounts(x, y, z, matrixFrom, matrixTo) {
+  if (!matrixFrom || !matrixTo) return null;
+  const world = new THREE.Vector3(x, y, z).applyMatrix4(matrixFrom);
+  const invTo = matrixTo.clone().invert();
+  const local = world.applyMatrix4(invTo);
+  return { x: local.x, y: local.y, z: local.z };
+}
+
+/** Rotate a lookLocal yaw through the same mount relative transform. */
+export function mapTowerYawBetweenMounts(yaw, matrixFrom, matrixTo) {
+  if (!matrixFrom || !matrixTo) return yaw;
+  const forward = new THREE.Vector3(-Math.sin(yaw), 0, Math.cos(yaw));
+  forward.transformDirection(matrixFrom);
+  forward.transformDirection(matrixTo.clone().invert());
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-8) return yaw;
+  return Math.atan2(-forward.x, forward.z);
+}
+
+/**
+ * Overlap table for HUD only (unequal regions → approximate zone pairs).
+ * Actual 锚入/锚出 coordinates use mapTowerPointBetweenMounts.
  */
 export function overlappingTowerRegions(matrixReal, matrixAnchor) {
   const items = [];

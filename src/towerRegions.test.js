@@ -6,7 +6,8 @@ import {
   TOWER_FLOOR_H, TOWER_FLOORS, pointOn,
 } from './tower.js';
 import {
-  listTowerRegions, overlappingTowerRegions, parseTowerRegionLabel, towerRegionAt,
+  listTowerRegions, mapTowerPointBetweenMounts, mapTowerYawBetweenMounts,
+  overlappingTowerRegions, parseTowerRegionLabel, towerRegionAt,
   towerRegionLabel, towerRegionSpot, TOWER_ZONES,
 } from './towerRegions.js';
 
@@ -60,4 +61,22 @@ test('tower overlap keeps inner and outer distinct from corridor kernels', () =>
     rows.filter((r) => r.realFloor === 1 && r.realRoom === '楼道' && r.anchorRoom === '内圈').length,
     0,
   );
+});
+
+test('tower 锚入/锚出 maps the same world point via mount relative transform', () => {
+  const id = new THREE.Matrix4();
+  const shifted = new THREE.Matrix4().makeTranslation(0, TOWER_FLOOR_H, 0);
+  const p = { x: TOWER_CENTER_X + 0.4, y: TOWER_BASE_Y + 1.2, z: TOWER_CENTER_Z - 0.3 };
+  // Identity → identity keeps the point.
+  const same = mapTowerPointBetweenMounts(p.x, p.y, p.z, id, id);
+  assert.ok(Math.hypot(same.x - p.x, same.y - p.y, same.z - p.z) < 1e-6);
+  // From-mount raised one floor: same world point is one floor higher in to-local.
+  const up = mapTowerPointBetweenMounts(p.x, p.y, p.z, shifted, id);
+  assert.ok(Math.abs(up.y - (p.y + TOWER_FLOOR_H)) < 1e-6);
+  assert.ok(Math.hypot(up.x - p.x, up.z - p.z) < 1e-6);
+  // Round-trip.
+  const back = mapTowerPointBetweenMounts(up.x, up.y, up.z, id, shifted);
+  assert.ok(Math.hypot(back.x - p.x, back.y - p.y, back.z - p.z) < 1e-6);
+  const yaw = Math.PI / 5;
+  assert.ok(Math.abs(mapTowerYawBetweenMounts(yaw, id, id) - yaw) < 1e-6);
 });
