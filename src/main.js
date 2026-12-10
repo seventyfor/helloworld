@@ -1692,7 +1692,8 @@ function makeAnchor(source = 'copy') {
         dst.arrowEast = !!src.arrowEast;
         dst.arrow.rotation.z = dst.arrowEast ? Math.PI / 2 : 0;
       }
-      paintArrow(dst, src.seal || 'gray');
+      // Anchor image must not show green/red ground brands.
+      paintArrow(dst, 'gray');
     }
   }
   aligning = false;
@@ -1953,8 +1954,10 @@ function setArrowEast(door, east) {
 
 function paintArrow(door, name) {
   if (!door) return;
-  door.seal = name;
-  const color = SEAL_COLOR[name] || SEAL_COLOR.gray;
+  // Anchor world / image never shows ground brands — stay visually gray.
+  const paint = door.building?.kind === 'anchor' ? 'gray' : name;
+  door.seal = paint;
+  const color = SEAL_COLOR[paint] || SEAL_COLOR.gray;
   if (door.arrowMat) door.arrowMat.color.set(color);
   if (door.arrowLine) door.arrowLine.color.set(color);
   if (door.arrowDash) door.arrowDash.color.set(color);
@@ -2624,8 +2627,18 @@ function padBrandKinds(padId) {
 
 function syncTowerPadVisual(pad) {
   if (!pad) return;
+  // Anchor tower pads exist only for mount alignment math — never show brands there.
+  if (!pad.reality) {
+    pad.seal = 'gray';
+    if (pad.greenArrow) pad.greenArrow.visible = false;
+    if (pad.redArrow) pad.redArrow.visible = false;
+    if (pad.spot) pad.spot.visible = false;
+    if (pad.group) pad.group.visible = false;
+    return;
+  }
   const kinds = padBrandKinds(pad.id);
   pad.seal = kinds.length === 0 ? 'gray' : (kinds.length === 2 ? 'both' : kinds[0]);
+  if (pad.spot) pad.spot.visible = true;
   if (pad.greenArrow) {
     const on = towerSeal.greenId === pad.id;
     pad.greenArrow.visible = on;
@@ -2676,6 +2689,7 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     group.position.set(spec.x, spec.y, spec.z);
     group.name = spec.id;
     const { mesh: spot } = makeTowerSealSpotMesh();
+    if (!reality) spot.visible = false;
     group.add(spot);
     const { mesh: greenArrow, mat: greenMat } = makeTowerSealArrowMesh(SEAL_COLOR.green);
     const { mesh: redArrow, mat: redMat } = makeTowerSealArrowMesh(SEAL_COLOR.red);
@@ -2689,7 +2703,8 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     sealPick.userData = { type: 'tower-seal', padId: spec.id, reality: !!reality };
     markVisual(sealPick);
     group.add(sealPick);
-    pickList.push(sealPick);
+    // Only reality pads are pickable; anchor pads stay off pickList (no brands / no branding).
+    if (reality) pickList.push(sealPick);
     const pad = {
       id: spec.id,
       floor: spec.floor,
@@ -2733,8 +2748,9 @@ function syncTowerSealPadVisibility() {
   for (const pad of towerSeal.pads || []) {
     if (pad.group) pad.group.visible = show;
   }
+  // Prep-in image / anchor tower: no white spots, no green/red brands, no branding UI.
   for (const pad of towerSeal.anchorPads || []) {
-    if (pad.group) pad.group.visible = show && showAnchor;
+    if (pad.group) pad.group.visible = false;
   }
 }
 
@@ -3454,7 +3470,7 @@ function activatePick(result) {
         return;
       }
       if (!chosen.object.userData.reality) {
-        setStatus('锚定高塔上的印记只能观看');
+        setStatus('锚定世界不显示地上印记，也无法烙印');
         return;
       }
       const pad = findTowerPad(chosen.object.userData.padId);
@@ -4587,7 +4603,10 @@ function writeReplayDoor(door, item) {
     door.arrow.rotation.z = door.arrowEast ? Math.PI / 2 : 0;
     changed = true;
   }
-  if (door.arrow && item.seal && door.seal !== item.seal) paintArrow(door, item.seal);
+  // Never replay brand colors onto the anchor image (brands exist only in reality).
+  if (door.building?.kind !== 'anchor' && door.arrow && item.seal && door.seal !== item.seal) {
+    paintArrow(door, item.seal);
+  }
   if (item.hatchOpen != null && door.hatchOpen !== !!item.hatchOpen) {
     setHatchOpen(door, !!item.hatchOpen);
     changed = true;
@@ -8754,6 +8773,7 @@ function transferAlignSealPaint(prevExplore, nextExplore) {
   const color = from.seal || 'gray';
   paintArrow(to, color);
   if (color !== 'gray') paintArrow(from, 'gray');
+  // Anchor building never carries brand colors — keep both align doors gray.
   if (anchor) {
     const aFrom = prevExplore
       ? anchor.doors.find((d) => d.id === '2-5')
@@ -8761,10 +8781,8 @@ function transferAlignSealPaint(prevExplore, nextExplore) {
     const aTo = nextExplore
       ? anchor.doors.find((d) => d.id === '2-5')
       : specialDoor(anchor);
-    if (aFrom?.arrow && aTo?.arrow && aFrom !== aTo) {
-      paintArrow(aTo, aFrom.seal || 'gray');
-      if ((aFrom.seal || 'gray') !== 'gray') paintArrow(aFrom, 'gray');
-    }
+    if (aFrom?.arrow) paintArrow(aFrom, 'gray');
+    if (aTo?.arrow) paintArrow(aTo, 'gray');
   }
 }
 
