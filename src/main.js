@@ -7704,10 +7704,8 @@ function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   if (!walker || !stairState || !isTowerDoll(currentDoll)) return false;
   // Roof terrace restores free look / free facing — no corridor lock.
   if (stairState.onRoof || isOnRoofDeck(walker.pos.y)) return false;
-  // Outer-door platform without travel mode faces the door; elsewhere on the
-  // annulus track the outer-ring tangent as the body moves around the stair.
-  if (stairState.onLanding && !walker.stairMode) return false;
-  if (!(stairState.onStairs || stairState.inAnnulus)) return false;
+  // Stairs and outer-door platforms share the same corridor tangent facing.
+  if (!(stairState.onStairs || stairState.onLanding || stairState.inAnnulus)) return false;
   const ascending = walker.stairMode === 'down'
     ? false
     : walker.stairMode === 'up'
@@ -7738,9 +7736,8 @@ function syncWalkerCamera() {
   const pod = inPod ? podRecords[walker.podIndex] : null;
   const podPose = inPod ? podWorldPose(pod) : null;
 
-  // Stair / outer-platform lock: chase cam with a clear view of the run or door.
+  // Stair / outer-platform lock: same corridor chase cam (landing only adds the floor tip).
   if (walker.stairLock && isTowerDoll(currentDoll) && !inPod) {
-    const state = stairState || towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
     const { rMid } = towerAnnulusRadii();
     const inward = new THREE.Vector3(
       TOWER_CENTER_X - walker.pos.x,
@@ -7750,36 +7747,22 @@ function syncWalkerCamera() {
     if (inward.lengthSq() > 1e-6) inward.normalize();
     else inward.set(0, 0, 1);
     const focus = walker.pos.clone().add(new THREE.Vector3(0, 0.55 * TOWER_DOLL_SCALE, 0));
-    let yaw;
-    let pitch;
-    let camLocal;
-    if (state.onLanding && !walker.stairMode) {
-      // On the outer-door platform: face the outer door (inward / north).
-      yaw = 0;
-      pitch = -0.08;
-      walker.yaw = yaw;
-      walker.pitch = pitch;
-      placeWalkerGroup();
-      const forward = lookLocal(yaw, 0).normalize();
-      camLocal = focus.clone()
-        .addScaledVector(forward, -1.2)
-        .addScaledVector(inward, -0.35)
-        .add(new THREE.Vector3(0, 0.5, 0));
-    } else {
-      // Snap to the live outer-ring tangent at this stair angle (keeps turning).
-      const ascending = walker.stairMode !== 'down';
-      yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-      pitch = ascending ? -0.14 : 0.18;
-      walker.yaw = yaw;
-      walker.pitch = pitch;
-      walker.stairAscending = ascending;
-      placeWalkerGroup();
-      const forward = lookLocal(yaw, 0).normalize();
-      camLocal = focus.clone()
-        .addScaledVector(forward, -1.35)
-        .addScaledVector(inward, 0.55)
-        .add(new THREE.Vector3(0, 0.55, 0));
-    }
+    const ascending = walker.stairMode === 'down'
+      ? false
+      : walker.stairMode === 'up'
+        ? true
+        : (walker.stairAscending ?? true);
+    const yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
+    const pitch = ascending ? -0.14 : 0.18;
+    walker.yaw = yaw;
+    walker.pitch = pitch;
+    walker.stairAscending = ascending;
+    placeWalkerGroup();
+    const forward = lookLocal(yaw, 0).normalize();
+    const camLocal = focus.clone()
+      .addScaledVector(forward, -1.35)
+      .addScaledVector(inward, 0.55)
+      .add(new THREE.Vector3(0, 0.55, 0));
     const camR = Math.hypot(camLocal.x - TOWER_CENTER_X, camLocal.z - TOWER_CENTER_Z);
     if (camR > 0.01) {
       const want = Math.min(TOWER_RADIUS - 0.35, Math.max(OUTER_RING_R + 0.25, rMid - 0.15));
