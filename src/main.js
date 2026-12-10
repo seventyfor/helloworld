@@ -2376,12 +2376,28 @@ function buildTowerComplex() {
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: 0xb7c4d2,
+    roughness: 0.82,
+    metalness: 0.06,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const stairMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa8b6,
+    roughness: 0.9,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
   towerComplex = createTowerComplex({
     solidLineMat,
     dashLineMat,
     wallMat,
     floorMat,
     wellMat,
+    ringMat,
+    stairMat,
     markWire,
     markSolid,
   });
