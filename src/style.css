@@ -1430,6 +1430,7 @@ body.walking #scalebar { bottom: 210px; }
 #sealMenu {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: center;
   gap: 12px;
@@ -1437,6 +1438,41 @@ body.walking #scalebar { bottom: 210px; }
 }
 
 #sealMenu[hidden] { display: none !important; }
+
+.tower-seal-dir-row {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.tower-seal-dir-row[hidden] { display: none !important; }
+
+.tower-seal-dir-label {
+  font-size: 12px;
+  color: #d7e2ee;
+  margin-right: 4px;
+}
+
+.tower-seal-dir {
+  min-width: 36px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(210, 224, 238, 0.35);
+  background: rgba(18, 28, 40, 0.72);
+  color: #e8f0f8;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tower-seal-dir.active {
+  border-color: #7ec8ff;
+  background: rgba(50, 110, 170, 0.85);
+  box-shadow: 0 0 0 1px rgba(126, 200, 255, 0.35);
+}
 
 .seal-token {
   width: 76px;

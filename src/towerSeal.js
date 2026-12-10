@@ -16,8 +16,11 @@ const DIR_ANGLE = {
   south: SOUTH,
 };
 
-/** Inset from the inner wall so the small arrow sits flush against the Ø3 m ring. */
-export const TOWER_SEAL_EDGE_INSET = 0.1;
+/** Inset from the inner wall so the tiny white brand spot hugs the Ø3 m ring. */
+export const TOWER_SEAL_EDGE_INSET = 0.04;
+
+/** Visible radius of the unbranded white floor spot. */
+export const TOWER_SEAL_SPOT_R = 0.028;
 
 export function towerSealDirAngle(dir) {
   return DIR_ANGLE[dir] ?? NORTH;

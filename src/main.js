@@ -17,7 +17,8 @@ import {
   towerSupportY, yawFromStep,
 } from './tower.js';
 import {
-  listTowerSealPads, nextTowerSealDir, towerSealDirAngle, towerSealPadPose,
+  listTowerSealPads, towerSealDirAngle, towerSealPadPose,
+  TOWER_SEAL_DIRS, TOWER_SEAL_SPOT_R,
 } from './towerSeal.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -2374,6 +2375,10 @@ const towerSeal = {
   focus: null,
   greenId: null,
   redId: null,
+  greenDir: 'north',
+  redDir: 'north',
+  /** Direction chosen in the stamp menu before branding a pad. */
+  brandDir: 'north',
 };
 // Declared early so buildTowerComplex → syncTowerSealPadVisibility can read them.
 let orbitView = 'persp';
@@ -2520,11 +2525,27 @@ function syncTowerVisual() {
   syncTowerSealPadVisibility();
 }
 
-/** Tiny floor arrow (no ring) for inner-ring seal pads. */
-function makeTowerSealArrowMesh() {
+/** Tiny white brand spot on the inner-ring floor (unbranded marker). */
+function makeTowerSealSpotMesh() {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xf4f7fb,
+    side: THREE.DoubleSide,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(TOWER_SEAL_SPOT_R, 20), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.01;
+  mesh.renderOrder = 3;
+  return { mesh, mat };
+}
+
+/** Tiny floor arrow drawn after a pad is branded. */
+function makeTowerSealArrowMesh(colorHex) {
   const arrowShape = new THREE.Shape();
   // Tip +Y; laid flat with rotX=-π/2 so tip starts along −Z.
-  // Kept small so edge pads can hug the inner wall.
   arrowShape.moveTo(0, 0.07);
   arrowShape.lineTo(0.024, 0.018);
   arrowShape.lineTo(0.01, 0.018);
@@ -2534,31 +2555,57 @@ function makeTowerSealArrowMesh() {
   arrowShape.lineTo(-0.024, 0.018);
   arrowShape.closePath();
   const mat = new THREE.MeshBasicMaterial({
-    color: SEAL_COLOR.gray,
+    color: colorHex,
     side: THREE.DoubleSide,
     depthWrite: true,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
   });
   const mesh = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), mat);
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.012;
+  mesh.position.y = 0.014;
   mesh.renderOrder = 4;
+  mesh.visible = false;
   return { mesh, mat };
 }
 
-function applyTowerPadDir(pad) {
-  if (!pad?.group) return;
+function setTowerArrowDir(arrow, dir) {
+  if (!arrow) return;
   // After rotX=-π/2, tip is −Z; rotation.y = π/2 − planAngle aims tip at plan dir.
-  pad.group.rotation.y = Math.PI / 2 - towerSealDirAngle(pad.dir);
+  arrow.rotation.y = Math.PI / 2 - towerSealDirAngle(dir);
 }
 
-function paintTowerPad(pad, name) {
+function padBrandKinds(padId) {
+  const kinds = [];
+  if (towerSeal.greenId === padId) kinds.push('green');
+  if (towerSeal.redId === padId) kinds.push('red');
+  return kinds;
+}
+
+function syncTowerPadVisual(pad) {
   if (!pad) return;
-  pad.seal = name || 'gray';
-  const color = SEAL_COLOR[pad.seal] || SEAL_COLOR.gray;
-  if (pad.arrowMat) pad.arrowMat.color.set(color);
+  const kinds = padBrandKinds(pad.id);
+  pad.seal = kinds.length === 0 ? 'gray' : (kinds.length === 2 ? 'both' : kinds[0]);
+  if (pad.greenArrow) {
+    const on = towerSeal.greenId === pad.id;
+    pad.greenArrow.visible = on;
+    if (on) setTowerArrowDir(pad.greenArrow, towerSeal.greenDir || 'north');
+  }
+  if (pad.redArrow) {
+    const on = towerSeal.redId === pad.id;
+    pad.redArrow.visible = on;
+    if (on) {
+      setTowerArrowDir(pad.redArrow, towerSeal.redDir || 'north');
+      // Slight lift when both marks share one pad so they do not z-fight.
+      pad.redArrow.position.y = towerSeal.greenId === pad.id ? 0.017 : 0.014;
+    }
+  }
+}
+
+function refreshAllTowerPadVisuals() {
+  for (const pad of towerSeal.pads || []) syncTowerPadVisual(pad);
+  for (const pad of towerSeal.anchorPads || []) syncTowerPadVisual(pad);
 }
 
 function findTowerPad(id, complex = towerComplex) {
@@ -2569,7 +2616,6 @@ function findTowerPad(id, complex = towerComplex) {
 function clearTowerPadPicks(pads) {
   const drop = new Set();
   for (const pad of pads || []) {
-    if (pad.dirPick) drop.add(pad.dirPick);
     if (pad.sealPick) drop.add(pad.sealPick);
   }
   for (let i = pickList.length - 1; i >= 0; i -= 1) {
@@ -2590,17 +2636,15 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     const group = new THREE.Group();
     group.position.set(spec.x, spec.y, spec.z);
     group.name = spec.id;
-    const { mesh, mat } = makeTowerSealArrowMesh();
-    group.add(mesh);
-    // Invisible picks: small for direction tap, slightly larger for seal menu.
-    const dirPick = new THREE.Mesh(new THREE.CircleGeometry(0.045, 16), pickMat.clone());
-    dirPick.rotation.x = -Math.PI / 2;
-    dirPick.position.y = 0.02;
-    dirPick.userData = { type: 'tower-seal-dir', padId: spec.id, reality: !!reality };
-    markVisual(dirPick);
-    group.add(dirPick);
-    pickList.push(dirPick);
-    const sealPick = new THREE.Mesh(new THREE.CircleGeometry(0.075, 16), pickMat.clone());
+    const { mesh: spot } = makeTowerSealSpotMesh();
+    group.add(spot);
+    const { mesh: greenArrow, mat: greenMat } = makeTowerSealArrowMesh(SEAL_COLOR.green);
+    const { mesh: redArrow, mat: redMat } = makeTowerSealArrowMesh(SEAL_COLOR.red);
+    group.add(greenArrow, redArrow);
+    const sealPick = new THREE.Mesh(
+      new THREE.CircleGeometry(Math.max(0.05, TOWER_SEAL_SPOT_R * 1.7), 16),
+      pickMat.clone(),
+    );
     sealPick.rotation.x = -Math.PI / 2;
     sealPick.position.y = 0.018;
     sealPick.userData = { type: 'tower-seal', padId: spec.id, reality: !!reality };
@@ -2617,13 +2661,15 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
       z: spec.z,
       seal: 'gray',
       group,
-      arrowMat: mat,
-      dirPick,
+      spot,
+      greenArrow,
+      redArrow,
+      greenMat,
+      redMat,
       sealPick,
       reality: !!reality,
     };
-    applyTowerPadDir(pad);
-    paintTowerPad(pad, 'gray');
+    syncTowerPadVisual(pad);
     group.visible = false;
     complex.root.add(group);
     pads.push(pad);
@@ -2632,20 +2678,13 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     clearTowerPadPicks(towerSeal.pads);
     towerSeal.pads = pads;
     towerSeal.focus = null;
-    // Restore active brands after rebuild.
-    if (towerSeal.greenId) {
-      const g = pads.find((p) => p.id === towerSeal.greenId);
-      if (g) paintTowerPad(g, 'green');
-      else towerSeal.greenId = null;
-    }
-    if (towerSeal.redId) {
-      const r = pads.find((p) => p.id === towerSeal.redId);
-      if (r) paintTowerPad(r, 'red');
-      else towerSeal.redId = null;
-    }
+    if (towerSeal.greenId && !pads.some((p) => p.id === towerSeal.greenId)) towerSeal.greenId = null;
+    if (towerSeal.redId && !pads.some((p) => p.id === towerSeal.redId)) towerSeal.redId = null;
+    refreshAllTowerPadVisuals();
   } else {
     clearTowerPadPicks(towerSeal.anchorPads);
     towerSeal.anchorPads = pads;
+    refreshAllTowerPadVisuals();
   }
   return pads;
 }
@@ -2660,66 +2699,52 @@ function syncTowerSealPadVisibility() {
   }
 }
 
-function cycleTowerPadDir(pad) {
-  if (!pad || !pad.reality) return;
-  pad.dir = nextTowerSealDir(pad.dir);
-  applyTowerPadDir(pad);
-  setStatus(`高塔印记朝向：${({
-    north: '北', east: '东', south: '南', west: '西',
-  })[pad.dir]}`);
-}
-
 function clearTowerPadBrand(kind) {
   const id = kind === 'green' ? towerSeal.greenId : towerSeal.redId;
   if (!id) return;
-  const pad = findTowerPad(id);
-  if (pad) paintTowerPad(pad, 'gray');
   if (kind === 'green') towerSeal.greenId = null;
   else towerSeal.redId = null;
-  // Mirror on anchor copy if present.
-  const ap = findTowerPad(id, towerAnchorComplex);
-  if (ap) paintTowerPad(ap, 'gray');
+  refreshAllTowerPadVisuals();
 }
 
-function brandTowerPad(pad, color) {
+function brandTowerPad(pad, color, dir) {
   if (!pad?.reality) return false;
+  const face = TOWER_SEAL_DIRS.includes(dir) ? dir : (towerSeal.brandDir || 'north');
   if (color === 'green') {
-    if (towerSeal.greenId && towerSeal.greenId !== pad.id) clearTowerPadBrand('green');
-    // Also clear door green — only one anchor mark exists.
+    if (towerSeal.greenId && towerSeal.greenId !== pad.id) {
+      // Old green mark disappears; pad itself stays as a white spot.
+    }
     const door = alignDoor(reality);
     if (door && door.seal === 'green') paintArrow(door, 'gray');
-    paintTowerPad(pad, 'green');
     towerSeal.greenId = pad.id;
-    const ap = findTowerPad(pad.id, towerAnchorComplex);
-    if (ap) {
-      ap.dir = pad.dir;
-      applyTowerPadDir(ap);
-      paintTowerPad(ap, 'green');
-    }
+    towerSeal.greenDir = face;
+    pad.dir = face;
+    refreshAllTowerPadVisuals();
     return true;
   }
   if (color === 'red') {
-    if (towerSeal.redId && towerSeal.redId !== pad.id) clearTowerPadBrand('red');
     const door = alignDoor(reality);
     if (door && door.seal === 'red') paintArrow(door, 'gray');
-    paintTowerPad(pad, 'red');
     towerSeal.redId = pad.id;
+    towerSeal.redDir = face;
+    pad.dir = face;
+    refreshAllTowerPadVisuals();
     return true;
   }
   if (color === 'gray') {
     if (towerSeal.greenId === pad.id) clearTowerPadBrand('green');
     if (towerSeal.redId === pad.id) clearTowerPadBrand('red');
-    paintTowerPad(pad, 'gray');
+    else refreshAllTowerPadVisuals();
     return true;
   }
   return false;
 }
 
-function towerPadWorldBasis(mount, pad) {
+function towerPadWorldBasis(mount, pad, dirName) {
   mount.updateWorldMatrix(true, true);
   const local = new THREE.Vector3(pad.x, pad.y, pad.z);
   const pos = local.clone().applyMatrix4(mount.matrixWorld);
-  const plan = towerSealDirAngle(pad.dir);
+  const plan = towerSealDirAngle(dirName || pad.dir || 'north');
   // Tip direction in tower-local XZ, then through mount.
   const tipLocal = new THREE.Vector3(Math.cos(plan), 0, Math.sin(plan));
   const dir = tipLocal.clone().transformDirection(mount.matrixWorld).normalize();
@@ -2735,10 +2760,10 @@ function alignTowerBySeals() {
   if (!green || !red) return false;
   // Express red pad in reality-mount local space (pads baked in absolute coords = mount-local when mount at origin).
   const redLocalPos = new THREE.Vector3(red.x, red.y, red.z);
-  const redPlan = towerSealDirAngle(red.dir);
+  const redPlan = towerSealDirAngle(towerSeal.redDir || red.dir || 'north');
   const redLocalDir = new THREE.Vector3(Math.cos(redPlan), 0, Math.sin(redPlan));
   const redLocalN = new THREE.Vector3(0, 1, 0);
-  const world = towerPadWorldBasis(towerAnchorMount, green);
+  const world = towerPadWorldBasis(towerAnchorMount, green, towerSeal.greenDir || green.dir);
   const next = basisFrom(world.pos, world.dir, world.normal)
     .multiply(basisFrom(redLocalPos, redLocalDir, redLocalN).invert());
   next.decompose(towerRealityMount.position, towerRealityMount.quaternion, towerRealityMount.scale);
@@ -2806,14 +2831,7 @@ function makeTowerAnchor() {
     if (dst) setTowerDoorOpen(dst, !!src.open);
   }
   buildTowerSealPads(towerAnchorComplex, { reality: false });
-  // Copy brand colors / dirs onto anchor pads.
-  for (const src of towerSeal.pads) {
-    const dst = findTowerPad(src.id, towerAnchorComplex);
-    if (!dst) continue;
-    dst.dir = src.dir;
-    applyTowerPadDir(dst);
-    paintTowerPad(dst, src.seal);
-  }
+  refreshAllTowerPadVisuals();
   towerAnchorMount = new THREE.Group();
   towerAnchorMount.name = 'tower-anchor-mount';
   towerAnchorMount.add(towerAnchorComplex.root);
@@ -2900,7 +2918,7 @@ function setView(name) {
     refreshCharMenu();
     syncTowerSealPadVisibility();
     moveSealToTowerFloor1();
-    setStatus('高塔视角：印章已放到 1 层内圈；平视用 1号–9号人偶；地面灰箭头可烙印');
+    setStatus('高塔视角：印章已放到 1 层内圈；内圈白点可烙印（选朝向+绿/红）');
   } else if (next !== 'tower' && wasTower) {
     if (isTowerDoll(currentDoll) && !walker) {
       currentDoll = 'bolchi';
@@ -3318,7 +3336,7 @@ function activatePick(result) {
       setStatus(`${buildingName(door.building)}箭头已${door.arrowEast ? '朝东（开）' : '向上（锁）'}`);
       return;
     }
-    if (type === 'tower-seal-dir' || type === 'tower-seal') {
+    if (type === 'tower-seal') {
       if (!isTowerCastActive()) {
         setStatus('地面印记仅在高塔视角下可用');
         return;
@@ -3330,19 +3348,17 @@ function activatePick(result) {
       const pad = findTowerPad(chosen.object.userData.padId);
       if (!pad) return;
       towerSeal.focus = pad;
-      if (type === 'tower-seal-dir') {
-        cycleTowerPadDir(pad);
-        return;
-      }
+      // Default facing: edge slot faces that wall; center keeps last choice / north.
+      const defaultDir = TOWER_SEAL_DIRS.includes(pad.slot) ? pad.slot : (towerSeal.brandDir || 'north');
+      setTowerSealBrandDir(defaultDir);
       if (!seal.carried) {
         setSealNotice('请先把印章放入背包，再烙印地面印记', true);
-        cycleTowerPadDir(pad);
         return;
       }
-      openSealChoices();
+      openSealChoices({ towerPad: true });
       setSealNotice(`已选中 ${pad.floor} 层${({
         center: '中心', north: '北侧', east: '东侧', south: '南侧', west: '西侧',
-      })[pad.slot]}印记位。绿=锚定，红=回归，灰=擦除`, false);
+      })[pad.slot]}白点。先选朝向，再点绿锚定 / 红回归（可反复烙）`, false);
       return;
     }
     if (type === 'tower-door') {
@@ -3836,6 +3852,8 @@ function captureSealSnapshot() {
     })),
     towerGreenId: towerSeal.greenId,
     towerRedId: towerSeal.redId,
+    towerGreenDir: towerSeal.greenDir,
+    towerRedDir: towerSeal.redDir,
     shell: shellPose(),
     barriers: barrierPoses(),
     pods: podPoses(),
@@ -4498,15 +4516,39 @@ function closeSealMenu() {
   seal.menuOpen = false;
   const menu = document.getElementById('sealMenu');
   if (menu) menu.hidden = true;
+  syncTowerSealDirRow();
 }
 
-function openSealChoices() {
+function setTowerSealBrandDir(dir) {
+  const next = TOWER_SEAL_DIRS.includes(dir) ? dir : 'north';
+  towerSeal.brandDir = next;
+  syncTowerSealDirRow();
+}
+
+function syncTowerSealDirRow() {
+  const row = document.getElementById('towerSealDirRow');
+  if (!row) return;
+  const show = !!(seal.menuOpen && isTowerCastActive() && towerSeal.focus);
+  row.hidden = !show;
+  if (!show) return;
+  row.querySelectorAll('[data-tower-dir]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.towerDir === towerSeal.brandDir);
+  });
+}
+
+function openSealChoices({ towerPad = false } = {}) {
   if (!seal.carried) {
     setSealNotice(`印章在 ${sealHomeRoom()} 房间里，点击它才能拾取`, true);
     return;
   }
+  if (!towerPad) towerSeal.focus = null;
   seal.menuOpen = true;
-  setSealNotice('绿：烙锚定；灰：擦除锚定（无回归印记时）；红：烙/触发回归', false);
+  syncTowerSealDirRow();
+  if (towerPad && towerSeal.focus) {
+    setSealNotice('选朝向后点绿锚定或红回归；同一白点可反复烙两类印记', false);
+  } else {
+    setSealNotice('绿：烙锚定；灰：擦除锚定（无回归印记时）；红：烙/触发回归', false);
+  }
 }
 
 function takeSeal() {
@@ -4529,7 +4571,9 @@ function stampAnchorMark() {
     setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
-  if (seal.returnMarked) {
+  const towerPad = isTowerCastActive() ? towerSeal.focus : null;
+  // Tower white spots allow both mark types freely; door seals still block green while red exists.
+  if (seal.returnMarked && !towerPad) {
     setSealNotice('已有回归印记时请先处理回归，不能改烙锚定', true);
     return;
   }
@@ -4537,14 +4581,13 @@ function stampAnchorMark() {
     setSealNotice('锚定世界还在时不能改烙新的锚定印记', true);
     return;
   }
-  const towerPad = isTowerCastActive() ? towerSeal.focus : null;
   // New same-type brand replaces the old one.
   if (seal.branded) {
     paintArrow(alignDoor(reality), 'gray');
     clearTowerPadBrand('green');
   }
   if (towerPad) {
-    brandTowerPad(towerPad, 'green');
+    brandTowerPad(towerPad, 'green', towerSeal.brandDir);
   } else {
     clearTowerPadBrand('green');
     paintArrow(alignDoor(reality), 'green');
@@ -4563,8 +4606,9 @@ function stampAnchorMark() {
     z: walker?.pos.z ?? 0,
     yaw: walker?.yaw ?? 0,
   };
+  const dirLabel = ({ north: '北', east: '东', south: '南', west: '西' })[towerSeal.brandDir] || '';
   setSealNotice(towerPad
-    ? `已在高塔 ${towerPad.floor} 层烙下绿色锚定印记（旧锚定已失效）`
+    ? `已在高塔 ${towerPad.floor} 层烙下绿色锚定印记（朝${dirLabel}；旧锚定已失效）`
     : '已烙下绿色锚定印记。当前建筑和人偶已记为起点，还没有生成锚定建筑', false);
 }
 
@@ -4649,7 +4693,7 @@ function stampReturnMark() {
     clearTowerPadBrand('red');
   }
   if (towerPad) {
-    brandTowerPad(towerPad, 'red');
+    brandTowerPad(towerPad, 'red', towerSeal.brandDir);
   } else {
     clearTowerPadBrand('red');
     const door = alignDoor(reality);
@@ -4657,8 +4701,9 @@ function stampReturnMark() {
     if (door) recordSeal({ type: 'seal', id: door.id, seal: 'red' });
   }
   seal.returnMarked = true;
+  const dirLabel = ({ north: '北', east: '东', south: '南', west: '西' })[towerSeal.brandDir] || '';
   const note = towerPad
-    ? `已在高塔 ${towerPad.floor} 层烙下红色回归印记（旧回归已失效）`
+    ? `已在高塔 ${towerPad.floor} 层烙下红色回归印记（朝${dirLabel}；旧回归已失效）`
     : (seal.nextBrandAt
       ? '已烙回归印记。它只绑定上一次触发时记下的新世界，和眼前这个锚定世界无关'
       : '已烙下红色回归印记。它只绑定当前这个锚定印记记下的世界');
@@ -4768,9 +4813,10 @@ function triggerReturnMark() {
   if (towerSeal.redId) {
     // Triggered return pad becomes the new green anchor mark.
     const redPad = findTowerPad(towerSeal.redId);
+    const keepDir = towerSeal.redDir || redPad?.dir || 'north';
     clearTowerPadBrand('red');
     if (redPad) {
-      brandTowerPad(redPad, 'green');
+      brandTowerPad(redPad, 'green', keepDir);
       const door = alignDoor(reality);
       if (door && door.seal === 'red') paintArrow(door, 'gray');
     }
@@ -7996,11 +8042,15 @@ function updateSealHud() {
   const eraseAnchorBtn = document.getElementById('eraseAnchor');
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
-  // Allow re-brand (replaces old); block only while a live seal world is running.
-  if (stampAnchorBtn) stampAnchorBtn.disabled = !!(seal.phase || seal.live || seal.returnMarked);
+  const towerPadFocus = !!(isTowerCastActive() && towerSeal.focus);
+  // Tower spots: both types can be branded repeatedly. Door seals keep the older locks.
+  if (stampAnchorBtn) {
+    stampAnchorBtn.disabled = !!(seal.phase || seal.live || (seal.returnMarked && !towerPadFocus));
+  }
   if (eraseAnchorBtn) eraseAnchorBtn.disabled = !seal.branded || !!seal.returnMarked || !!(seal.phase || seal.live);
   if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded || !!(seal.phase || seal.live);
   if (triggerBtn) triggerBtn.disabled = !seal.returnMarked || !!(seal.phase || seal.live);
+  syncTowerSealDirRow();
   const hint = document.getElementById('sealHint');
   if (hint) {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
@@ -9431,15 +9481,17 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'seal') setStatus(seal.carried ? '印章已在背包中，可直接烙印' : `${sealHomeRoom()} 的印章，点击放入背包`);
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
-    else if (type === 'tower-seal' || type === 'tower-seal-dir') {
+    else if (type === 'tower-seal') {
       const pad = findTowerPad(chosen.object.userData.padId);
       const slotName = ({
         center: '中心', north: '北', east: '东', south: '南', west: '西',
       })[pad?.slot] || '';
-      const colorName = ({ gray: '灰', green: '绿锚定', red: '红回归' })[pad?.seal] || '灰';
+      const markHint = ({
+        gray: '未烙', green: '已有绿锚定', red: '已有红回归', both: '绿+红都有',
+      })[pad?.seal] || '未烙';
       setStatus(seal.carried
-        ? `高塔 ${pad?.floor || '?'} 层${slotName}印记（${colorName}）：点击烙印；点箭头可改朝向`
-        : `高塔 ${pad?.floor || '?'} 层${slotName}印记（${colorName}）：点箭头改朝向；背包带印章后可烙印`);
+        ? `高塔 ${pad?.floor || '?'} 层${slotName}白点（${markHint}）：点击选择朝向并烙印`
+        : `高塔 ${pad?.floor || '?'} 层${slotName}白点（${markHint}）：先把印章放入背包再烙印`);
     }
     else if (type === 'tower-door') {
       if (door.isHatch) {
@@ -9814,6 +9866,13 @@ document.getElementById('stampAnchor').addEventListener('click', stampAnchorMark
 document.getElementById('eraseAnchor').addEventListener('click', eraseAnchorMark);
 document.getElementById('stampReturn').addEventListener('click', stampReturnMark);
 document.getElementById('triggerReturn').addEventListener('click', offerItemBinding);
+document.getElementById('towerSealDirRow')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-tower-dir]');
+  if (!btn) return;
+  setTowerSealBrandDir(btn.dataset.towerDir);
+  const label = ({ north: '北', east: '东', south: '南', west: '西' })[towerSeal.brandDir] || '';
+  setSealNotice(`烙印朝向：${label}。再点绿锚定或红回归`, false);
+});
 document.getElementById('bindConfirm').addEventListener('click', () => confirmItemBinding(false));
 document.getElementById('bindSkip').addEventListener('click', () => confirmItemBinding(true));
 document.getElementById('packBtn').addEventListener('click', () => {
