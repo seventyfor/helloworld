@@ -7711,12 +7711,21 @@ function godViewYaw() {
   return Math.atan2(-dir.x, dir.z);
 }
 
-/** Travel up the helix? Down mode always reverses facing. */
+/** Face / travel up the helix? Landing defaults to up; down key faces down. */
 function towerCorridorAscending() {
   if (!walker) return true;
   if (walker.stairMode === 'down') return false;
   if (walker.stairMode === 'up') return true;
-  return walker.stairAscending ?? true;
+  // Outer-door platform defaults to the uphill tangent.
+  return walker.stairAscending !== false;
+}
+
+/** Snap corridor facing to the up or down outer-ring tangent. */
+function applyTowerCorridorFacing(ascending) {
+  if (!walker) return;
+  walker.stairAscending = !!ascending;
+  walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, !!ascending);
+  walker.pitch = ascending ? -0.14 : 0.2;
 }
 
 /** Keep tower-corridor facing on the live outer-ring tangent (rotates with the helix). */
@@ -7728,16 +7737,16 @@ function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   if (!(stairState.onStairs || stairState.onLanding || stairState.inAnnulus)) return false;
   const ascending = towerCorridorAscending();
   const target = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-  // Going down flips 180° — snap so the doll does not keep facing uphill.
   const flipped = walker.stairAscending != null && walker.stairAscending !== ascending;
   walker.stairAscending = ascending;
-  if (flipped || !ascending) {
+  // Up/down presses snap; otherwise fine-tune along the spiral.
+  if (flipped || walker.stairMode) {
     walker.yaw = target;
   } else {
     const maxStep = Math.max(0.25, Math.min(3.2, (dt || 1 / 60) * 12));
     walker.yaw = approachYaw(walker.yaw, target, maxStep);
   }
-  walker.pitch = ascending ? -0.14 : 0.18;
+  walker.pitch = ascending ? -0.14 : 0.2;
   return true;
 }
 
@@ -7769,20 +7778,14 @@ function syncWalkerCamera() {
     else inward.set(0, 0, 1);
     const focus = walker.pos.clone().add(new THREE.Vector3(0, 0.55 * TOWER_DOLL_SCALE, 0));
     const ascending = towerCorridorAscending();
-    // Body faces travel: downhill is the reverse tangent of uphill.
-    const yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-    const pitch = ascending ? -0.14 : 0.2;
-    walker.yaw = yaw;
-    walker.pitch = pitch;
-    walker.stairAscending = ascending;
+    // Body + camera follow the chosen tangent (up key → uphill, down key → downhill).
+    applyTowerCorridorFacing(ascending);
     placeWalkerGroup();
-    // Keep the camera on the "behind when ascending" side of the corridor so a
-    // downhill turn is visible (you see the doll face the other way).
-    const upTangent = lookLocal(stairYawAtPoint(walker.pos.x, walker.pos.z, true), 0).normalize();
+    const forward = lookLocal(walker.yaw, 0).normalize();
     const camLocal = focus.clone()
-      .addScaledVector(upTangent, -1.35)
+      .addScaledVector(forward, -1.35)
       .addScaledVector(inward, 0.55)
-      .add(new THREE.Vector3(0, ascending ? 0.55 : 0.7, 0));
+      .add(new THREE.Vector3(0, 0.55, 0));
     const camR = Math.hypot(camLocal.x - TOWER_CENTER_X, camLocal.z - TOWER_CENTER_Z);
     if (camR > 0.01) {
       const want = Math.min(TOWER_RADIUS - 0.35, Math.max(OUTER_RING_R + 0.25, rMid - 0.15));
@@ -8334,6 +8337,7 @@ function clearTowerStairLock() {
   walker.stairLock = false;
   walker.stairMode = null;
   walker.landingFloorAnnounced = null;
+  walker._wasOnLanding = false;
 }
 
 /** Open hatch → roof terrace; close hatch → back under the hatch in the corridor. */
@@ -8372,14 +8376,11 @@ function keyboardAxes() {
   let y = 0;
   if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) x += 1;
   if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) x -= 1;
-  // On tower stairs, ArrowUp/Down drive stair mode instead of forward/back.
+  // Corridor lock: Up/Down (and W/S) only steer the stair run — no free forward/back.
   const stairLock = walker?.stairLock;
   if (!stairLock) {
     if (moveKeys.has('KeyS') || moveKeys.has('ArrowDown')) y += 1;
     if (moveKeys.has('KeyW') || moveKeys.has('ArrowUp')) y -= 1;
-  } else {
-    if (moveKeys.has('KeyS')) y += 1;
-    if (moveKeys.has('KeyW')) y -= 1;
   }
   return { x, y };
 }
@@ -8390,6 +8391,7 @@ function updateTowerStairMode() {
       walker.stairLock = false;
       walker.stairMode = null;
       walker.landingFloorAnnounced = null;
+      walker._wasOnLanding = false;
     }
     return null;
   }
@@ -8398,44 +8400,54 @@ function updateTowerStairMode() {
   // Roof terrace: free movement + full camera, never stair-locked.
   if (state.onRoof || isOnRoofDeck(walker.pos.y)) {
     clearTowerStairLock();
+    walker._wasOnLanding = false;
     return state;
-  }
-  if (state.onStairs || state.onLanding) {
-    const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
-    const wantUp = moveKeys.has('ArrowUp') || (walker.stairLock && moveKeys.has('KeyW'));
-    const wantDown = moveKeys.has('ArrowDown') || (walker.stairLock && moveKeys.has('KeyS'));
-    if (wantUp) {
-      walker.stairMode = 'up';
-      walker.stairAscending = true;
-    } else if (wantDown) {
-      // Floor-1 outer door is the well floor: no further downward stair.
-      if (onFloor1Deck && state.onLanding) {
-        if (walker.stairMode === 'down') walker.stairMode = null;
-      } else {
-        walker.stairMode = 'down';
-        walker.stairAscending = false;
-        // Snap facing downhill immediately when switching to descend.
-        walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, false);
-      }
-    }
   }
   // Leave stair lock when back inside the outer ring away from the landing.
   if (!state.inAnnulus) {
     clearTowerStairLock();
+    walker._wasOnLanding = false;
     return state;
   }
-  // Stairs and outer-door platforms lock the view to the corridor run.
-  if (state.onStairs || state.onLanding) {
-    walker.stairLock = true;
+
+  const onCorridor = state.onStairs || state.onLanding;
+  if (onCorridor) walker.stairLock = true;
+
+  const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
+  const wantUp = moveKeys.has('ArrowUp') || moveKeys.has('KeyW');
+  const wantDown = moveKeys.has('ArrowDown') || moveKeys.has('KeyS');
+
+  if (onCorridor) {
+    // Hold Up/Down to climb; release stops. Press also snaps facing that way.
+    if (wantUp) {
+      walker.stairMode = 'up';
+      applyTowerCorridorFacing(true);
+    } else if (wantDown) {
+      applyTowerCorridorFacing(false);
+      // Floor-1 platform has no stairs below — face down but do not move.
+      walker.stairMode = (onFloor1Deck && state.onLanding) ? null : 'down';
+    } else {
+      // Released: stop auto-walk. Outer-door platform defaults to facing up.
+      walker.stairMode = null;
+      if (state.onLanding) applyTowerCorridorFacing(true);
+    }
   }
+
   if (state.onLanding) {
+    // First step onto the outer-door platform → face uphill by default.
+    if (!walker._wasOnLanding) {
+      applyTowerCorridorFacing(true);
+      walker.stairMode = null;
+    }
+    walker._wasOnLanding = true;
     const floorNo = towerFloorNoAt(walker.pos.y);
     if (walker.landingFloorAnnounced !== floorNo) {
       walker.landingFloorAnnounced = floorNo;
       showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
     }
-  } else if (state.onStairs) {
-    walker.landingFloorAnnounced = null;
+  } else {
+    walker._wasOnLanding = false;
+    if (state.onStairs) walker.landingFloorAnnounced = null;
   }
   return state;
 }
@@ -8561,12 +8573,11 @@ function stepWalker(dt) {
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
   const onCorridor = !!(stairState && (stairState.onStairs || (stairState.inAnnulus && walker.stairMode)));
-  // Auto-walk along stairs when ArrowUp/Down mode is active.
+  // Hold Up/Down (or W/S) on the corridor to climb; release stops.
   if (inTower && !inPod && !immobile && walker.stairMode && stairState && !isOnRoofDeck(walker.pos.y)
     && (stairState.onStairs || stairState.onLanding || walker.stairLock)) {
-    const ascending = walker.stairMode !== 'down';
-    walker.stairAscending = ascending;
-    // Floor-1 outer door is floor level — down mode ends on that landing (no stairs below).
+    const ascending = walker.stairMode === 'up';
+    applyTowerCorridorFacing(ascending);
     if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
       walker.stairMode = null;
     } else {
@@ -8582,16 +8593,14 @@ function stepWalker(dt) {
       walker.pos.x = moved.x;
       walker.pos.z = moved.z;
       walker.pos.y = step.y;
-      // Downstairs always faces the reverse outer-ring tangent of upstairs.
-      walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
-      walker.pitch = ascending ? -0.14 : 0.2;
+      applyTowerCorridorFacing(ascending);
       if (step.atHatch && !hatchOpen) {
         setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
       }
       if (step.landed) {
-        walker.stairLock = false;
-        // Arriving back on the floor-1 well deck ends downward travel.
-        if (!ascending && step.y <= TOWER_BASE_Y + 0.2) walker.stairMode = null;
+        // Arrived at an outer-door platform: stop and face uphill by default.
+        walker.stairMode = null;
+        applyTowerCorridorFacing(true);
       }
     }
   } else if (walker.view === 'god' && !inPod && !onCorridor) {
@@ -8626,18 +8635,7 @@ function stepWalker(dt) {
         p.x = moved.x;
         p.z = moved.z;
       }
-      // Stair corridor only: retarget facing to the live outer-ring tangent.
-      // Roof terrace keeps free facing from look / WASD.
-      if (!isOnRoofDeck(p.y) && (stairState?.onStairs || stairState?.inAnnulus)) {
-        const stepDx = p.x - prevX;
-        const stepDz = p.z - prevZ;
-        if (stepDx * stepDx + stepDz * stepDz > 1e-8) {
-          const live = towerStairState(p.x, p.z, p.y, hatchOpen);
-          const ccwDot = stepDx * -Math.sin(live.ang) + stepDz * Math.cos(live.ang);
-          walker.stairAscending = ccwDot >= 0;
-          walker.yaw = stairYawAtPoint(p.x, p.z, walker.stairAscending);
-        }
-      }
+      // Corridor facing is owned by Up/Down (or landing default up) — do not override here.
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.
