@@ -1717,6 +1717,13 @@ body.day .seal-caption { color: #1a3344; text-shadow: none; }
   gap: 12px;
 }
 
+#flashFloors.is-tower {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-height: min(70vh, 640px);
+  overflow: auto;
+  padding-right: 4px;
+}
+
 .flash-floor {
   display: flex;
   flex-direction: column;
@@ -1770,8 +1777,43 @@ body.day .seal-caption { color: #1a3344; text-shadow: none; }
   box-shadow: inset 0 0 0 2px rgba(255, 230, 120, 0.85);
 }
 
+.flash-map-tower {
+  aspect-ratio: 1 / 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 4px;
+  padding: 6px;
+  background: #152029;
+}
+
+.flash-cell-tower {
+  position: static;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.flash-cell-tower.zone-inner {
+  background: rgba(90, 140, 190, 0.35);
+}
+
+.flash-cell-tower.zone-outer {
+  background: rgba(120, 150, 100, 0.35);
+}
+
+.flash-cell-tower.zone-corridor {
+  background: rgba(160, 120, 80, 0.35);
+}
+
+.flash-cell-tower.zone-platform {
+  background: rgba(170, 90, 90, 0.38);
+}
+
 @media (max-width: 720px) {
   #flashFloors { grid-template-columns: 1fr; }
+  #flashFloors.is-tower { grid-template-columns: 1fr 1fr; }
 }
 
 .corridor-label { letter-spacing: 0.06em; }

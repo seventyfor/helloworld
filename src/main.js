@@ -20,6 +20,10 @@ import {
   listTowerSealPads, towerSealDirAngle, towerSealPadPose,
   TOWER_SEAL_DIRS, TOWER_SEAL_SPOT_R,
 } from './towerSeal.js';
+import {
+  overlappingTowerRegions, parseTowerRegionLabel, towerRegionAt, towerRegionSpot,
+  TOWER_ZONES, towerZoneName,
+} from './towerRegions.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
@@ -2386,10 +2390,8 @@ let currentDoll = 'bolchi';
 let showReal = true;
 let showAnchor = true;
 
-function buildTowerComplex() {
-  const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
-  const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
-  // 真实模式：欧式石灰岩 / 木门 / 石阶（克隆一层 medieval 贴图，避免改到主楼）。
+/** Shared medieval tower materials (reality + seal-anchor copies). */
+function makeTowerSurfaceMaterials() {
   const towerTex = (style, part, rx, ry) => {
     const tex = getTexture(style, part).clone();
     tex.needsUpdate = true;
@@ -2423,65 +2425,66 @@ function buildTowerComplex() {
   stairMap.wrapS = THREE.RepeatWrapping;
   stairMap.wrapT = THREE.RepeatWrapping;
   stairMap.repeat.set(1, 1);
+  return {
+    wallMat: new THREE.MeshStandardMaterial({
+      map: wallMap,
+      color: 0xf0e6d6,
+      roughness: 0.9,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    }),
+    floorMat: new THREE.MeshStandardMaterial({
+      map: floorMap,
+      color: 0xe8dfd0,
+      roughness: 0.92,
+      metalness: 0.03,
+      side: THREE.DoubleSide,
+    }),
+    wellMat: new THREE.MeshStandardMaterial({
+      color: 0x4a453c,
+      roughness: 0.97,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    }),
+    ringMat: new THREE.MeshStandardMaterial({
+      map: wallMap,
+      color: 0xe4d8c4,
+      roughness: 0.88,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    }),
+    stairMat: new THREE.MeshStandardMaterial({
+      map: stairMap,
+      color: 0xffffff,
+      roughness: 0.9,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    }),
+    doorMat: new THREE.MeshStandardMaterial({
+      map: doorMap,
+      color: 0xc4a06a,
+      roughness: 0.78,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    }),
+    trimMat: new THREE.MeshStandardMaterial({
+      map: trimMap,
+      color: 0xd7c7a8,
+      roughness: 0.86,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    }),
+  };
+}
 
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: wallMap,
-    color: 0xf0e6d6,
-    roughness: 0.9,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
-  const floorMat = new THREE.MeshStandardMaterial({
-    map: floorMap,
-    color: 0xe8dfd0,
-    roughness: 0.92,
-    metalness: 0.03,
-    side: THREE.DoubleSide,
-  });
-  const wellMat = new THREE.MeshStandardMaterial({
-    color: 0x4a453c,
-    roughness: 0.97,
-    metalness: 0.02,
-    side: THREE.DoubleSide,
-  });
-  const ringMat = new THREE.MeshStandardMaterial({
-    map: wallMap,
-    color: 0xe4d8c4,
-    roughness: 0.88,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-  });
-  const stairMat = new THREE.MeshStandardMaterial({
-    map: stairMap,
-    color: 0xffffff,
-    roughness: 0.9,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
-  const doorMat = new THREE.MeshStandardMaterial({
-    map: doorMap,
-    color: 0xc4a06a,
-    roughness: 0.78,
-    metalness: 0.08,
-    side: THREE.DoubleSide,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    map: trimMap,
-    color: 0xd7c7a8,
-    roughness: 0.86,
-    metalness: 0.06,
-    side: THREE.DoubleSide,
-  });
+function buildTowerComplex() {
+  const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
+  const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
+  const mats = makeTowerSurfaceMaterials();
   towerComplex = createTowerComplex({
     solidLineMat,
     dashLineMat,
-    wallMat,
-    floorMat,
-    wellMat,
-    ringMat,
-    stairMat,
-    doorMat,
-    trimMat,
+    ...mats,
     markWire,
     markSolid,
   });
@@ -2792,34 +2795,14 @@ function removeTowerAnchor() {
 function makeTowerAnchor() {
   removeTowerAnchor();
   if (!towerComplex) return null;
-  // Rebuild a full tower+well copy for the seal anchor world.
+  // Rebuild a full tower+well copy with the same textured medieval style.
   const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
   const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: 0xf0e6d6, roughness: 0.9, metalness: 0.04, side: THREE.DoubleSide,
-  });
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: 0xe8dfd0, roughness: 0.92, metalness: 0.03, side: THREE.DoubleSide,
-  });
-  const wellMat = new THREE.MeshStandardMaterial({
-    color: 0x4a453c, roughness: 0.97, metalness: 0.02, side: THREE.DoubleSide,
-  });
-  const ringMat = wallMat.clone();
-  const stairMat = floorMat.clone();
-  const doorMat = new THREE.MeshStandardMaterial({
-    color: 0xc4a06a, roughness: 0.78, metalness: 0.08, side: THREE.DoubleSide,
-  });
-  const trimMat = wallMat.clone();
+  const mats = makeTowerSurfaceMaterials();
   towerAnchorComplex = createTowerComplex({
     solidLineMat,
     dashLineMat,
-    wallMat,
-    floorMat,
-    wellMat,
-    ringMat,
-    stairMat,
-    doorMat,
-    trimMat,
+    ...mats,
     markWire,
     markSolid,
   });
@@ -3619,7 +3602,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   group.add(backFloorMesh);
   paintBackFloorTag(
     backFloorMesh,
-    look.towerFloor ? `${look.towerFloor}层` : '',
+    look.cast === 'tower' ? '' : (look.towerFloor ? `${look.towerFloor}层` : ''),
   );
   group.userData.tag = {
     canvas: tagCanvas,
@@ -3732,11 +3715,15 @@ function applyFigureLook(group, look, showHair = true, floorOverride = null) {
     if (clothes.armName.parent !== host) host.add(clothes.armName);
   }
   if (clothes.tagMesh) clothes.tagMesh.position.z = look.hairLong ? -0.21 : -0.09;
-  const floorNo = floorOverride ?? look.towerFloor;
-  paintBackFloorTag(
-    clothes.backFloorMesh,
-    floorNo ? `${floorNo}层` : '',
-  );
+  // Tower cast uses the dual head tag (region ↔ counterpart) instead of a single "N层" plate.
+  if (look.cast === 'tower') paintBackFloorTag(clothes.backFloorMesh, '');
+  else {
+    const floorNo = floorOverride ?? look.towerFloor;
+    paintBackFloorTag(
+      clothes.backFloorMesh,
+      floorNo ? `${floorNo}层` : '',
+    );
+  }
   group.scale.setScalar(look.cast === 'tower' ? TOWER_DOLL_SCALE : 1);
   group.userData.dollId = look.id;
 }
@@ -3752,10 +3739,10 @@ function syncTowerBackFloorTag() {
   if (!walker?.group || !isTowerDoll(currentDoll)) return;
   const clothes = walker.group.userData.clothes;
   if (!clothes?.backFloorMesh) return;
-  const floorNo = towerFloorNoAt(walker.pos.y);
-  if (clothes.backFloorDrawn === floorNo) return;
-  clothes.backFloorDrawn = floorNo;
-  paintBackFloorTag(clothes.backFloorMesh, `${floorNo}层`);
+  // Keep the old single-floor plate hidden; head tag carries 内圈/外圈/楼道/平台.
+  if (clothes.backFloorDrawn === '') return;
+  clothes.backFloorDrawn = '';
+  paintBackFloorTag(clothes.backFloorMesh, '');
 }
 
 function sealNowSeconds() {
@@ -4861,8 +4848,14 @@ function advanceSealPhase() {
     const dash = here.indexOf('-');
     const hereFloor = dash < 0 ? NaN : Number(here.slice(0, dash));
     const hereRoom = dash < 0 ? '' : here.slice(dash + 1);
-    const target = walker ? transferTarget(pairRows, hereFloor, hereRoom, walker.building?.kind === 'anchor') : null;
-    if (!target || !spotInSpace(target.floor, target.room)) {
+    const target = walker
+      ? transferTarget(activePairRows(), hereFloor, hereRoom, walker.building?.kind === 'anchor')
+      : null;
+    const towerTarget = target && parseTowerRegionLabel(`${target.floor}-${target.room}`);
+    const hasSpot = towerTarget
+      ? !!towerRegionSpot(towerTarget.floor, towerTarget.zone)
+      : !!(target && spotInSpace(target.floor, target.room));
+    if (!target || !hasSpot) {
       showReal = true;
       applyShownBuildings();
       setStatus('对应位置在建筑外，还不能进入锚入期');
@@ -8154,7 +8147,16 @@ function placeWalkerGroup() {
   syncHealthBar();
 }
 
+function inTowerGameplay() {
+  return !!(walker && (isTowerDoll(currentDoll)
+    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)));
+}
+
 function walkerCellLabel() {
+  if (inTowerGameplay()) {
+    const reg = towerRegionAt(walker.pos.x, walker.pos.z, walker.pos.y + 0.5);
+    return reg?.label || '楼外';
+  }
   return areaLabel(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5);
 }
 
@@ -8166,14 +8168,19 @@ function headAreaLines() {
   return { top: here, bottom: other, inAnchor };
 }
 
+function activePairRows() {
+  return inTowerGameplay() ? towerPairRows : pairRows;
+}
+
 function counterpartLabel(here, inAnchor) {
-  if (!pairRows.length || !here || here === '楼外') return '无';
+  const rows = activePairRows();
+  if (!rows.length || !here || here === '楼外') return '无';
   const dash = here.indexOf('-');
   if (dash < 0) return '无';
   const floor = Number(here.slice(0, dash));
   const roomRaw = here.slice(dash + 1);
   const room = /^[0-9]+$/.test(roomRaw) ? Number(roomRaw) : roomRaw;
-  return labelCounterparts(pairRows, floor, room, inAnchor);
+  return labelCounterparts(rows, floor, room, inAnchor);
 }
 
 function paintHeadTag(tag, top, bottom, inAnchor) {
@@ -8650,6 +8657,10 @@ function teleportWalker(value) {
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
+  if (inTowerGameplay() || parseTowerRegionLabel(value)) {
+    teleportWalkerTower(value);
+    return;
+  }
   const spot = placeSpots().find((item) => item.value === value);
   if (!spot) return;
   const floor = spot.floor - 1;
@@ -8679,6 +8690,29 @@ function teleportWalker(value) {
   setStatus(`已闪现到${walker.building.kind === 'anchor' ? '锚定' : '现实'} ${spot.value}`);
 }
 
+function teleportWalkerTower(value) {
+  const parsed = parseTowerRegionLabel(value);
+  if (!parsed) return;
+  const spot = towerRegionSpot(parsed.floor, parsed.zone);
+  const hatch = towerHatchOpen();
+  const support = towerSupportY(spot.x, spot.z, spot.y, hatch) ?? spot.y;
+  walker.pos.set(spot.x, support, spot.z);
+  walker.pitch = 0;
+  walker.eye = EYE_HEIGHT;
+  walker.pose = 'stand';
+  if (parsed.zone === 'corridor' || parsed.zone === 'platform') {
+    walker.stairLock = true;
+    walker.stairAscending = true;
+    applyTowerCorridorFacing(true);
+  } else {
+    clearTowerStairLock();
+    commitWalkerFacing(spot.yaw ?? walker.yaw);
+  }
+  setPose('stand');
+  sampleSealWalker(true);
+  setStatus(`已闪现到高塔 ${spot.label}`);
+}
+
 function switchWalkerBuilding(kind) {
   const next = kind === 'anchor' ? anchor : reality;
   if (!next) {
@@ -8690,6 +8724,10 @@ function switchWalkerBuilding(kind) {
     return;
   }
   if (walker.building === next) return;
+  if (inTowerGameplay()) {
+    switchWalkerTowerWorld(kind);
+    return;
+  }
   const leftKind = walker.building.kind;
   walker.building.root.updateWorldMatrix(true, false);
   next.root.updateWorldMatrix(true, false);
@@ -8772,6 +8810,73 @@ function switchWalkerBuilding(kind) {
   setStatus(`已进入${where} ${landed}，与重叠表对应。人偶已按这栋楼的重力方向站直。${doors}`);
 }
 
+/** Reality ↔ anchor transfer while standing in the tower. */
+function switchWalkerTowerWorld(kind) {
+  const next = kind === 'anchor' ? anchor : reality;
+  if (!next || !walker) return;
+  if (kind === 'anchor' && !towerAnchorMount && !anchor) {
+    setStatus('请先生成锚定高塔（回归印记）或复制锚定建筑');
+    return;
+  }
+  if (walker.building === next) return;
+  const leftKind = walker.building.kind;
+  updatePairs();
+  const here = walkerCellLabel();
+  const parsed = parseTowerRegionLabel(here);
+  if (!parsed) {
+    showHeadWarning('此处危险，不能闪现');
+    setStatus('此处危险，不在高塔分区内，已取消闪现');
+    return;
+  }
+  const inAnchor = walker.building.kind === 'anchor';
+  let target = transferTarget(towerPairRows, parsed.floor, towerZoneName(parsed.zone), inAnchor);
+  if (!target) {
+    // No paired row yet: stay on the same region in the other world.
+    target = { floor: parsed.floor, room: towerZoneName(parsed.zone) };
+  }
+  const zoneKey = parseTowerRegionLabel(`${target.floor}-${target.room}`)?.zone || parsed.zone;
+  const spot = towerRegionSpot(target.floor, zoneKey);
+  const hatch = towerHatchOpen();
+  const support = towerSupportY(spot.x, spot.z, spot.y, hatch) ?? spot.y;
+  walker.pos.set(spot.x, support, spot.z);
+  walker.building = next;
+  walker.pitch = 0;
+  walker.gait = 0;
+  if (zoneKey === 'corridor' || zoneKey === 'platform') {
+    walker.stairLock = true;
+    walker.stairAscending = true;
+    applyTowerCorridorFacing(true);
+  } else {
+    clearTowerStairLock();
+    commitWalkerFacing(spot.yaw ?? walker.yaw);
+  }
+  setPose('stand');
+  applyWalkerOutfit();
+  if (kind === 'anchor') {
+    showAnchor = true;
+    if (towerAnchorMount) showReal = false;
+  } else {
+    showReal = true;
+  }
+  applyShownBuildings();
+  refreshEnterButton();
+  if (seal.branded && leftKind === 'real' && next.kind === 'anchor') {
+    recordSeal({ type: 'presence', visible: false });
+  } else if (seal.branded && leftKind === 'anchor' && next.kind === 'real') {
+    recordSeal({
+      type: 'presence',
+      visible: true,
+      x: walker.pos.x,
+      y: walker.pos.y,
+      z: walker.pos.z,
+      yaw: walker.yaw,
+      pitch: walker.pitch,
+    });
+  }
+  const where = kind === 'anchor' ? '锚定高塔' : '现实高塔';
+  setStatus(`已进入${where} ${spot.label}，与高塔重叠表对应`);
+}
+
 function applyShownBuildings() {
   if (reality) reality.root.visible = showReal;
   if (anchor) anchor.root.visible = showAnchor;
@@ -8826,6 +8931,17 @@ function openFlashMap() {
   if (!host || !map) return;
   const here = walkerCellLabel();
   host.replaceChildren();
+  if (inTowerGameplay()) {
+    host.classList.add('is-tower');
+    openTowerFlashMap(host, here);
+  } else {
+    host.classList.remove('is-tower');
+    openBuildingFlashMap(host, here);
+  }
+  map.hidden = false;
+}
+
+function openBuildingFlashMap(host, here) {
   for (let floor = 1; floor <= 3; floor += 1) {
     const wrap = document.createElement('div');
     wrap.className = 'flash-floor';
@@ -8852,7 +8968,31 @@ function openFlashMap() {
     wrap.append(title, board);
     host.appendChild(wrap);
   }
-  map.hidden = false;
+}
+
+function openTowerFlashMap(host, here) {
+  for (let floor = 1; floor <= TOWER_FLOORS; floor += 1) {
+    const wrap = document.createElement('div');
+    wrap.className = 'flash-floor flash-floor-tower';
+    const title = document.createElement('div');
+    title.className = 'flash-floor-title';
+    title.textContent = `${floor} 层`;
+    const board = document.createElement('div');
+    board.className = 'flash-map flash-map-tower';
+    for (const zone of TOWER_ZONES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `flash-cell flash-cell-tower zone-${zone}`;
+      const value = `${floor}-${towerZoneName(zone)}`;
+      btn.dataset.value = value;
+      btn.textContent = towerZoneName(zone);
+      btn.title = value;
+      if (value === here) btn.classList.add('is-here');
+      board.appendChild(btn);
+    }
+    wrap.append(title, board);
+    host.appendChild(wrap);
+  }
 }
 
 function exitWalker(silent) {
@@ -10510,6 +10650,7 @@ let showOverlap = false;
 let clipKey = '';
 let pairKey = '';
 let pairRows = [];
+let towerPairRows = [];
 
 function matrixKey() {
   reality.root.updateWorldMatrix(true, false);
@@ -10559,26 +10700,50 @@ function renderPairTable(rows) {
 }
 
 function updatePairs() {
+  // Always refresh tower overlap when both tower mounts exist (seal anchor world).
+  if (towerRealityMount && towerAnchorMount) {
+    towerRealityMount.updateWorldMatrix(true, false);
+    towerAnchorMount.updateWorldMatrix(true, false);
+    towerPairRows = overlappingTowerRegions(
+      towerRealityMount.matrixWorld,
+      towerAnchorMount.matrixWorld,
+    );
+  } else {
+    towerPairRows = [];
+  }
+
   if (!anchor || !reality) {
-    if (pairKey !== 'none') {
+    if (pairKey !== 'none' && !towerPairRows.length) {
       pairKey = 'none';
       overlapRoomKeys = null;
       pairRows = [];
       renderPairTable(null);
+    } else if (inTowerGameplay() && towerPairRows.length) {
+      pairKey = `tower:${matrixKey()}`;
+      overlapRoomKeys = new Set();
+      for (const row of towerPairRows) {
+        overlapRoomKeys.add(row.keyReal);
+        overlapRoomKeys.add(row.keyAnchor);
+      }
+      renderPairTable(towerPairRows);
     }
     return;
   }
   const key = matrixKey();
-  if (key === pairKey) return;
-  pairKey = key;
+  const towerKey = towerPairRows.length ? `:t${towerPairRows.length}` : '';
+  const showTower = inTowerGameplay() && towerPairRows.length;
+  const nextKey = showTower ? `tower:${key}${towerKey}` : `${key}${towerKey}`;
+  if (nextKey === pairKey) return;
+  pairKey = nextKey;
   const rows = overlappingRooms(reality.root.matrixWorld, anchor.root.matrixWorld);
   overlapRoomKeys = new Set();
   pairRows = rows;
-  for (const row of rows) {
+  const shown = showTower ? towerPairRows : rows;
+  for (const row of shown) {
     overlapRoomKeys.add(row.keyReal);
     overlapRoomKeys.add(row.keyAnchor);
   }
-  renderPairTable(rows);
+  renderPairTable(shown);
 }
 
 function syncClip() {
