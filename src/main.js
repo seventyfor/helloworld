@@ -35,9 +35,11 @@ import {
   slide, slideRadius, slideSegments, stepIntoRegion, yawWithClearance,
 } from './collide.js';
 import {
-  CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
-  sealPhaseAction, sealPhaseLabel, sealRecordLanes,
+  CLOCK_START, anchorMoment, clockSeconds, formatClock, formatWorldDateTime,
+  nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
+  sealPhaseAction, sealPhaseLabel, sealRecordLanes, worldDateTime, worldSecondsAtTimeOfDay,
 } from './seal.js';
+import { createWeatherSystem } from './weather.js';
 import {
   BODY_KG,   DECIPHER_SECONDS, ITEM_KG, METEOR_MESH, NUKE_CORE_R, NUKE_MIN_OPENING,
   NUKE_SHELL_R, bodyStoppedByNuke, canCarry, decipherReady, decipherTick, formatDuration,
@@ -165,7 +167,17 @@ const hemi = new THREE.HemisphereLight(0xdde7f0, 0x2a3542, 1.15);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.35);
 sun.position.set(12, 28, 6);
+sun.castShadow = false;
 scene.add(sun);
+sun.target.position.set(10, 0, 7.5);
+scene.add(sun.target);
+
+const weatherSystem = createWeatherSystem({
+  scene,
+  hemiLight: hemi,
+  sunLight: sun,
+  center: { x: 40, y: 0, z: 7.5 },
+});
 
 const exploreLightState = {
   corridorOn: false,
@@ -4447,6 +4459,12 @@ function setSealClockTo(total) {
   if (walker && realMode && after > before + 1e-6) {
     updateVitalsAndRadiation(after - before);
   }
+}
+
+/** Set HH:MM:SS while keeping the current calendar day (2426-…). */
+function setSealClockTimeOfDay(hour, minute, second = 0) {
+  const abs = worldSecondsAtTimeOfDay(sealNowSeconds(), hour, minute, second);
+  setSealClockTo(abs);
 }
 
 function skipSealMinutes(mins) {
@@ -8786,12 +8804,23 @@ function updateSealHud() {
   if (!on) return;
   ensureSealClock();
   const now = sealNowSeconds();
-  const time = formatClock(now);
+  const time = formatWorldDateTime(now);
+  const weatherEl = document.getElementById('sealWeather');
+  const weatherText = weatherSystem?.getLabel?.() || '';
   const timeEl = document.getElementById('sealTime');
   const phaseEl = document.getElementById('sealPhase');
   const anchorEl = document.getElementById('sealAnchorTime');
   if (timeEl && timeEl.textContent !== time) timeEl.textContent = time;
+  if (weatherEl && weatherEl.textContent !== weatherText) weatherEl.textContent = weatherText;
   if (phaseEl) phaseEl.textContent = sealPhaseLabel(seal.phase);
+  // Keep hour/minute/second inputs synced to the current world clock.
+  const parts = worldDateTime(now);
+  const hourEl = document.getElementById('clockHour');
+  const minuteEl = document.getElementById('clockMinute');
+  const secondEl = document.getElementById('clockSecond');
+  if (hourEl && document.activeElement !== hourEl) hourEl.value = String(parts.hour);
+  if (minuteEl && document.activeElement !== minuteEl) minuteEl.value = String(parts.minute);
+  if (secondEl && document.activeElement !== secondEl) secondEl.value = String(parts.second);
   if (anchorEl) {
     const label = seal.live && seal.live.triggerAt
       ? `锚定 ${formatClock(anchorMoment(now, seal.live.brandAt, seal.live.triggerAt))}`
@@ -11271,9 +11300,8 @@ document.getElementById('clockSet').addEventListener('submit', (event) => {
   const hour = document.getElementById('clockHour').value;
   const minute = document.getElementById('clockMinute').value;
   const second = document.getElementById('clockSecond').value;
-  const total = clockSeconds(hour, minute, second === '' ? 0 : second);
-  setSealClockTo(total);
-  setStatus(`时间已设为 ${formatClock(total)}`);
+  setSealClockTimeOfDay(hour, minute, second === '' ? 0 : second);
+  setStatus(`时间已设为 ${formatWorldDateTime(sealNowSeconds())}（${weatherSystem.getLabel()}）`);
 });
 function applyClockSkip(mins) {
   const beforeHp = walker && realMode ? vitalsOf().health : null;
@@ -11281,10 +11309,11 @@ function applyClockSkip(mins) {
   skipSealMinutes(mins);
   tickCorridorLight();
   const corridorAutoOff = corridorWasOn && !exploreLightState.corridorOn;
-  const now = formatClock(sealNowSeconds());
+  const now = formatWorldDateTime(sealNowSeconds());
+  const weatherNote = `；${weatherSystem.getLabel()}`;
   const corridorNote = corridorAutoOff ? '；走廊灯已到时自动关闭' : '';
   if (beforeHp == null || !walker) {
-    setStatus(`时间已快进 ${mins} 分钟，现在 ${now}${corridorNote}`);
+    setStatus(`时间已快进 ${mins} 分钟，现在 ${now}${weatherNote}${corridorNote}`);
     return;
   }
   const vitals = vitalsOf();
@@ -11296,7 +11325,7 @@ function applyClockSkip(mins) {
     ? null
     : radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
   if (inTower) {
-    setStatus(`时间已快进 ${mins} 分钟（高塔内无辐射）· ${now}${corridorNote}`);
+    setStatus(`时间已快进 ${mins} 分钟（高塔内无辐射）· ${now}${weatherNote}${corridorNote}`);
   } else if (sealed) {
     setStatus(`时间已快进 ${mins} 分钟（当前隔绝辐射），血量 ${healthPercentLabel(vitals)} · ${now}${corridorNote}`);
   } else if (!zone) {
@@ -11517,8 +11546,8 @@ function finishMatchLevel() {
   matchGame.lock = true;
   renderMatchBoard();
   const latest = codes[codes.length - 1] || '';
-  setMatchStatus(`通关！已快进 ${level.rewardMin} 分钟 · 现在 ${formatClock(sealNowSeconds())}`);
-  setStatus(`消消乐通关，效果同 +${level.rewardMin} 分。现在 ${formatClock(sealNowSeconds())}，破译累计 ${formatDuration(meteor.progress)}`);
+  setMatchStatus(`通关！已快进 ${level.rewardMin} 分钟 · 现在 ${formatWorldDateTime(sealNowSeconds())}`);
+  setStatus(`消消乐通关，效果同 +${level.rewardMin} 分。现在 ${formatWorldDateTime(sealNowSeconds())}，破译累计 ${formatDuration(meteor.progress)}`);
   if (decipherReady(meteor.progress)) {
     setStatus(`破译已超过四小时。最新成果 ${latest || '（无）'}，可结束破译后上传`);
   }
@@ -12101,6 +12130,8 @@ function applyTheme(mode) {
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  // Sky / weather follows the absolute world clock (date + time).
+  weatherSystem.update(dt, sealNowSeconds(), { suppressOutdoorLight: isFloor2Explore() });
   // Apply seal replay (incl. tower doors) before walking so collision matches the lagged world.
   tickSealReplay();
   if (walker) stepWalker(dt);

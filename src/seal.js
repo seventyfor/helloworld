@@ -22,8 +22,13 @@ export const SEAL_CIRCLE = {
   radius: 0.5,
 };
 
+/** World calendar epoch: 2426-01-01 00:00:00. Game starts at 08:00 that day. */
+export const WORLD_EPOCH_YEAR = 2426;
+export const WORLD_EPOCH_MONTH = 1;
+export const WORLD_EPOCH_DAY = 1;
 export const CLOCK_START = 8 * 3600;
 export const CLOCK_SKIPS = [1, 5, 10, 30, 60];
+export const DAY_SECONDS = 86400;
 
 export function clockSeconds(hour, minute, second = 0) {
   const wrap = (value, max) => {
@@ -37,6 +42,7 @@ export function clockSeconds(hour, minute, second = 0) {
   return hh * 3600 + mm * 60 + ss;
 }
 
+/** HH:MM:SS of the current day (wraps). */
 export function formatClock(totalSeconds) {
   const whole = Math.max(0, Math.floor(totalSeconds));
   const hh = Math.floor(whole / 3600) % 24;
@@ -44,6 +50,85 @@ export function formatClock(totalSeconds) {
   const ss = whole % 60;
   const pad = (n) => String(n).padStart(2, '0');
   return `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+}
+
+export function isLeapYear(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function daysInMonth(year, month) {
+  const lengths = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return lengths[Math.max(0, Math.min(11, (month | 0) - 1))] || 31;
+}
+
+/** Add whole days to Y-M-D (1-based month/day). */
+export function addCalendarDays(year, month, day, deltaDays) {
+  let y = year | 0;
+  let m = month | 0;
+  let d = (day | 0) + (deltaDays | 0);
+  while (d > daysInMonth(y, m)) {
+    d -= daysInMonth(y, m);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  while (d < 1) {
+    m -= 1;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    }
+    d += daysInMonth(y, m);
+  }
+  return { year: y, month: m, day: d };
+}
+
+/**
+ * Absolute world seconds → calendar parts.
+ * totalSeconds is seconds since 2426-01-01 00:00:00 (CLOCK_START = 08:00 that day).
+ */
+export function worldDateTime(totalSeconds) {
+  const whole = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const dayIndex = Math.floor(whole / DAY_SECONDS);
+  const daySeconds = whole % DAY_SECONDS;
+  const date = addCalendarDays(WORLD_EPOCH_YEAR, WORLD_EPOCH_MONTH, WORLD_EPOCH_DAY, dayIndex);
+  const hour = Math.floor(daySeconds / 3600);
+  const minute = Math.floor((daySeconds % 3600) / 60);
+  const second = daySeconds % 60;
+  return {
+    ...date,
+    hour,
+    minute,
+    second,
+    dayIndex,
+    daySeconds,
+    totalSeconds: whole,
+  };
+}
+
+/** YYYY-MM-DD HH:MM:SS */
+export function formatWorldDateTime(totalSeconds) {
+  const p = worldDateTime(totalSeconds);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`;
+}
+
+/**
+ * Moon phase in [0,1): 0 = 新月, 0.5 = 满月.
+ * 阴晴圆缺随月内日序变化（初一新月、十五满月）。
+ */
+export function moonPhase01(year, month, day) {
+  const dim = daysInMonth(year, month);
+  const d = Math.max(1, Math.min(dim, day | 0));
+  return ((d - 1) % dim) / dim;
+}
+
+/** Keep the current calendar day; set only the time-of-day. */
+export function worldSecondsAtTimeOfDay(totalSeconds, hour, minute, second = 0) {
+  const dayStart = Math.floor(Math.max(0, totalSeconds) / DAY_SECONDS) * DAY_SECONDS;
+  return dayStart + clockSeconds(hour, minute, second);
 }
 
 // Anchor clock lags the real clock by the gap between the brand and the trigger.

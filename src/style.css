@@ -1225,7 +1225,7 @@ body.walking #scalebar { bottom: 210px; }
 #sealClock {
   position: relative;
   z-index: 1;
-  min-width: 168px;
+  min-width: 220px;
   padding: 10px 12px;
   border-radius: 10px;
   background: rgba(6, 12, 10, 0.94);
@@ -1241,15 +1241,26 @@ body.walking #scalebar { bottom: 210px; }
 .led-time {
   display: block;
   font-family: "Share Tech Mono", "Courier New", "Lucida Console", monospace;
-  font-size: 26px;
+  font-size: 15px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.04em;
   color: #39ff64;
   text-shadow:
     0 0 6px rgba(57, 255, 100, 0.95),
     0 0 14px rgba(40, 220, 80, 0.65),
     0 0 28px rgba(20, 160, 50, 0.35);
+}
+
+#sealWeather,
+.led-weather {
+  display: block;
+  margin-top: 2px;
+  font-family: "Share Tech Mono", "Courier New", "Lucida Console", monospace;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #7dffb0;
+  text-shadow: 0 0 8px rgba(57, 255, 100, 0.45);
 }
 
 #sealPhase,
