@@ -10,7 +10,8 @@ export const DOLLS = [
   { id: 'fina', name: 'Fina', room: '2-7', hair: 0x6b4423, coat: 0x141414, shirt: 0xf4f4f4, pants: 0x141414, hairLong: false },
 ];
 
-const ALWAYS_OPEN = new Set(['1-1', '1-4', '1-7', '2-5']);
+// Default open at spawn; players may freely open/close (not forced every tick).
+export const DEFAULT_OPEN = new Set(['1-1', '1-4', '1-7', '2-5']);
 const ALWAYS_LOCKED = new Set(['2-1', '2-3', '3-1', '3-3', '3-4', '3-5', '3-6', '3-7']);
 const DOLL_DOOR = { '2-2': 'cecilia', '2-4': 'bolchi', '2-6': 'echo', '2-7': 'fina' };
 
@@ -34,7 +35,6 @@ export function dollById(id) {
 
 // Tick: what open state the door should be forced to. null means leave it.
 export function forcedOpen(id, ctx) {
-  if (ALWAYS_OPEN.has(id)) return true;
   if (ALWAYS_LOCKED.has(id)) return false;
   if (id === '1-3') return door13Open(ctx.seconds);
   if (id === '1-5' && !ctx.metalOn15) return false;
@@ -49,7 +49,7 @@ export function forcedOpen(id, ctx) {
 
 // Player tries to open or close. Returns whether the click is allowed.
 export function canToggleDoor(id, open, ctx) {
-  if (ALWAYS_OPEN.has(id)) return { ok: false, message: `${id} 常开，不会关闭` };
+  if (DEFAULT_OPEN.has(id)) return { ok: true };
   if (ALWAYS_LOCKED.has(id)) return { ok: false, message: `${id} 锁着` };
   if (id === '1-3') return { ok: false, message: door13Open(ctx.seconds) ? '1-3 要等零点后才会自动关闭' : '1-3 等陨石下次 08:00:01 的信号才会打开' };
   if (id === '1-5' && open && !ctx.metalOn15) return { ok: false, message: '1-5 悬浮台上没有金属物品，防盗锁已锁上' };

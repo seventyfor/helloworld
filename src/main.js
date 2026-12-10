@@ -30,7 +30,7 @@ import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
-  DOLLS, canToggleDoor, dollById, forcedOpen, segmentHitsSphere,
+  DEFAULT_OPEN, DOLLS, canToggleDoor, dollById, forcedOpen, segmentHitsSphere,
 } from './rules.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
@@ -901,6 +901,8 @@ function createDoor(floor, room, spec) {
 
   const pick = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, DOOR_T).translate(closedDirX * leafW / 2, leafH / 2, 0), pickMat);
   const id = `${floor + 1}-${room.room}`;
+  const startOpen = DEFAULT_OPEN.has(id);
+  if (startOpen) pivot.rotation.y = openAngle;
   const record = {
     id,
     floor,
@@ -908,7 +910,7 @@ function createDoor(floor, room, spec) {
     pivot,
     leaf,
     openAngle,
-    open: false,
+    open: startOpen,
     special: spec.special,
     closedDirX,
     leafW,
@@ -1585,7 +1587,8 @@ function buildDoorsAndLabels(makeButtons) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `door-btn${door.special ? ' special' : ''}`;
-        btn.textContent = `${door.id} 关`;
+        btn.textContent = `${door.id} ${door.open ? '开' : '关'}`;
+        btn.classList.toggle('open', door.open);
         btn.addEventListener('click', () => {
           if (door.building?.kind === 'real') tryPlayerDoor(door);
           else if (setDoorOpen(door, !door.open)) {

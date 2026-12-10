@@ -13,9 +13,13 @@ test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
 });
 
 test('floor doors follow who may open them', () => {
-  assert.equal(forcedOpen('1-1', {}), true);
+  assert.equal(forcedOpen('1-1', {}), null);
   assert.equal(forcedOpen('3-7', {}), false);
-  assert.equal(forcedOpen('2-5', {}), true);
+  assert.equal(forcedOpen('2-5', {}), null);
+  assert.equal(canToggleDoor('1-1', false, { open: true }).ok, true);
+  assert.equal(canToggleDoor('1-4', true, { open: false }).ok, true);
+  assert.equal(canToggleDoor('1-7', false, { open: true }).ok, true);
+  assert.equal(canToggleDoor('2-5', true, { open: false }).ok, true);
   assert.equal(canToggleDoor('1-5', true, { metalOn15: false }).ok, false);
   assert.equal(canToggleDoor('1-5', true, { metalOn15: true }).ok, true);
   assert.equal(canToggleDoor('2-4', true, { doll: 'cecilia' }).ok, false);
