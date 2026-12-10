@@ -2768,6 +2768,7 @@ function brandTowerPad(pad, color, dir) {
   if (color === 'green') {
     if (towerSeal.greenId && towerSeal.greenId !== pad.id) {
       // Old green mark disappears; pad itself stays as a white spot.
+      clearTowerPadBrand('green');
     }
     const door = alignDoor(reality);
     if (door && door.seal === 'green') paintArrow(door, 'gray');
@@ -5001,6 +5002,11 @@ function triggerReturnMark() {
     return;
   }
   const now = sealNowSeconds();
+  // Capture mark positions before conversion — tower overlap needs both pads.
+  const greenPadId = towerSeal.greenId;
+  const redPadId = towerSeal.redId;
+  const redDir = towerSeal.redDir;
+  const usedTowerSeals = !!(greenPadId && redPadId);
   // Copy events so clearing nextEvents below does not wipe the live timeline.
   // Live keeps receiving new reality events via recordSeal until 锚出.
   seal.live = {
@@ -5013,29 +5019,25 @@ function triggerReturnMark() {
   seal.returnBind = null;
   makeAnchor('seal');
   // Tower-only difference vs the three-storey building: overlap by green+red pads.
-  const usedTowerSeals = !!(towerSeal.greenId && towerSeal.redId);
   if (usedTowerSeals) {
     makeTowerAnchor();
     alignTowerBySeals();
   }
   seal.phase = 'prep-in';
   seal.returnMarked = false;
-  seal.branded = true;
-  // Red becomes the new green; old green disappears. Live world stays until 锚出.
-  if (towerSeal.redId) {
-    const redPad = findTowerPad(towerSeal.redId);
-    const keepDir = towerSeal.redDir || redPad?.dir || 'north';
-    clearTowerPadBrand('red');
-    if (redPad) {
-      brandTowerPad(redPad, 'green', keepDir);
-      const door = alignDoor(reality);
-      if (door && door.seal === 'red') paintArrow(door, 'gray');
-    }
-  } else {
-    const door = alignDoor(reality);
+  // Old green disappears (its live world is untouched until 锚出).
+  // Red becomes the new green and starts next* recording for the following cycle.
+  clearTowerPadBrand('green');
+  clearTowerPadBrand('red');
+  const door = alignDoor(reality);
+  if (door) paintArrow(door, 'gray');
+  if (redPadId) {
+    const redPad = findTowerPad(redPadId);
+    if (redPad) brandTowerPad(redPad, 'green', redDir || redPad.dir || 'north');
+  } else if (door) {
     paintArrow(door, 'green');
   }
-  // New green also starts next* recording for the following return cycle.
+  seal.branded = true;
   seal.nextSnapshot = captureSealSnapshot();
   seal.nextBrandAt = now;
   seal.nextEvents = [];
@@ -5053,8 +5055,8 @@ function triggerReturnMark() {
     walker.building = reality;
   }
   setStatus(usedTowerSeals
-    ? '回归已触发：锚入准备期（仍在现实，看得见锚定影像）。高塔已按绿/红印重合'
-    : '回归已触发：锚入准备期（仍在现实，看得见锚定影像）。红印已成新绿印');
+    ? '回归已触发：旧绿印消失（锚定世界仍在），红印变新绿印；高塔已按原绿/红重合'
+    : '回归已触发：旧绿印消失（锚定世界仍在），红印已成新绿印；锚入准备期');
 }
 
 function advanceSealPhase() {
