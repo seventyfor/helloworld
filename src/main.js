@@ -2545,10 +2545,11 @@ function makeTowerSealSpotMesh() {
   return { mesh, mat };
 }
 
-/** Tiny floor arrow drawn after a pad is branded. */
+/** Tiny floor arrow drawn after a pad is branded (always flat on the deck). */
 function makeTowerSealArrowMesh(colorHex) {
   const arrowShape = new THREE.Shape();
-  // Tip +Y; laid flat with rotX=-π/2 so tip starts along −Z.
+  // Tip +Y in shape space. Child only pitches flat onto the floor (tip → +Z);
+  // parent group yaws so Euler gimbal lock never stands the arrow upright.
   arrowShape.moveTo(0, 0.07);
   arrowShape.lineTo(0.024, 0.018);
   arrowShape.lineTo(0.01, 0.018);
@@ -2566,16 +2567,21 @@ function makeTowerSealArrowMesh(colorHex) {
     polygonOffsetUnits: -3,
   });
   const mesh = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.014;
+  // +π/2: (0, tip, 0) → (0, 0, tip) so default tip is +Z before parent yaw.
+  mesh.rotation.x = Math.PI / 2;
   mesh.renderOrder = 4;
-  mesh.visible = false;
-  return { mesh, mat };
+  mesh.raycast = () => {};
+  const group = new THREE.Group();
+  group.add(mesh);
+  group.position.y = 0.014;
+  group.visible = false;
+  group.userData.arrowMesh = mesh;
+  return { mesh: group, mat };
 }
 
 function setTowerArrowDir(arrow, dir) {
   if (!arrow) return;
-  // After rotX=-π/2, tip is −Z; rotation.y = π/2 − planAngle aims tip at plan dir.
+  // Parent yaw only (child stays pitched flat). Tip +Z → plan (cos a, sin a).
   arrow.rotation.y = Math.PI / 2 - towerSealDirAngle(dir);
 }
 
