@@ -273,6 +273,17 @@ function makeLandingBrand(text, size) {
   );
 }
 
+/** Visual diameter of the scorched floor-number brand on each landing. */
+export function landingBrandSize() {
+  const { r0, r1 } = towerAnnulusRadii();
+  return Math.min(0.72, (r1 - r0) * 0.85);
+}
+
+/** Radius of the floor-label circle (stand here to use the outer door). */
+export function landingBrandRadius() {
+  return landingBrandSize() * 0.5;
+}
+
 /** World pose of the floor brand at a given storey (1..9). */
 export function landingBrandPoint(floorNo) {
   const spot = landingCenterPoint(floorNo);
@@ -282,6 +293,13 @@ export function landingBrandPoint(floorNo) {
     z: spot.z,
     floor: spot.floor,
   };
+}
+
+/** True when standing inside the scorched floor-number circle on that landing. */
+export function pointInLandingBrand(x, z, floorNo) {
+  const p = landingBrandPoint(floorNo);
+  const r = landingBrandRadius();
+  return Math.hypot(x - p.x, z - p.z) <= r + 0.04;
 }
 
 /** Stand point at the middle of an outer-door platform (feet on the deck). */
@@ -296,6 +314,19 @@ export function landingCenterPoint(floorNo) {
     floor: f,
     yawUp: stairYawAt(SOUTH, true),
     yawDown: stairYawAt(SOUTH, false),
+  };
+}
+
+/** Just inside the outer ring at the south door (floor disk side). */
+export function outerDoorInsidePoint(floorNo) {
+  const f = Math.max(1, Math.min(TOWER_FLOORS, Math.floor(floorNo) || 1));
+  const p = pointOn(TOWER_CENTER_X, TOWER_CENTER_Z, OUTER_RING_R - 0.45, SOUTH);
+  return {
+    x: p.x,
+    y: TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H,
+    z: p.z,
+    floor: f,
+    yaw: Math.PI, // face south toward the outer door
   };
 }
 
@@ -801,7 +832,7 @@ function addSpiralStairs({
     root.add(landing);
     // Brand the storey number into the outer-door platform.
     {
-      const brand = makeLandingBrand(String(floorNo), Math.min(0.72, (r1 - r0) * 0.85));
+      const brand = makeLandingBrand(String(floorNo), landingBrandSize());
       const pose = landingBrandPoint(floorNo);
       brand.position.set(pose.x, pose.y, pose.z);
       // Flat on the deck; number upright when looking from the floor toward the south door.
@@ -1080,11 +1111,14 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
 
   let t = rampParam(ang);
   if (t == null) {
-    const land = pointOn(cx, cz, rMid, SOUTH);
+    // Stop at the landing edge you walked onto — do not flash to platform center.
+    const { landHalf } = stairAngleSpan();
+    const edgeAng = ascending ? (SOUTH - landHalf) : (SOUTH + landHalf);
+    const land = pointOn(cx, cz, rMid, edgeAng);
     const support = towerSupportY(land.x, land.z, y, hatchOpen);
     return {
-      x: land.x, z: land.z, y: support ?? y, landed: true, ang: SOUTH,
-      yaw: stairYawAt(SOUTH, ascending),
+      x: land.x, z: land.z, y: support ?? y, landed: true, ang: edgeAng,
+      yaw: stairYawAt(edgeAng, ascending),
     };
   }
 
@@ -1092,10 +1126,12 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
 
   // Floor 1 has no downward stair past the well-floor landing — only up to 2.
   if (!ascending && band.y0 <= TOWER_BASE_Y + 1e-6 && (band.t < 0.05 || y <= TOWER_BASE_Y + 0.4)) {
-    const land = pointOn(cx, cz, rMid, SOUTH);
+    const { landHalf } = stairAngleSpan();
+    const edgeAng = SOUTH + landHalf;
+    const land = pointOn(cx, cz, rMid, edgeAng);
     return {
-      x: land.x, z: land.z, y: TOWER_BASE_Y, landed: true, ang: SOUTH,
-      yaw: stairYawAt(SOUTH, false),
+      x: land.x, z: land.z, y: TOWER_BASE_Y, landed: true, ang: edgeAng,
+      yaw: stairYawAt(edgeAng, false),
     };
   }
 

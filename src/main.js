@@ -11,9 +11,10 @@ import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
   approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck,
-  landingCenterPoint, pointInTower, roofTerracePoint, setTowerDoorOpen, slideTower,
-  stairYawAt, stairYawAtPoint, stepAlongStair, stepOnLanding, towerAnnulusRadii,
-  towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
+  landingCenterPoint, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
+  radiusOf, roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint,
+  stepAlongStair, stepOnLanding, towerAnnulusRadii, towerFloorNoAt, towerStairState,
+  towerSupportY, yawFromStep,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -7733,20 +7734,6 @@ function toggleTowerCorridorFacing() {
   return true;
 }
 
-/** Pin feet to the outer-door platform center; optional face-up default. */
-function snapWalkerToLandingCenter(floorNo, { faceUp = true } = {}) {
-  if (!walker) return null;
-  const spot = landingCenterPoint(floorNo ?? towerFloorNoAt(walker.pos.y));
-  walker.pos.x = spot.x;
-  walker.pos.y = spot.y;
-  walker.pos.z = spot.z;
-  walker.stairLock = true;
-  walker.stairMode = null;
-  walker._platformDoorExit = false;
-  applyTowerCorridorFacing(faceUp);
-  return spot;
-}
-
 /** Keep tower-corridor facing on the live outer-ring tangent (rotates with the helix). */
 function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   if (!walker || !stairState || !isTowerDoll(currentDoll)) return false;
@@ -7766,13 +7753,80 @@ function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
   return true;
 }
 
-/** Platform door key: facing up → Right; facing down → Left. Otherwise 0. */
-function platformDoorAxisX() {
-  if (!walker?.stairLock) return 0;
-  const up = towerCorridorAscending();
-  if (up && (moveKeys.has('ArrowRight') || moveKeys.has('KeyD'))) return 1;
-  if (!up && (moveKeys.has('ArrowLeft') || moveKeys.has('KeyA'))) return -1;
-  return 0;
+function towerOuterDoorAtFloor(floorNo) {
+  return towerDoors.find((d) => d.ring === 'outer' && d.floor === floorNo && !d.isHatch) || null;
+}
+
+/** Near the south outer door on the interior floor disk. */
+function nearTowerOuterDoorInside() {
+  if (!walker) return false;
+  const floorNo = towerFloorNoAt(walker.pos.y);
+  const spot = outerDoorInsidePoint(floorNo);
+  const r = radiusOf(walker.pos.x, walker.pos.z);
+  if (r > OUTER_RING_R - 0.05) return false;
+  return Math.hypot(walker.pos.x - spot.x, walker.pos.z - spot.z) < 0.85
+    && Math.abs(walker.pos.y - spot.y) < 0.6;
+}
+
+/**
+ * P: pass the outer door.
+ * - Platform + standing in the floor-label circle → enter the floor.
+ * - Inside near the outer door → exit onto the platform label circle.
+ */
+function tryTowerOuterDoorPass() {
+  if (!walker || !isTowerDoll(currentDoll) || isOnRoofDeck(walker.pos.y)) return false;
+  const hatch = towerHatchOpen();
+  const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
+  const floorNo = towerFloorNoAt(walker.pos.y);
+  const door = towerOuterDoorAtFloor(floorNo);
+
+  if (state.onLanding) {
+    // Platform side: must stand in the scorched floor-number circle.
+    if (!pointInLandingBrand(walker.pos.x, walker.pos.z, floorNo)) {
+      setStatus('请站到楼层标签的圈内，再按 P 进门');
+      return false;
+    }
+    if (door && !door.open) {
+      setStatus(`请先打开 ${floorNo} 层外门，再按 P 进门`);
+      return false;
+    }
+    const inside = outerDoorInsidePoint(floorNo);
+    walker.pos.set(inside.x, inside.y, inside.z);
+    walker.yaw = inside.yaw;
+    walker.pitch = -0.12;
+    clearTowerStairLock();
+    setStatus(`已进入 ${floorNo} 层`);
+    syncWalkerCamera();
+    return true;
+  }
+
+  if (!state.inAnnulus && nearTowerOuterDoorInside()) {
+    if (door && !door.open) {
+      setStatus(`请先打开 ${floorNo} 层外门，再按 P 出门`);
+      return false;
+    }
+    // Exit onto the label circle (not a hard snap from stairs — only via P).
+    const spot = landingCenterPoint(floorNo);
+    walker.pos.set(spot.x, spot.y, spot.z);
+    walker.stairLock = true;
+    walker.stairMode = null;
+    walker._wasOnLanding = true;
+    applyTowerCorridorFacing(true);
+    if (walker.landingFloorAnnounced !== floorNo) {
+      walker.landingFloorAnnounced = floorNo;
+      showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
+    }
+    setStatus(`已出到 ${floorNo} 层平台`);
+    syncWalkerCamera();
+    return true;
+  }
+
+  if (walker.stairLock && state.onLanding) {
+    setStatus('请站到楼层标签的圈内，再按 P 进门');
+  } else if (isTowerDoll(currentDoll)) {
+    setStatus('靠近外门或站在平台楼层标签圈内，再按 P 进出门');
+  }
+  return false;
 }
 
 function syncWalkerCamera() {
@@ -8492,9 +8546,10 @@ function walkTowerFacingForward(distance, hatchOpen) {
     setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
   }
   if (step.landed) {
+    // Arrive on the platform where the stair ends — no flash to center.
     const floorNo = towerFloorNoAt(step.y);
-    snapWalkerToLandingCenter(floorNo, { faceUp: true });
     walker._wasOnLanding = true;
+    applyTowerCorridorFacing(true);
     if (walker.landingFloorAnnounced !== floorNo) {
       walker.landingFloorAnnounced = floorNo;
       showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
@@ -8535,22 +8590,21 @@ function updateTowerStairMode() {
   walker.stairLock = true;
   walker.stairMode = null;
   walker._platformWalk = 0;
+  walker._platformDoorExit = false;
 
   if (state.onLanding) {
-    // Enter platform (from outer door or stairs) → stand at center, default face up.
+    // Enter platform from stairs/door: keep position (no flash to center).
     if (!walker._wasOnLanding) {
       const floorNo = towerFloorNoAt(walker.pos.y);
-      snapWalkerToLandingCenter(floorNo, { faceUp: true });
+      applyTowerCorridorFacing(true);
       if (walker.landingFloorAnnounced !== floorNo) {
         walker.landingFloorAnnounced = floorNo;
         showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
       }
     }
     walker._wasOnLanding = true;
-    walker._platformDoorExit = platformDoorAxisX() !== 0;
   } else {
     walker._wasOnLanding = false;
-    walker._platformDoorExit = false;
     if (state.onStairs) walker.landingFloorAnnounced = null;
   }
   return state;
@@ -8680,11 +8734,11 @@ function stepWalker(dt) {
   const onLandingPad = !!(stairState && stairState.onLanding);
   const onCorridor = !!(walker.stairLock && (onStairsRun || onLandingPad));
 
-  // Corridor / platform: only Up walks forward in Space-chosen facing (Down/Left/Right off on 楼道).
+  // Corridor / platform: only Up walks forward in Space-chosen facing.
+  // Down / Left / Right disabled on both 楼道 and 平台; door uses P in the label circle.
   let corridorWalked = 0;
   const wantCorridorUp = !immobile && (moveKeys.has('ArrowUp') || moveKeys.has('KeyW'));
-  if (inTower && !inPod && walker.stairLock && wantCorridorUp && !isOnRoofDeck(walker.pos.y)
-    && !(onLandingPad && walker._platformDoorExit)) {
+  if (inTower && !inPod && walker.stairLock && wantCorridorUp && !isOnRoofDeck(walker.pos.y)) {
     corridorWalked = walkTowerFacingForward(1.55 * dt, hatchOpen);
   }
   walker._corridorWalked = corridorWalked;
@@ -8693,30 +8747,23 @@ function stepWalker(dt) {
     walker.yaw = godViewYaw();
   }
 
-  // Free move: interior WASD. Platform may still strafe into the outer door (facing-matched L/R).
-  // Stair-locked Up is handled above — never feed Down/Left/Right into free move on 楼道.
-  const doorAxis = (onLandingPad && !corridorWalked) ? platformDoorAxisX() : 0;
-  const allowStrafe = !inTower || !walker.stairLock;
+  // Free move only off the stair lock (interior / roof). No L/R door strafe on platform.
   const keys = keyboardAxes({
-    allowStrafe,
+    allowStrafe: !walker?.stairLock,
     allowForward: !walker?.stairLock,
   });
   let axisX = 0;
   let axisY = 0;
-  if (!immobile) {
-    if (onLandingPad && doorAxis) {
-      axisX = doorAxis;
-    } else if (!walker.stairLock) {
-      axisX = joy.x + keys.x;
-      axisY = joy.y + keys.y;
-    }
+  if (!immobile && !walker.stairLock) {
+    axisX = joy.x + keys.x;
+    axisY = joy.y + keys.y;
   }
   const mag = Math.hypot(axisX, axisY);
   if (mag > 1) {
     axisX /= mag;
     axisY /= mag;
   }
-  const freeMove = !walker.stairLock || (onLandingPad && doorAxis !== 0);
+  const freeMove = !walker.stairLock;
   if (mag > 0.12 && !inPod && freeMove) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
@@ -8871,6 +8918,12 @@ window.addEventListener('keydown', (event) => {
   // Platform / stair corridor: Space flips facing without moving.
   if (event.code === 'Space' && walker && isTowerDoll(currentDoll) && walker.stairLock) {
     if (!event.repeat) toggleTowerCorridorFacing();
+    event.preventDefault();
+    return;
+  }
+  // Outer door: P enters/exits when on the floor-label circle (platform) or near the door (inside).
+  if (event.code === 'KeyP' && walker && isTowerDoll(currentDoll)) {
+    if (!event.repeat) tryTowerOuterDoorPass();
     event.preventDefault();
     return;
   }

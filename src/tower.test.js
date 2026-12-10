@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
-  landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower,
-  roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair,
-  stepOnLanding, toCylinderTheta, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
+  landingBrandRadius, landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint,
+  isOnRoofDeck, outerDoorInsidePoint, pointInLandingBrand, pointInTower, roofTerracePoint,
+  setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, stepOnLanding,
+  toCylinderTheta, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -274,6 +275,35 @@ test('stepAlongStair from a landing leaves toward the matching stair end', () =>
   assert.equal(down.landed, false);
   assert.ok(up.y > spot.y);
   assert.ok(down.y < spot.y);
+});
+
+test('landing brand circle covers the platform mid-point only', () => {
+  const mid = landingCenterPoint(2);
+  assert.equal(pointInLandingBrand(mid.x, mid.z, 2), true);
+  const r = landingBrandRadius();
+  assert.equal(pointInLandingBrand(mid.x + r + 0.2, mid.z, 2), false);
+  const inside = outerDoorInsidePoint(2);
+  assert.ok(inside.z > TOWER_CENTER_Z - OUTER_RING_R);
+  assert.ok(Math.hypot(inside.x - TOWER_CENTER_X, inside.z - TOWER_CENTER_Z) < OUTER_RING_R);
+});
+
+test('stair arrival lands on the platform edge, not the center', () => {
+  const spot = landingCenterPoint(2);
+  // Near the end of the 1→2 ramp (about to enter floor-2 landing while ascending).
+  const { aStart, span } = (() => {
+    const landHalf = landingHalfAngle();
+    const a0 = SOUTH + landHalf;
+    return { aStart: a0, span: (SOUTH - landHalf + Math.PI * 2) - a0 };
+  })();
+  const rMid = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const ang = aStart + span * 0.98;
+  const x = TOWER_CENTER_X + Math.cos(ang) * rMid;
+  const z = TOWER_CENTER_Z + Math.sin(ang) * rMid;
+  const y = TOWER_BASE_Y + TOWER_FLOOR_H * 0.98;
+  const step = stepAlongStair(x, z, y, true, 0.8);
+  assert.equal(step.landed, true);
+  const distMid = Math.hypot(step.x - spot.x, step.z - spot.z);
+  assert.ok(distMid > landingBrandRadius(), 'should not flash onto brand center');
 });
 
 test('leaving a landing onto the up stair clears the landing sector', () => {
