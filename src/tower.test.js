@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
-  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
-  landingBrandRadius, landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint,
-  isOnRoofDeck, nearTowerRoofHatch, outerDoorInsidePoint, pointInLandingBrand, pointInTower, roofTerracePoint,
+  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, clampOutsideTowerShell, doorHalfAngle, dropTowardTower,
+  landingBrandPoint, landingBrandRadius, landingCenterPoint, landingHalfAngle, approachYaw,
+  hatchCorridorPoint, isOnRoofDeck, nearTowerRoofHatch, outerDoorInsidePoint, pointInLandingBrand,
+  pointInsideTowerShell, pointInTower, roofTerracePoint,
   setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, stepOnLanding,
   toCylinderTheta, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
@@ -62,6 +63,24 @@ test('outer shell clamps the walker inside the tower', () => {
   const x = TOWER_CENTER_X + r;
   const moved = slideTower(x, TOWER_CENTER_Z, 1, 0, [], 0.18, y);
   assert.ok(Math.hypot(moved.x - TOWER_CENTER_X, moved.z - TOWER_CENTER_Z) <= TOWER_RADIUS - 0.18);
+});
+
+test('outer shell is impassable from outside', () => {
+  const bodyR = 0.18;
+  const minR = TOWER_RADIUS + bodyR + 0.05;
+  // Step from the well annulus straight into the shell → pushed back out.
+  const insidePad = TOWER_CENTER_X + TOWER_RADIUS + 0.1;
+  const pushed = clampOutsideTowerShell(insidePad, TOWER_CENTER_Z, bodyR);
+  assert.ok(Math.hypot(pushed.x - TOWER_CENTER_X, pushed.z - TOWER_CENTER_Z) >= minR - 1e-9);
+  assert.equal(pointInsideTowerShell(pushed.x, pushed.z, TOWER_BASE_Y), false);
+  // Deep inside the cylinder also gets ejected.
+  const deep = clampOutsideTowerShell(TOWER_CENTER_X + 0.5, TOWER_CENTER_Z, bodyR);
+  assert.ok(Math.hypot(deep.x - TOWER_CENTER_X, deep.z - TOWER_CENTER_Z) >= minR - 1e-9);
+  // Already outside stays put.
+  const outX = TOWER_CENTER_X + TOWER_RADIUS + 1;
+  const stay = clampOutsideTowerShell(outX, TOWER_CENTER_Z, bodyR);
+  assert.equal(stay.x, outX);
+  assert.equal(stay.z, TOWER_CENTER_Z);
 });
 
 test('support is a floor disk inside the outer ring and a landing only at the outer door', () => {

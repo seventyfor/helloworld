@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {
   GROUND_EAST_X, GROUND_WEST_X, GROUND_NORTH_Z, GROUND_SOUTH_Z, GROUND_SPLIT_X,
   WELL_EAST_X, WELL_WEST_X, WEST_GATE_X, WEST_GATE_Z, EAST_GATE_X,
-  clampToOutdoor, outdoorWestGateSpawn, pointOnOutdoorGround,
+  clampToOutdoor, outdoorWestGateSpawn, pointOnOutdoorGround, slideInWell,
 } from './grounds.js';
 import {
   TOWER_OUTER_FLOOR_CODES, TOWER_WEST_GATE_CODE, codesMatch, outerDoorCodeForFloor,
 } from './outdoors.js';
+import { TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_RADIUS } from './tower.js';
 
 test('outdoor extents match the design distances', () => {
   assert.equal(GROUND_EAST_X, EAST_GATE_X - 5);
@@ -41,4 +42,20 @@ test('36-digit west gate code is nine outer-door codes joined', () => {
   assert.equal(outerDoorCodeForFloor(9), '6301');
   assert.equal(codesMatch('7384', '7384'), true);
   assert.equal(codesMatch('73 84', '7384'), true);
+});
+
+test('well-floor slide cannot walk through the tower outer shell', () => {
+  const bodyR = 0.18;
+  const startR = TOWER_RADIUS + bodyR + 0.4;
+  const x0 = TOWER_CENTER_X + startR;
+  const z0 = TOWER_CENTER_Z;
+  let x = x0;
+  let z = z0;
+  for (let i = 0; i < 30; i += 1) {
+    const next = slideInWell(x, z, -0.25, 0, bodyR);
+    x = next.x;
+    z = next.z;
+  }
+  const r = Math.hypot(x - TOWER_CENTER_X, z - TOWER_CENTER_Z);
+  assert.ok(r >= TOWER_RADIUS + bodyR + 0.04, `walked into shell, r=${r}`);
 });

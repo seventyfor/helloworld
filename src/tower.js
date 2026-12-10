@@ -102,6 +102,30 @@ export function pointInTower(x, z, y = TOWER_BASE_Y + 1) {
   return radiusOf(x, z) <= TOWER_RADIUS + 0.35;
 }
 
+/** Strictly inside the outer stone shell (no exterior pad). Used for locomotion. */
+export function pointInsideTowerShell(x, z, y = TOWER_BASE_Y + 1) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y)) return false;
+  if (y < TOWER_BASE_Y - 2 || y > TOWER_TOP_Y + 5) return false;
+  return radiusOf(x, z) < TOWER_RADIUS - 0.02;
+}
+
+/**
+ * Impassable outer shell from the outside: push the body out to
+ * TOWER_RADIUS + body clearance. West-gate entry is teleport-only.
+ */
+export function clampOutsideTowerShell(x, z, bodyR = BODY_PAD) {
+  const minR = TOWER_RADIUS + bodyR + 0.05;
+  const dx = x - TOWER_CENTER_X;
+  const dz = z - TOWER_CENTER_Z;
+  const r = Math.hypot(dx, dz);
+  if (r >= minR) return { x, z };
+  if (r < 1e-9) return { x: TOWER_CENTER_X + minR, z: TOWER_CENTER_Z };
+  return {
+    x: TOWER_CENTER_X + (dx / r) * minR,
+    z: TOWER_CENTER_Z + (dz / r) * minR,
+  };
+}
+
 /** Standing on / just above the roof terrace deck. */
 export function isOnRoofDeck(y) {
   return Number.isFinite(y) && y >= TOWER_TOP_Y - 0.35;

@@ -11,7 +11,8 @@ import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, WELL_RADIUS, INNER_RING_R,   OUTER_RING_R,
   approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck,
-  landingCenterPoint, nearTowerRoofHatch, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
+  clampOutsideTowerShell, landingCenterPoint, nearTowerRoofHatch, outerDoorInsidePoint,
+  pointInLandingBrand, pointInsideTowerShell, pointInTower,
   radiusOf, roofTerracePoint, setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint,
   stepAlongStair, stepOnLanding, towerAnnulusRadii, towerFloorNoAt, towerStairState,
   towerSupportY, yawFromStep,
@@ -10253,11 +10254,19 @@ function stepWalker(dt) {
   const onBridgeDeck = !!(walker && pointOnDrawbridge(
     walker.pos.x, walker.pos.z, BODY_R, walker.pos.y,
   ));
+  // Use the hard shell (not pointInTower's soft pad) so hugging the outer wall
+  // from the well / yard never flips into in-tower physics and sucks the body in.
+  const outsideShell = !!(walker && !pointInsideTowerShell(
+    walker.pos.x, walker.pos.z, walker.pos.y,
+  ));
+  const insideShell = !!(walker && pointInsideTowerShell(
+    walker.pos.x, walker.pos.z, walker.pos.y,
+  ));
   const onWellFloor = !!(
     walker
     && inWellShaft
     && walker.pos.y < -1.0
-    && !pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+    && outsideShell
   );
   const outsideBuilding = !!(walker && (
     walker.pos.x < 0 || walker.pos.x > BUILD_L
@@ -10270,22 +10279,17 @@ function stepWalker(dt) {
     && !onLadder
     && !walker.stairLock
     && walker.pos.y > -0.5
-    && !pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+    && outsideShell
   );
   const yardMove = outdoorNow || onBridgeDeck || onWellFloor || towerOnOutdoorPad
     || (outsideBuilding && !isTowerDoll(currentDoll) && !onLadder);
-  // Outdoor / bridge / well-annulus must NOT flip into tower physics
-  // (pointInTower's pad would otherwise swallow the bridge's east end).
+  // Outdoor / bridge / well-annulus must NOT flip into tower physics.
   const inTower = isTowerDoll(currentDoll)
     && !onLadder
     && !onBridgeDeck
     && !onWellFloor
     && !towerOnOutdoorPad
-    && (
-      !yardMove
-      || !!walker?.stairLock
-      || (pointInTower(walker.pos.x, walker.pos.z, walker.pos.y) && !inWellShaft)
-    );
+    && (insideShell || !!walker?.stairLock);
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
   const onStairsRun = !!(stairState && stairState.onStairs);
@@ -10402,6 +10406,10 @@ function stepWalker(dt) {
           nz = moved.z;
         }
       }
+      // Outer stone shell is solid from outside (west-gate entry is teleport-only).
+      const shell = clampOutsideTowerShell(nx, nz, BODY_R);
+      nx = shell.x;
+      nz = shell.z;
       p.x = nx;
       p.z = nz;
     } else if (realMode) {
@@ -10444,7 +10452,7 @@ function stepWalker(dt) {
       // Stand on top of the planks so legs are not buried in the deck.
       feet.y = drawbridgeWalkBounds(BODY_R).deckY;
     } else if (pointInWell(feet.x, feet.z, BODY_R * 0.35)
-      && !pointInTower(feet.x, feet.z, feet.y)) {
+      && !pointInsideTowerShell(feet.x, feet.z, feet.y)) {
       // Well shaft has a solid floor at the bottom — never snap up onto the bridge.
       const fall = feet.y - 16 * dt;
       feet.y = Math.max(TOWER_BASE_Y, fall);

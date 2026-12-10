@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   MAIN_WEST_X, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_RADIUS, WELL_RADIUS,
+  clampOutsideTowerShell,
 } from './tower.js';
 
 /** Building footprint after mx mirror: east x=0, west x=MAIN_WEST_X, south z=0, north z=15. */
@@ -68,25 +69,19 @@ export function clampToOutdoor(x, z, bodyR = 0.2) {
 
 /**
  * Free move inside the open well: stay between the tower shell and the well wall.
- * Returns null if the point is not in the well annulus band.
+ * Outer shell is impassable from outside.
  */
 export function slideInWell(x, z, dx, dz, bodyR = 0.2) {
   let nx = x + dx;
   let nz = z + dz;
-  const minR = TOWER_RADIUS + bodyR + 0.05;
   const maxR = WELL_RADIUS - bodyR - 0.05;
+  const pushed = clampOutsideTowerShell(nx, nz, bodyR);
+  nx = pushed.x;
+  nz = pushed.z;
   const ddx = nx - TOWER_CENTER_X;
   const ddz = nz - TOWER_CENTER_Z;
-  let r = Math.hypot(ddx, ddz);
-  if (r < 1e-6) {
-    nx = TOWER_CENTER_X + minR;
-    nz = TOWER_CENTER_Z;
-    r = minR;
-  }
-  if (r < minR) {
-    nx = TOWER_CENTER_X + (ddx / r) * minR;
-    nz = TOWER_CENTER_Z + (ddz / r) * minR;
-  } else if (r > maxR) {
+  const r = Math.hypot(ddx, ddz) || 1;
+  if (r > maxR) {
     nx = TOWER_CENTER_X + (ddx / r) * maxR;
     nz = TOWER_CENTER_Z + (ddz / r) * maxR;
   }
