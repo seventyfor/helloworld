@@ -2524,13 +2524,14 @@ function syncTowerVisual() {
 function makeTowerSealArrowMesh() {
   const arrowShape = new THREE.Shape();
   // Tip +Y; laid flat with rotX=-π/2 so tip starts along −Z.
-  arrowShape.moveTo(0, 0.16);
-  arrowShape.lineTo(0.055, 0.04);
-  arrowShape.lineTo(0.022, 0.04);
-  arrowShape.lineTo(0.022, -0.08);
-  arrowShape.lineTo(-0.022, -0.08);
-  arrowShape.lineTo(-0.022, 0.04);
-  arrowShape.lineTo(-0.055, 0.04);
+  // Kept small so edge pads can hug the inner wall.
+  arrowShape.moveTo(0, 0.07);
+  arrowShape.lineTo(0.024, 0.018);
+  arrowShape.lineTo(0.01, 0.018);
+  arrowShape.lineTo(0.01, -0.036);
+  arrowShape.lineTo(-0.01, -0.036);
+  arrowShape.lineTo(-0.01, 0.018);
+  arrowShape.lineTo(-0.024, 0.018);
   arrowShape.closePath();
   const mat = new THREE.MeshBasicMaterial({
     color: SEAL_COLOR.gray,
@@ -2592,14 +2593,14 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     const { mesh, mat } = makeTowerSealArrowMesh();
     group.add(mesh);
     // Invisible picks: small for direction tap, slightly larger for seal menu.
-    const dirPick = new THREE.Mesh(new THREE.CircleGeometry(0.1, 16), pickMat.clone());
+    const dirPick = new THREE.Mesh(new THREE.CircleGeometry(0.045, 16), pickMat.clone());
     dirPick.rotation.x = -Math.PI / 2;
     dirPick.position.y = 0.02;
     dirPick.userData = { type: 'tower-seal-dir', padId: spec.id, reality: !!reality };
     markVisual(dirPick);
     group.add(dirPick);
     pickList.push(dirPick);
-    const sealPick = new THREE.Mesh(new THREE.CircleGeometry(0.16, 16), pickMat.clone());
+    const sealPick = new THREE.Mesh(new THREE.CircleGeometry(0.075, 16), pickMat.clone());
     sealPick.rotation.x = -Math.PI / 2;
     sealPick.position.y = 0.018;
     sealPick.userData = { type: 'tower-seal', padId: spec.id, reality: !!reality };
@@ -2898,7 +2899,8 @@ function setView(name) {
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
-    setStatus('高塔视角：平视将使用 1号–9号人偶；内圈地面灰箭头可烙印（绿锚定/红回归）');
+    moveSealToTowerFloor1();
+    setStatus('高塔视角：印章已放到 1 层内圈；平视用 1号–9号人偶；地面灰箭头可烙印');
   } else if (next !== 'tower' && wasTower) {
     if (isTowerDoll(currentDoll) && !walker) {
       currentDoll = 'bolchi';
@@ -2906,6 +2908,7 @@ function setView(name) {
     }
     refreshCharMenu();
     syncTowerSealPadVisibility();
+    if (!walker) moveSealToHome();
   } else {
     refreshCharMenu();
     syncTowerSealPadVisibility();
@@ -4941,6 +4944,7 @@ const SEAL_SHOW_SCALE = 3;
 const SEAL_GROUND_HALF = 0.034 * 0.5 * SEAL_SHOW_SCALE;
 
 function sealHomeRoom() {
+  if (isTowerViewMode()) return '高塔1层内圈';
   return isFloor2Explore() ? '2-1' : '1-4';
 }
 
@@ -4967,6 +4971,10 @@ function poseSealToken(mesh, x, supportY, z, { hover = false } = {}) {
 
 function moveSealToHome() {
   if (!seal.token || seal.carried || findPackSlot('seal') >= 0) return;
+  if (isTowerViewMode()) {
+    moveSealToTowerFloor1();
+    return;
+  }
   const home = sealHomePose();
   const parent = reality?.floorGroups?.[home.floor];
   if (!parent) return;
@@ -4974,6 +4982,17 @@ function moveSealToHome() {
   poseSealToken(seal.token, home.x, home.y, home.z, { hover: home.hover });
   seal.token.visible = true;
   seal.parked = sealHomeRoom();
+}
+
+/** Place the loose seal on tower floor-1 inner-ring center (tower view). */
+function moveSealToTowerFloor1() {
+  if (!seal.token || seal.carried || findPackSlot('seal') >= 0) return;
+  if (!towerComplex?.root) return;
+  const y = TOWER_BASE_Y;
+  if (seal.token.parent !== towerComplex.root) towerComplex.root.add(seal.token);
+  poseSealToken(seal.token, TOWER_CENTER_X, y, TOWER_CENTER_Z, { hover: false });
+  seal.token.visible = true;
+  seal.parked = 'tower-1';
 }
 
 function placeRoomSeal() {
@@ -8832,6 +8851,8 @@ function exitWalker(silent) {
     seal.clockOffset = 0;
   }
   if (isTowerDoll(currentDoll) && !isTowerViewMode()) currentDoll = 'bolchi';
+  if (isTowerViewMode()) moveSealToTowerFloor1();
+  else if (seal.parked === 'tower-1') moveSealToHome();
   updateSealHud();
   refreshStateButtons();
   refreshCharMenu();
@@ -9065,6 +9086,8 @@ function parkLooseMetal(id, mesh) {
   if (!mesh?.visible || itemCarried(id) || findPackSlot(id) >= 0 || walker?.building !== reality) return;
   if (id === 'nuke' && nuke.carried) return;
   if (id === 'nuke-core' && nuke.carried) return;
+  // Seal parked on the tower must stay there (not snapped onto main-building hover pads).
+  if (id === 'seal' && (isTowerViewMode() || seal.parked === 'tower-1')) return;
   const pad = hoverPadAt(mesh.position.x, mesh.position.z, mesh.position.y);
   if (!pad) {
     if (id === 'nuke' || id === 'nuke-core') nuke.hovering = null;

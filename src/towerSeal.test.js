@@ -19,7 +19,8 @@ test('edge pads sit inside the inner ring against the wall', () => {
   for (const slot of ['north', 'east', 'south', 'west']) {
     const p = towerSealPadPose(1, slot);
     const r = Math.hypot(p.x - TOWER_CENTER_X, p.z - TOWER_CENTER_Z);
-    assert.ok(r < INNER_RING_R - 0.05);
+    assert.ok(r < INNER_RING_R - 0.02);
+    assert.ok(r > INNER_RING_R - 0.2, 'edge pads stay close to the wall');
     assert.ok(Math.abs(r - (INNER_RING_R - TOWER_SEAL_EDGE_INSET)) < 1e-6);
   }
   const c = towerSealPadPose(2, 'center');

@@ -16,8 +16,8 @@ const DIR_ANGLE = {
   south: SOUTH,
 };
 
-/** Inset from the inner wall so the mark sits flush inside the Ø3 m ring. */
-export const TOWER_SEAL_EDGE_INSET = 0.28;
+/** Inset from the inner wall so the small arrow sits flush against the Ø3 m ring. */
+export const TOWER_SEAL_EDGE_INSET = 0.1;
 
 export function towerSealDirAngle(dir) {
   return DIR_ANGLE[dir] ?? NORTH;
