@@ -10333,12 +10333,13 @@ function stepWalker(dt) {
   const insideShell = !!(walker && pointInsideTowerShell(
     walker.pos.x, walker.pos.z, walker.pos.y,
   ));
-  // Freefall + floor inside the well annulus (not only y < -1).
+  // Freefall + floor inside the well annulus — never while standing on the drawbridge.
   const inWellVolume = !!(
     walker
     && inWellShaft
     && outsideShell
     && walker.pos.y < 0.35
+    && !onBridgeDeck
   );
   const onWellFloor = !!(inWellVolume && walker.pos.y < -1.0);
   const outsideBuilding = !!(walker && !pointInBuildingFootprint(walker.pos.x, walker.pos.z));
@@ -10435,15 +10436,18 @@ function stepWalker(dt) {
         // Stay on the flush deck; hard-stop outside the tower shell.
         nz = Math.max(bounds.z - bounds.halfW, Math.min(bounds.z + bounds.halfW, nz));
         nx = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
-        // Stepping west off the rim → free dirt (no lingering invisible bridge clamp).
-        if (nx >= bounds.maxX - 1e-4 && dx > 0) {
-          const step = clampToOutdoor(p.x + Math.max(dx, 0.05), nz, BODY_R);
-          if (!pointInWell(step.x, step.z, BODY_R)) {
-            nx = step.x;
-            nz = step.z;
-          }
+        // Stepping west (+X) off the rim → dirt past the well wall (not slideInWell).
+        if (dx > 0 && p.x >= bounds.maxX - 0.2) {
+          const stepX = Math.max(p.x + Math.max(dx, 0.1), WELL_WEST_X + BODY_R + 0.08);
+          const step = clampToOutdoor(stepX, nz, BODY_R);
+          nx = step.x;
+          nz = step.z;
         }
-      } else if (inWellVolume || ((pointInWell(nx, nz, -0.05) || inWellShaft) && p.y < 0.35)) {
+      } else if (
+        // Well annulus only east of the west rim — never pull someone back off the dirt.
+        p.x < WELL_WEST_X - 0.02
+        && (inWellVolume || ((pointInWell(nx, nz, -0.05) || inWellShaft) && p.y < 0.35))
+      ) {
         // Free roam / freefall in the well annulus — shell is solid from outside.
         const moved = slideInWell(p.x, p.z, nx - p.x, nz - p.z, BODY_R);
         nx = moved.x;
@@ -10524,10 +10528,13 @@ function stepWalker(dt) {
     if (pointOnDrawbridge(feet.x, feet.z, BODY_R, feet.y)) {
       // Stand on top of the planks so legs are not buried in the deck.
       feet.y = drawbridgeWalkBounds(BODY_R).deckY;
-    } else if (inWellVolume
-      || (pointInWell(feet.x, feet.z, BODY_R * 0.35)
-        && !pointInsideTowerShell(feet.x, feet.z, feet.y)
-        && feet.y < 0.35)) {
+    } else if (
+      feet.x < WELL_WEST_X - 0.02
+      && (inWellVolume
+        || (pointInWell(feet.x, feet.z, BODY_R * 0.35)
+          && !pointInsideTowerShell(feet.x, feet.z, feet.y)
+          && feet.y < 0.35))
+    ) {
       // Well shaft has a solid floor at the bottom — never snap up onto the building.
       const fall = feet.y - 16 * dt;
       feet.y = Math.max(TOWER_BASE_Y, fall);
