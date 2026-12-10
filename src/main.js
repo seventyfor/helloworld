@@ -8158,8 +8158,6 @@ function updateSealHud() {
   const eraseAnchorBtn = document.getElementById('eraseAnchor');
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
-  const towerPadFocus = !!(isTowerCastActive() && towerSeal.focus);
-  // Tower spots: both types can be branded repeatedly. Door seals keep the older locks.
   if (stampAnchorBtn) {
     // One green at a time; cannot replace while red exists or a live world is up.
     stampAnchorBtn.disabled = !!(seal.phase || seal.live || seal.returnMarked);
