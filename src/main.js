@@ -1311,16 +1311,11 @@ const CORRIDOR_LIGHT_ON = 2.55;
 const CORRIDOR_LIGHT_DISTANCE = 13;
 
 function addExploreRoomFill(group, roomFills, xLayout, z, floorY) {
-  // Soft room night light: bright enough to read labels/objects, shadowed so the
-  // hall and 2-5 stay black when corridor lamps are off.
-  const light = new THREE.PointLight(0xe4eef8, 2.15, 5.8, 1.65);
-  light.position.set(mx(xLayout), floorY + 2.35, z);
-  light.castShadow = true;
-  light.shadow.mapSize.set(256, 256);
-  light.shadow.bias = -0.012;
-  light.shadow.normalBias = 0.03;
-  light.shadow.camera.near = 0.1;
-  light.shadow.camera.far = 5.8;
+  // No shadow maps: many point-light shadows blow past MAX_TEXTURE_IMAGE_UNITS(16)
+  // with the multi-sample wall shader. Short range keeps the hall / 2-5 dark instead.
+  const light = new THREE.PointLight(0xe4eef8, 2.2, 4.4, 2.05);
+  light.position.set(mx(xLayout), floorY + 2.3, z);
+  light.castShadow = false;
   group.add(light);
   roomFills.push(light);
 }
@@ -1333,7 +1328,8 @@ function createExploreRig(building) {
   // Soft fill for every floor-2 room except 2-5 (stays dark until hall light spills in).
   for (const room of ROOMS) {
     if (room.room === 5) continue;
-    const z = (room.z0 + room.z1) / 2;
+    // Bias fills toward the outer wall so they light the room without flooding the hall.
+    const z = room.side === 'south' ? room.z0 + 1.55 : room.z1 - 1.55;
     if (room.room === 2) {
       addExploreRoomFill(group, roomFills, 7.5, z, floorY);
       addExploreRoomFill(group, roomFills, 12.5, z, floorY);
@@ -1349,13 +1345,8 @@ function createExploreRig(building) {
       floorY + 2.55,
       (part.z0 + part.z1) / 2,
     );
-    // Shadows so walls block the hall light, while open doors/hatches let it spill in.
-    light.castShadow = true;
-    light.shadow.mapSize.set(512, 512);
-    light.shadow.bias = -0.012;
-    light.shadow.normalBias = 0.035;
-    light.shadow.camera.near = 0.12;
-    light.shadow.camera.far = CORRIDOR_LIGHT_DISTANCE;
+    // No shadow maps here either — hall light still reaches rooms by range when on.
+    light.castShadow = false;
     group.add(light);
     corridor.push(light);
   }
@@ -1473,9 +1464,13 @@ function syncExploreLighting() {
     const rig = building.exploreRig;
     if (!rig) continue;
     rig.group.visible = explore;
-    for (const light of rig.roomFills) light.visible = explore;
+    for (const light of rig.roomFills) {
+      light.visible = explore;
+      light.castShadow = false;
+    }
     for (const light of rig.corridor) {
       light.visible = explore;
+      light.castShadow = false;
       light.intensity = explore && exploreLightState.corridorOn ? CORRIDOR_LIGHT_ON : 0;
       light.distance = CORRIDOR_LIGHT_DISTANCE;
     }
