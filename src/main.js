@@ -399,10 +399,25 @@ function addSolidStorey(floor, southHoles, northHoles) {
 
 function addStoreyMarks(group, floor, y0) {
   for (const room of ROOMS) {
-    const spec = doorPlacement(floor, room);
-    const lx = mx(wallMarkX(room, openingSpan(spec)));
     const text = `${floor + 1}-${room.room}`;
     const y = y0 + 1.42;
+    // Room 2 labels sit on the left (west) wall, not the corridor wall by the door.
+    if (room.room === 2) {
+      const xWall = mx(room.x0);
+      const z = (room.z0 + room.z1) / 2;
+      // West wall: into room 2 is layout +X = world -X.
+      const intoRoom = -1;
+      const outer = makeStamp(text, 0.62, 0.26);
+      outer.position.set(xWall - intoRoom * 0.03, y, z);
+      placeFacingX(outer, -intoRoom);
+      const inner = makeStamp(text, 0.62, 0.26);
+      inner.position.set(xWall + intoRoom * 0.03, y, z);
+      placeFacingX(inner, intoRoom);
+      group.add(outer, inner);
+      continue;
+    }
+    const spec = doorPlacement(floor, room);
+    const lx = mx(wallMarkX(room, openingSpan(spec)));
     const south = room.side === 'south';
     const zWall = south ? 5 : 10;
     const towardCorridor = south ? 1 : -1;
@@ -835,6 +850,11 @@ function makeStamp(text, width, height) {
 
 function placeFacing(mesh, faceZ) {
   mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
+}
+
+// Stamp on an X-facing wall. faceX > 0 means the readable side looks toward +X.
+function placeFacingX(mesh, faceX) {
+  mesh.rotation.y = faceX > 0 ? -Math.PI / 2 : Math.PI / 2;
 }
 
 function doorLeafGeometry(leafW, leafH, closedDirX) {
