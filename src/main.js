@@ -7775,15 +7775,6 @@ function platformDoorAxisX() {
   return 0;
 }
 
-function tipWrongStairFacing(wantUp) {
-  const now = performance.now();
-  if (walker._wrongFaceTipUntil && now < walker._wrongFaceTipUntil) return;
-  walker._wrongFaceTipUntil = now + 1600;
-  setStatus(wantUp
-    ? '请先按空格切换到上楼朝向，再按上'
-    : '请先按空格切换到下楼朝向，再按下');
-}
-
 function syncWalkerCamera() {
   if (nuke.cinematic || !walker) return;
   const root = walker.building.root;
@@ -8374,6 +8365,7 @@ function clearTowerStairLock() {
   walker._wasOnLanding = false;
   walker._platformDoorExit = false;
   walker._platformWalk = 0;
+  walker._corridorWalked = 0;
 }
 
 /** Open hatch → roof terrace; close hatch → back under the hatch in the corridor. */
@@ -8407,20 +8399,105 @@ function toggleTowerRoofHatch(door) {
   }
 }
 
-function keyboardAxes({ allowStrafe = true } = {}) {
+function keyboardAxes({ allowStrafe = true, allowForward = true } = {}) {
   let x = 0;
   let y = 0;
   if (allowStrafe) {
     if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) x += 1;
     if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) x -= 1;
   }
-  // Corridor/platform lock: Up/Down never feed free forward — they drive stairMode.
-  const stairLock = walker?.stairLock;
-  if (!stairLock) {
+  if (allowForward) {
     if (moveKeys.has('KeyS') || moveKeys.has('ArrowDown')) y += 1;
     if (moveKeys.has('KeyW') || moveKeys.has('ArrowUp')) y -= 1;
   }
   return { x, y };
+}
+
+/**
+ * Corridor / platform: hold Up to walk forward in the Space-chosen facing.
+ * Planar XZ walk on the annulus centerline; Y follows the deck / helix support.
+ * Returns distance walked this frame (for gait), or 0.
+ */
+function walkTowerFacingForward(distance, hatchOpen) {
+  if (!walker || distance <= 0) return 0;
+  const facingUp = towerCorridorAscending();
+  applyTowerCorridorFacing(facingUp);
+  const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatchOpen);
+  const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
+
+  if (state.onLanding) {
+    const step = stepOnLanding(
+      walker.pos.x, walker.pos.z, walker.pos.y,
+      facingUp, true, distance,
+    );
+    const dx = step.x - walker.pos.x;
+    const dz = step.z - walker.pos.z;
+    walker.pos.x = step.x;
+    walker.pos.z = step.z;
+    walker.pos.y = step.y;
+    applyTowerCorridorFacing(facingUp);
+
+    // Reaching the stair-edge while facing that way → step onto the helix.
+    if (step.atEdge) {
+      const canLeaveUp = step.leaveUp && facingUp;
+      const canLeaveDown = step.leaveDown && !facingUp && !onFloor1Deck;
+      if (canLeaveUp || canLeaveDown) {
+        const leave = stepAlongStair(
+          walker.pos.x, walker.pos.z, walker.pos.y,
+          facingUp, distance, hatchOpen,
+        );
+        const moved = slideTower(
+          walker.pos.x, walker.pos.z,
+          leave.x - walker.pos.x, leave.z - walker.pos.z,
+          towerDoors, BODY_R, walker.pos.y,
+        );
+        walker.pos.x = moved.x;
+        walker.pos.z = moved.z;
+        walker.pos.y = leave.y;
+        applyTowerCorridorFacing(facingUp);
+        if (leave.atHatch && !hatchOpen) {
+          setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
+        }
+      } else if (step.leaveDown && !facingUp && onFloor1Deck) {
+        const now = performance.now();
+        if (!walker._floor1DownTipUntil || now > walker._floor1DownTipUntil) {
+          walker._floor1DownTipUntil = now + 1800;
+          setStatus('一层没有向下的楼梯');
+        }
+      }
+    }
+    return Math.hypot(dx, dz) > 1e-5 ? distance : (step.atEdge ? distance : 0);
+  }
+
+  if (!(state.onStairs || state.inAnnulus)) return 0;
+
+  const step = stepAlongStair(
+    walker.pos.x, walker.pos.z, walker.pos.y,
+    facingUp, distance, hatchOpen,
+  );
+  const moved = slideTower(
+    walker.pos.x, walker.pos.z,
+    step.x - walker.pos.x, step.z - walker.pos.z,
+    towerDoors, BODY_R, walker.pos.y,
+  );
+  const walked = Math.hypot(moved.x - walker.pos.x, moved.z - walker.pos.z);
+  walker.pos.x = moved.x;
+  walker.pos.z = moved.z;
+  walker.pos.y = step.y;
+  applyTowerCorridorFacing(facingUp);
+  if (step.atHatch && !hatchOpen) {
+    setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
+  }
+  if (step.landed) {
+    const floorNo = towerFloorNoAt(step.y);
+    snapWalkerToLandingCenter(floorNo, { faceUp: true });
+    walker._wasOnLanding = true;
+    if (walker.landingFloorAnnounced !== floorNo) {
+      walker.landingFloorAnnounced = floorNo;
+      showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
+    }
+  }
+  return walked > 1e-5 || step.landed ? distance : 0;
 }
 
 function updateTowerStairMode() {
@@ -8432,6 +8509,7 @@ function updateTowerStairMode() {
       walker._wasOnLanding = false;
       walker._platformDoorExit = false;
       walker._platformWalk = 0;
+      walker._corridorWalked = 0;
     }
     return null;
   }
@@ -8452,9 +8530,8 @@ function updateTowerStairMode() {
   }
 
   walker.stairLock = true;
-  const wantUp = moveKeys.has('ArrowUp') || moveKeys.has('KeyW');
-  const wantDown = moveKeys.has('ArrowDown') || moveKeys.has('KeyS');
-  const facingUp = towerCorridorAscending();
+  walker.stairMode = null;
+  walker._platformWalk = 0;
 
   if (state.onLanding) {
     // Enter platform (from outer door or stairs) → stand at center, default face up.
@@ -8467,32 +8544,11 @@ function updateTowerStairMode() {
       }
     }
     walker._wasOnLanding = true;
-
-    const doorAxis = platformDoorAxisX();
-    walker._platformDoorExit = doorAxis !== 0;
-
-    // Platform: Up = forward, Down = backward. Facing stays (Space). No center pin.
-    // Forward may leave onto the matching stair; backward stays on the pad.
-    walker.stairMode = null;
-    walker._platformWalk = 0;
-    if (wantUp) walker._platformWalk = 1;
-    else if (wantDown) walker._platformWalk = -1;
+    walker._platformDoorExit = platformDoorAxisX() !== 0;
   } else {
-    // Stair run: no L/R; Up/Down only with matching facing (no walking backwards).
     walker._wasOnLanding = false;
     walker._platformDoorExit = false;
-    walker._platformWalk = 0;
     if (state.onStairs) walker.landingFloorAnnounced = null;
-
-    if (wantUp && facingUp) {
-      walker.stairMode = 'up';
-    } else if (wantDown && !facingUp) {
-      walker.stairMode = 'down';
-    } else {
-      walker.stairMode = null;
-      if (wantUp && !facingUp) tipWrongStairFacing(true);
-      else if (wantDown && facingUp) tipWrongStairFacing(false);
-    }
   }
   return state;
 }
@@ -8619,89 +8675,29 @@ function stepWalker(dt) {
   const stairState = inTower ? updateTowerStairMode() : null;
   const onStairsRun = !!(stairState && stairState.onStairs);
   const onLandingPad = !!(stairState && stairState.onLanding);
-  const onCorridor = onStairsRun || (onLandingPad && !!walker.stairMode);
-  const facingUp = towerCorridorAscending();
+  const onCorridor = !!(walker.stairLock && (onStairsRun || onLandingPad));
 
-  // Platform: Up forward / Down backward along facing; facing never flips here.
-  if (inTower && !inPod && !immobile && onLandingPad && walker._platformWalk && !walker._platformDoorExit
-    && !isOnRoofDeck(walker.pos.y)) {
-    const forward = walker._platformWalk > 0;
-    const step = stepOnLanding(
-      walker.pos.x, walker.pos.z, walker.pos.y,
-      facingUp, forward, 1.55 * dt,
-    );
-    walker.pos.x = step.x;
-    walker.pos.z = step.z;
-    walker.pos.y = step.y;
-    applyTowerCorridorFacing(facingUp);
-    // Forward into a stair edge with matching facing → leave platform onto that run.
-    if (forward && step.atEdge) {
-      const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
-      if (step.leaveUp && facingUp) {
-        walker.stairMode = 'up';
-        walker._platformWalk = 0;
-      } else if (step.leaveDown && !facingUp) {
-        if (onFloor1Deck) {
-          const now = performance.now();
-          if (!walker._floor1DownTipUntil || now > walker._floor1DownTipUntil) {
-            walker._floor1DownTipUntil = now + 1800;
-            setStatus('一层没有向下的楼梯');
-          }
-        } else {
-          walker.stairMode = 'down';
-          walker._platformWalk = 0;
-        }
-      }
-    }
+  // Corridor / platform: only Up walks forward in Space-chosen facing (Down/Left/Right off on 楼道).
+  let corridorWalked = 0;
+  const wantCorridorUp = !immobile && (moveKeys.has('ArrowUp') || moveKeys.has('KeyW'));
+  if (inTower && !inPod && walker.stairLock && wantCorridorUp && !isOnRoofDeck(walker.pos.y)
+    && !(onLandingPad && walker._platformDoorExit)) {
+    corridorWalked = walkTowerFacingForward(1.55 * dt, hatchOpen);
   }
+  walker._corridorWalked = corridorWalked;
 
-  // Stair run: hold Up/Down only when facing matches (no walking backwards).
-  if (inTower && !inPod && !immobile && walker.stairMode && stairState && !isOnRoofDeck(walker.pos.y)
-    && (stairState.onStairs || stairState.onLanding || walker.stairLock)) {
-    const ascending = walker.stairMode === 'up';
-    // Keep Space-chosen facing; only recompute yaw at the new helix angle.
-    applyTowerCorridorFacing(facingUp);
-    if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
-      walker.stairMode = null;
-    } else {
-      const step = stepAlongStair(
-        walker.pos.x, walker.pos.z, walker.pos.y,
-        ascending, 1.55 * dt, hatchOpen,
-      );
-      const moved = slideTower(
-        walker.pos.x, walker.pos.z,
-        step.x - walker.pos.x, step.z - walker.pos.z,
-        towerDoors, BODY_R, walker.pos.y,
-      );
-      walker.pos.x = moved.x;
-      walker.pos.z = moved.z;
-      walker.pos.y = step.y;
-      applyTowerCorridorFacing(facingUp);
-      if (step.atHatch && !hatchOpen) {
-        setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
-      }
-      if (step.landed) {
-        // Arrive on platform: always center + face up.
-        const floorNo = towerFloorNoAt(step.y);
-        snapWalkerToLandingCenter(floorNo, { faceUp: true });
-        walker._wasOnLanding = true;
-        if (walker.landingFloorAnnounced !== floorNo) {
-          walker.landingFloorAnnounced = floorNo;
-          showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
-        }
-      }
-    }
-  } else if (walker.view === 'god' && !inPod && !onCorridor && !onLandingPad) {
+  if (walker.view === 'god' && !inPod && !onCorridor) {
     walker.yaw = godViewYaw();
   }
 
-  // Free move rules:
-  // - Stairs: never (L/R banned; Up/Down via stairMode).
-  // - Platform: only the facing-matched door key (up→Right, down→Left).
-  // - Interior / elsewhere: normal WASD.
-  const doorAxis = (onLandingPad && !walker.stairMode) ? platformDoorAxisX() : 0;
+  // Free move: interior WASD. Platform may still strafe into the outer door (facing-matched L/R).
+  // Stair-locked Up is handled above — never feed Down/Left/Right into free move on 楼道.
+  const doorAxis = (onLandingPad && !corridorWalked) ? platformDoorAxisX() : 0;
   const allowStrafe = !inTower || !walker.stairLock;
-  const keys = keyboardAxes({ allowStrafe });
+  const keys = keyboardAxes({
+    allowStrafe,
+    allowForward: !walker?.stairLock,
+  });
   let axisX = 0;
   let axisY = 0;
   if (!immobile) {
@@ -8717,7 +8713,7 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
-  const freeMove = !walker.stairLock || (onLandingPad && doorAxis !== 0 && !walker.stairMode);
+  const freeMove = !walker.stairLock || (onLandingPad && doorAxis !== 0);
   if (mag > 0.12 && !inPod && freeMove) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
@@ -8777,8 +8773,10 @@ function stepWalker(dt) {
       pivots.armL.rotation.set(0, 0, 0);
       pivots.armR.rotation.set(0, 0, 0);
     } else {
-      if (mag > 0.12) walker.gait = (walker.gait || 0) + dt * 9;
-      const swing = mag > 0.12 ? Math.sin(walker.gait || 0) * 0.75 : 0;
+      // Corridor/platform Up-walk uses the same gait as free WASD.
+      const moving = mag > 0.12 || (walker._corridorWalked || 0) > 1e-5;
+      if (moving) walker.gait = (walker.gait || 0) + dt * 9;
+      const swing = moving ? Math.sin(walker.gait || 0) * 0.75 : 0;
       pivots.legL.rotation.x = swing;
       pivots.legR.rotation.x = -swing;
       pivots.armL.rotation.x = -swing * 0.85;
