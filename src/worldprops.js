@@ -136,6 +136,7 @@ export const ITEM_KG = {
   seal: 0.1,
   key: 0.2,
   pot: 1,
+  lamp: 1,
   nuke: NUKE_KG,
   shell: 18,
   barrier: 0.5,

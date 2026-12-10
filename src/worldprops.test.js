@@ -81,6 +81,8 @@ test('carried metal stays within the 90 kilogram body', () => {
   assert.equal(canCarry(['seal'], 'key'), true);
   assert.equal(canCarry([], 'nuke'), true);
   assert.equal(canCarry(['nuke', 'pot'], 'seal'), true);
+  assert.equal(canCarry([], 'lamp'), true);
+  assert.equal(canCarry(['lamp', 'pot'], 'key'), true);
 });
 
 test('the nuke shell is hollow and only the core is solid', () => {

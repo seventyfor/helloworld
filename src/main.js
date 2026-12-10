@@ -93,6 +93,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.autoClear = false;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.domElement.tabIndex = -1;
 viewport.appendChild(renderer.domElement);
 
@@ -460,6 +462,9 @@ function markSolid(obj) {
   obj.userData.visual = true;
   obj.userData.kind = 'solid';
   obj.visible = false;
+  // Opaque room surfaces cast/receive shadows so the night lamp is blocked by walls and doors.
+  obj.castShadow = true;
+  obj.receiveShadow = true;
 }
 
 const STYLE_NAMES = ['medieval', 'japanese', 'chinese'];
@@ -1048,6 +1053,8 @@ function createDoor(floor, room, spec) {
   const doorSolid = new THREE.Mesh(box, pack.doorOut);
   markSolid(doorSolid);
   doorSolid.userData.blocksSight = true;
+  doorSolid.castShadow = true;
+  doorSolid.receiveShadow = true;
   sightMeshes.push(doorSolid);
   leaf.add(doorSolid);
 
@@ -1091,6 +1098,9 @@ function createDoor(floor, room, spec) {
     new THREE.MeshLambertMaterial({ color: 0xd5e4ee, transparent: true, opacity: 0.45 }),
   );
   pane.userData.blocksSight = true;
+  // Glass is translucent: it occludes sight but does not cast lamp shadows.
+  pane.castShadow = false;
+  pane.receiveShadow = false;
   sightMeshes.push(pane);
   const hatchPick = new THREE.Mesh(new THREE.BoxGeometry(HATCH_W, HATCH_H, 0.05), pickMat);
   hatchPick.userData = { type: 'hatch', door: record };
@@ -2357,6 +2367,26 @@ function activatePick(result) {
       setPackOpen(true);
       return;
     }
+    if (type === 'lamp') {
+      if (lampItem.carried || findPackSlot('lamp') >= 0) {
+        setStatus('小夜灯已在背包里');
+        setPackOpen(true);
+        return;
+      }
+      if (!canPack('lamp')) {
+        setStatus(packCount() >= BACKPACK_SLOTS
+          ? '背包已满（最多 6 格）'
+          : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+        return;
+      }
+      if (!addToBackpack({ type: 'lamp' })) return;
+      lampItem.parked = walker ? walkerCellLabel() : '2-2';
+      if (lampItem.mesh) lampItem.mesh.visible = false;
+      syncLampLight();
+      setStatus('蓝色小夜灯已放入背包（1 千克）。提在手上时会发出蓝光');
+      setPackOpen(true);
+      return;
+    }
     if (type === 'pod-lid' || type === 'pod') {
       const index = chosen.object.userData.index;
       const pod = podRecords[index] || chosen.object.userData.pod;
@@ -2803,11 +2833,14 @@ function captureSealSnapshot() {
 
 // Solid/carvable metal only. Shell is packable but hollow — keep it out of volumeLists.
 const CARRIED_IDS = ['seal', 'key', 'pot', 'nuke'];
+// Portable props tracked for poses/transfer but not carved as solids.
+const PORTABLE_IDS = [...CARRIED_IDS, 'lamp'];
 const BACKPACK_SLOTS = 6;
 const PACK_META = {
   seal: { name: '印章', icon: '🔏' },
   key: { name: '钥匙', icon: '🔑' },
   pot: { name: '透析壶', icon: '🫖' },
+  lamp: { name: '小夜灯', icon: '🔵' },
   nuke: { name: '核弹', icon: '💣' },
   shell: { name: '金属外壳', icon: '🛡️' },
   barrier: { name: '屏障小球', icon: '⚫' },
@@ -2889,7 +2922,11 @@ function setItemCarried(type, on, barrier = null) {
   if (type === 'seal') seal.carried = on;
   else if (type === 'key') keyItem.carried = on;
   else if (type === 'pot') potItem.carried = on;
-  else if (type === 'nuke') nuke.carried = on;
+  else if (type === 'lamp') {
+    lampItem.carried = on;
+    if (!on && lampItem.mesh && findPackSlot('lamp') < 0) lampItem.mesh.visible = true;
+    syncLampLight();
+  } else if (type === 'nuke') nuke.carried = on;
   else if (type === 'shell') nuke.shellCarried = on;
   else if (type === 'doc') docItem.carried = on;
   else if (type === 'barrier' && barrier) barrier.carried = on;
@@ -3185,6 +3222,7 @@ function itemMesh(id) {
   if (id === 'nuke') return nuke.core;
   if (id === 'shell') return nuke.group;
   if (id === 'pot') return potItem.mesh;
+  if (id === 'lamp') return lampItem.mesh;
   return null;
 }
 
@@ -3194,6 +3232,7 @@ function handMesh(id) {
   if (id === 'nuke') return nuke.core;
   if (id === 'shell') return nuke.group;
   if (id === 'pot') return potItem.hand;
+  if (id === 'lamp') return lampItem.hand;
   return null;
 }
 
@@ -3203,6 +3242,7 @@ function itemCarried(id) {
   if (id === 'nuke') return nuke.carried;
   if (id === 'shell') return !!nuke.shellCarried;
   if (id === 'pot') return potItem.carried;
+  if (id === 'lamp') return lampItem.carried;
   if (id === 'barrier') return barriers.some((barrier) => barrier.carried);
   if (id === 'doc') return !!docItem.carried;
   return false;
@@ -3217,7 +3257,7 @@ function itemRecordPose(id) {
     }
   }
   if (carried && walker?.building === reality) {
-    const side = id === 'key' ? -0.16 : id === 'pot' ? 0.28 : 0.16;
+    const side = id === 'key' ? -0.16 : id === 'pot' ? 0.28 : id === 'lamp' ? -0.22 : 0.16;
     return {
       x: walker.pos.x + side,
       y: walker.pos.y + 0.55,
@@ -3232,7 +3272,7 @@ function itemRecordPose(id) {
 
 function itemPoses() {
   const items = {};
-  for (const id of CARRIED_IDS) {
+  for (const id of PORTABLE_IDS) {
     const pose = itemRecordPose(id);
     if (pose) items[id] = pose;
   }
@@ -3329,7 +3369,7 @@ function meshInBuilding(mesh, building) {
 function sampleCarriedItems() {
   if (!seal.branded || walker?.building !== reality) return;
   if (!seal.itemLast) seal.itemLast = {};
-  for (const id of CARRIED_IDS) {
+  for (const id of PORTABLE_IDS) {
     const pose = itemRecordPose(id);
     if (!pose) continue;
     const last = seal.itemLast[id];
@@ -3902,7 +3942,8 @@ const doorState = {
 const barriers = [];
 const keyItem = { carried: false, mesh: null, parked: null, held: null };
 const potItem = { carried: false, mesh: null, parked: null, hand: null };
-const echoItems = { seal: null, key: null, pot: null, nuke: null };
+const lampItem = { carried: false, mesh: null, parked: null, hand: null, light: null };
+const echoItems = { seal: null, key: null, pot: null, nuke: null, lamp: null };
 const nuke = {
   code: String(Math.floor(Math.random() * 1000000)).padStart(6, '0'),
   armed: false,
@@ -4720,6 +4761,19 @@ function placeWorldProps() {
   reality.floorGroups[1].add(pot);
   potItem.mesh = pot;
 
+  // Room 2-2 left (west / 2左): world x≈13.2, clear of the pod at x=10.
+  const lamp = makeLampModel(true);
+  lamp.position.set(13.2, 5.0, 1.85);
+  const lampPick = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.14), pickMat);
+  lampPick.position.y = 0.1;
+  lampPick.userData = { type: 'lamp' };
+  markVisual(lampPick);
+  lamp.add(lampPick);
+  pickList.push(lampPick);
+  reality.floorGroups[1].add(lamp);
+  lampItem.mesh = lamp;
+  syncLampLight();
+
   placeTerminals(reality);
 }
 
@@ -4956,6 +5010,8 @@ function makeBarrierRecord() {
     new THREE.MeshLambertMaterial({ color: 0x070707, side: THREE.DoubleSide }),
   );
   film.userData.blocksSight = true;
+  film.castShadow = true;
+  film.receiveShadow = true;
   sightMeshes.push(film);
   const filmPick = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), pickMat);
   filmPick.userData = { type: 'barrier-film' };
@@ -5788,7 +5844,7 @@ function moveFreeItem(id, toKind) {
   const target = transferTarget(pairRows, parsed.floor, parsed.room, from === anchor);
   const spot = target ? spotInSpace(target.floor, target.room) : null;
   if (!spot) {
-    const names = { seal: '印章', key: '钥匙', pot: '透析壶', nuke: '核弹' };
+    const names = { seal: '印章', key: '钥匙', pot: '透析壶', lamp: '小夜灯', nuke: '核弹' };
     setStatus(`${names[id] || '物品'}对应到建筑外，留在原地`);
     return;
   }
@@ -5815,7 +5871,11 @@ function parseAreaLabel(label) {
 function ensureItemEcho(id) {
   if (!anchor) return null;
   if (echoItems[id]) return echoItems[id];
-  const group = id === 'seal' ? buildInkSeal() : id === 'key' ? makeKeyModel() : id === 'nuke' ? makeNukeModel(false) : makePotModel();
+  const group = id === 'seal' ? buildInkSeal()
+    : id === 'key' ? makeKeyModel()
+      : id === 'nuke' ? makeNukeModel(false)
+        : id === 'lamp' ? makeLampModel(false)
+          : makePotModel();
   if (id === 'seal') group.scale.setScalar(SEAL_SHOW_SCALE);
   group.traverse((obj) => {
     if (obj.isMesh) obj.raycast = () => {};
@@ -5847,6 +5907,84 @@ function makePotModel(forWorld) {
   return group;
 }
 
+function makeLampModel(forWorld = false) {
+  const group = new THREE.Group();
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.065, 0.03, 20),
+    new THREE.MeshLambertMaterial({ color: 0x2a3340 }),
+  );
+  base.position.y = 0.015;
+  base.raycast = () => {};
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.016, 0.08, 12),
+    new THREE.MeshLambertMaterial({ color: 0x3a4554 }),
+  );
+  stem.position.y = 0.07;
+  stem.raycast = () => {};
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045, 20, 14),
+    new THREE.MeshLambertMaterial({
+      color: 0x7ec8ff,
+      emissive: 0x3a9fff,
+      emissiveIntensity: 1.35,
+    }),
+  );
+  bulb.position.y = 0.145;
+  bulb.raycast = () => {};
+  const shade = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.02, 0.07, 0.05, 20, 1, true),
+    new THREE.MeshLambertMaterial({
+      color: 0x9ad4ff,
+      emissive: 0x2266cc,
+      emissiveIntensity: 0.55,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+    }),
+  );
+  shade.position.y = 0.155;
+  shade.raycast = () => {};
+  shade.castShadow = false;
+  if (forWorld) {
+    markSolid(base);
+    markSolid(stem);
+    markSolid(bulb);
+    markVisual(shade);
+    shade.userData.kind = 'solid';
+  }
+  group.add(base, stem, bulb, shade);
+  group.userData.bulb = bulb;
+  group.userData.shade = shade;
+  return group;
+}
+
+function ensureLampLight() {
+  if (lampItem.light) return lampItem.light;
+  const light = new THREE.PointLight(0x5eb0ff, 1.35, 9, 2);
+  light.castShadow = true;
+  light.shadow.mapSize.set(512, 512);
+  light.shadow.bias = -0.01;
+  light.shadow.normalBias = 0.04;
+  light.position.set(0, 0.15, 0);
+  lampItem.light = light;
+  return light;
+}
+
+function syncLampLight() {
+  const light = ensureLampLight();
+  const held = !!(lampItem.carried && lampItem.hand?.visible && walker);
+  const worldOn = !!(lampItem.mesh?.visible && !lampItem.carried && findPackSlot('lamp') < 0);
+  const host = held ? lampItem.hand : worldOn ? lampItem.mesh : null;
+  if (!host) {
+    if (light.parent) light.parent.remove(light);
+    light.intensity = 0;
+    return;
+  }
+  if (light.parent !== host) host.add(light);
+  light.position.set(0, 0.15, 0);
+  light.intensity = 1.35;
+}
+
 function makeKeyModel() {
   const key = new THREE.Group();
   const gold = new THREE.MeshLambertMaterial({ color: 0xd4b15a });
@@ -5861,7 +5999,7 @@ function makeKeyModel() {
 function placeReplayItems() {
   if (!seal.live || !anchor || !seal.phase) return;
   const state = reduceSealState(seal.live.snapshot, seal.live.events, replayLocalT(sealNowSeconds(), seal.live.brandAt, seal.live.triggerAt));
-  for (const id of CARRIED_IDS) {
+  for (const id of PORTABLE_IDS) {
     if (id === 'nuke') continue;
     const pose = state.items?.[id];
     const echo = ensureItemEcho(id);
@@ -6371,7 +6509,7 @@ function dropHeldItem(id) {
     floor,
     walker.building.doors,
   );
-  const lift = id === 'pot' ? 0.15 : 0.02;
+  const lift = id === 'pot' ? 0.15 : id === 'lamp' ? 0.0 : 0.02;
   walker.building.floorGroups[floor].add(mesh);
   if (id === 'seal') {
     poseSealToken(mesh, placed.x, floor * FLOOR_H, placed.z, { hover: false });
@@ -6384,12 +6522,19 @@ function dropHeldItem(id) {
     if (id === 'key') {
       keyItem.carried = false;
       keyItem.parked = walkerCellLabel();
+    } else if (id === 'lamp') {
+      lampItem.carried = false;
+      lampItem.parked = walkerCellLabel();
+      syncLampLight();
     } else {
       potItem.carried = false;
       potItem.parked = walkerCellLabel();
     }
   }
-  const name = id === 'seal' ? '印章' : id === 'key' ? '钥匙' : '透析壶';
+  const name = id === 'seal' ? '印章'
+    : id === 'key' ? '钥匙'
+      : id === 'lamp' ? '小夜灯'
+        : '透析壶';
   setStatus(`${name}已放在面前的地上`);
 }
 
@@ -6448,6 +6593,24 @@ function syncHandItems() {
   } else {
     potItem.hand.visible = false;
   }
+  if (!lampItem.hand) {
+    lampItem.hand = makeLampModel(false);
+    lampItem.hand.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.raycast = () => {};
+      obj.userData.handItem = true;
+    });
+    lampItem.hand.position.set(0.22, -0.38, 0.06);
+    lampItem.hand.scale.setScalar(0.9);
+    attachHoldPick(lampItem.hand, 'lamp', 0.16);
+  }
+  if (lampItem.carried) {
+    if (lampItem.hand.parent !== arms.armL) arms.armL.add(lampItem.hand);
+    lampItem.hand.visible = true;
+  } else if (lampItem.hand) {
+    lampItem.hand.visible = false;
+  }
+  syncLampLight();
 }
 
 function heldSheet() {
@@ -7620,6 +7783,7 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         : '1-5 的钥匙，点击放入背包；用于开 3-2');
     }
     else if (type === 'pot') setStatus(potItem.carried ? '透析壶已在背包里' : '透析壶，点击放入背包');
+    else if (type === 'lamp') setStatus(lampItem.carried ? '小夜灯已在背包里，提在手上会发蓝光' : '蓝色小夜灯（1 千克），点击放入背包');
     else if (type === 'terminal') {
       const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
       const onAnchor = term?.building?.kind === 'anchor'
