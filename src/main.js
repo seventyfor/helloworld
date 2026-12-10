@@ -2033,10 +2033,12 @@ function pointInBuildingFootprint(x, z) {
   return x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W;
 }
 
-/** Tower dolls 1–9 who walked into the building use building rooms / dock. */
+/**
+ * Feet inside the three-storey → building rooms / dock / seal matching.
+ * Includes 1–9 and 新狱卒 who walked in from outside.
+ */
 function inBuildingGameplay() {
   if (!walker) return false;
-  if (isOutdoorExploreActive() || isOutdoorDoll(currentDoll)) return false;
   const { x, y, z } = walker.pos;
   if (!pointInBuildingFootprint(x, z)) return false;
   // Ground floor through roof slab; exclude well freefall under the yard.
@@ -2044,13 +2046,14 @@ function inBuildingGameplay() {
 }
 
 /**
- * 现实/锚定 外内锁开：平视且脚在三层楼占地内时显示（含 1–9 走进楼内）。
- * 小屋探索 / 高塔内 / 楼外一律隐藏。
+ * 现实/锚定 外内锁开：平视且脚在三层楼占地内时显示（含 1–9 / 新狱卒）。
+ * 高塔内 / 楼外 / 小屋院子一律隐藏。
  */
 function isBuildingStateDockVisible() {
   if (!walker) return false;
-  if (isOutdoorExploreActive() || isOutdoorDoll(currentDoll)) return false;
-  if (!isBuildingCastDoll() && !isTowerDoll(currentDoll)) return false;
+  if (!isBuildingCastDoll() && !isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll)) {
+    return false;
+  }
   return inBuildingGameplay();
 }
 
@@ -3310,8 +3313,10 @@ function isTowerViewMode() {
 }
 
 function isTowerCastActive() {
-  return isTowerViewMode()
-    || (isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !outdoorExplore);
+  // Orbit tower view, or any walker currently in tower gameplay (incl. 新狱卒).
+  if (isTowerViewMode()) return true;
+  if (walker && inTowerGameplay()) return true;
+  return isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !outdoorExplore;
 }
 
 function towerFloorY(floorNo) {
@@ -3909,7 +3914,7 @@ function activatePick(result) {
     }
     if (type === 'tower-seal') {
       if (!isTowerCastActive()) {
-        setStatus('地面印记仅在高塔视角下可用');
+        setStatus('请先进入高塔（或高塔视角）再烙地面印记；新狱卒也可在塔内使用印章');
         return;
       }
       if (!chosen.object.userData.reality) {
@@ -8885,10 +8890,15 @@ function placeWalkerGroup() {
 
 function inTowerGameplay() {
   if (!walker) return false;
-  // Inside the three-storey building → room labels / 锚入 follow the building, not the tower.
+  // Inside the three-storey building → room labels / 锚入 / 印章 follow the building.
   if (inBuildingGameplay()) return false;
-  return !!(isTowerDoll(currentDoll)
-    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y));
+  const inTowerSpace = !!(
+    pointInsideTowerShell(walker.pos.x, walker.pos.z, walker.pos.y)
+    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
+  );
+  // 新狱卒：只有人在高塔内才按高塔规则（楼外仍用户外，不强制高塔匹配）。
+  if (isOutdoorDoll(currentDoll)) return inTowerSpace;
+  return !!(isTowerDoll(currentDoll) || inTowerSpace);
 }
 
 function walkerCellLabel() {
@@ -9540,12 +9550,13 @@ function setPose(pose) {
   syncWalkerCamera();
 }
 
-/** True when flash / 闪现 should list three-storey rooms (incl. 1–9 inside the building). */
+/** True when flash / 闪现 should list three-storey rooms (incl. 1–9 / 新狱卒 inside). */
 function useBuildingFlashTargets() {
   if (!walker) return isBuildingCastDoll(currentDoll);
-  // Feet inside the three-storey footprint → building rooms (even for 1–9).
+  // Feet inside the three-storey footprint → building rooms.
   if (inBuildingGameplay()) return true;
-  if (isOutdoorExploreActive() || isOutdoorDoll(currentDoll)) return false;
+  // 新狱卒在楼外 / 高塔内：不用三层闪现。
+  if (isOutdoorDoll(currentDoll)) return false;
   // Tower cast still in tower / yard / well → tower zones.
   if (isTowerDoll(currentDoll)) return false;
   return true;
@@ -10305,7 +10316,6 @@ function stepWalker(dt) {
   walker._stairDt = dt;
   if (inPod) lockWalkerInPod();
   const immobile = playerImmobile();
-  const outdoorNow = isOutdoorExploreActive();
   const onLadder = !!(walker?.ladderLock);
   // Bridge / well are outdoor locomotion even for 1–9 (after west-gate exit).
   const inWellShaft = !!(walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
@@ -10329,6 +10339,8 @@ function stepWalker(dt) {
   );
   const onWellFloor = !!(inWellVolume && walker.pos.y < -1.0);
   const outsideBuilding = !!(walker && !pointInBuildingFootprint(walker.pos.x, walker.pos.z));
+  // 新狱卒 outdoorExplore：仅在楼外院子用户外移动；进三层楼 / 高塔后改用对应规则。
+  const outdoorNow = isOutdoorExploreActive() && outsideBuilding && outsideShell;
   // Tower dolls on bridge / well / dirt use yard physics — never while inside the 3F building.
   const towerOnOutdoorPad = !!(
     isTowerDoll(currentDoll)
