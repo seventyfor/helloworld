@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HUT_CENTER_X, HUT_CENTER_Z, HUT_H, HUT_SIZE, hutBounds,
-  jailerHutWallSegments, pointInJailerHut, slideJailerHut,
+  jailerHutView, jailerHutWallSegments, pointInJailerHut, slideJailerHut,
 } from './jailerHut.js';
 
 test('jailer hut is a 5×5×5 cube south of the main building', () => {
@@ -14,6 +14,13 @@ test('jailer hut is a 5×5×5 cube south of the main building', () => {
   assert.equal(b.x1 - b.x0, 5);
   assert.equal(b.z1 - b.z0, 5);
   assert.ok(b.z1 < 0);
+});
+
+test('hut perspective looks at the hut from the north (door side)', () => {
+  const view = jailerHutView();
+  assert.ok(view.pos[2] > HUT_CENTER_Z, 'camera should sit north of the hut');
+  assert.deepEqual(view.target.slice(0, 1), [HUT_CENTER_X]);
+  assert.equal(view.target[2], HUT_CENTER_Z);
 });
 
 test('closed door blocks the north doorway; open door lets the jailer through', () => {

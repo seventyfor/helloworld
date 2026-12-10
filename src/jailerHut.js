@@ -28,10 +28,11 @@ export function jailerHutSpawn() {
   };
 }
 
+/** Orbit camera for the hut perspective view (door facade facing north). */
 export function jailerHutView() {
   return {
-    pos: [HUT_CENTER_X - 8, 10, HUT_CENTER_Z - 10],
-    target: [HUT_CENTER_X, 2.2, HUT_CENTER_Z],
+    pos: [HUT_CENTER_X - 6.5, 7.5, HUT_CENTER_Z + 12],
+    target: [HUT_CENTER_X, 2.4, HUT_CENTER_Z],
   };
 }
 
@@ -61,10 +62,8 @@ export function jailerHutWallSegments(doorOpen = false) {
   push(b.x0, b.z1, d0, b.z1);
   push(d1, b.z1, b.x1, b.z1);
   if (!doorOpen) {
-    // Closed door leaf sits in the doorway.
     push(d0, b.z1, d1, b.z1);
   } else {
-    // Open leaf swings inward along +X (hinge at west jamb), blocking a strip inside.
     push(d0, b.z1, d0, b.z1 - HUT_DOOR_W);
   }
   return segs;
@@ -72,7 +71,6 @@ export function jailerHutWallSegments(doorOpen = false) {
 
 export function slideJailerHut(x, z, dx, dz, doorOpen, bodyR = 0.18) {
   const segs = jailerHutWallSegments(doorOpen);
-  // Inflate by half wall thickness so the thin segment acts like a solid wall.
   const hitR = bodyR + HUT_WALL_T * 0.5;
   const hits = (px, pz) => {
     for (const [ax, az, bx, bz] of segs) {
@@ -85,7 +83,6 @@ export function slideJailerHut(x, z, dx, dz, doorOpen, bodyR = 0.18) {
     }
     return false;
   };
-  // Step along the move so large outdoor strides cannot tunnel through walls.
   const dist = Math.hypot(dx, dz);
   const steps = Math.max(1, Math.ceil(dist / Math.max(0.08, hitR * 0.6)));
   let cx = x;
@@ -113,22 +110,12 @@ export function slideJailerHut(x, z, dx, dz, doorOpen, bodyR = 0.18) {
   return { x: cx, z: cz };
 }
 
-function boxMesh(w, h, d, color, x, y, z, markSolid, group) {
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(w, h, d),
-    new THREE.MeshLambertMaterial({ color }),
-  );
-  mesh.position.set(x, y, z);
-  markSolid?.(mesh);
-  group.add(mesh);
-  return mesh;
-}
-
 /**
  * 中式古风 5×5×5 cube hut.
  * Floor flush with ground; empty interior; north door only.
+ * Wire edges show in 透视图; solids show in 真实模式.
  */
-export function createJailerHut({ markSolid, markVisual } = {}) {
+export function createJailerHut({ markSolid, markWire, markVisual } = {}) {
   const group = new THREE.Group();
   group.name = 'jailer-hut';
   group.position.set(HUT_CENTER_X, 0, HUT_CENTER_Z);
@@ -139,36 +126,56 @@ export function createJailerHut({ markSolid, markVisual } = {}) {
   const plaster = 0xf3e6c8;
   const tile = 0x5a5f66;
   const stone = 0x6e6860;
+  const wireColor = 0xd2b48c;
+
+  const wireMat = new THREE.LineBasicMaterial({ color: wireColor });
+  const addWire = (geo, x, y, z, rotX = 0, rotY = 0, rotZ = 0) => {
+    if (!markWire) return null;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), wireMat);
+    edges.position.set(x, y, z);
+    edges.rotation.set(rotX, rotY, rotZ);
+    markWire(edges);
+    group.add(edges);
+    return edges;
+  };
+
+  const boxPart = (w, h, d, color, x, y, z, { rotX = 0, rotY = 0, rotZ = 0, wire = true } = {}) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+    mesh.position.set(x, y, z);
+    mesh.rotation.set(rotX, rotY, rotZ);
+    markSolid?.(mesh);
+    group.add(mesh);
+    if (wire) addWire(geo, x, y, z, rotX, rotY, rotZ);
+    return mesh;
+  };
 
   // Floor flush with ground (thin deck, top at ~0).
-  boxMesh(HUT_SIZE - 0.02, 0.06, HUT_SIZE - 0.02, 0x6b4a2e, 0, -0.03, 0, markSolid, group);
+  boxPart(HUT_SIZE - 0.02, 0.06, HUT_SIZE - 0.02, 0x6b4a2e, 0, -0.03, 0);
 
   // Corner pillars (full height).
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      boxMesh(0.24, HUT_H, 0.24, red,
-        sx * (half - 0.18), HUT_H / 2, sz * (half - 0.18),
-        markSolid, group);
+      boxPart(0.24, HUT_H, 0.24, red,
+        sx * (half - 0.18), HUT_H / 2, sz * (half - 0.18));
     }
   }
 
   const wallY = HUT_H / 2;
   const t = HUT_WALL_T;
   // South / East / West walls — full 5 m height.
-  boxMesh(HUT_SIZE - 0.36, HUT_H, t, plaster, 0, wallY, -half + t / 2, markSolid, group);
-  boxMesh(t, HUT_H, HUT_SIZE - 0.36, plaster, half - t / 2, wallY, 0, markSolid, group);
-  boxMesh(t, HUT_H, HUT_SIZE - 0.36, plaster, -(half - t / 2), wallY, 0, markSolid, group);
+  boxPart(HUT_SIZE - 0.36, HUT_H, t, plaster, 0, wallY, -half + t / 2);
+  boxPart(t, HUT_H, HUT_SIZE - 0.36, plaster, half - t / 2, wallY, 0);
+  boxPart(t, HUT_H, HUT_SIZE - 0.36, plaster, -(half - t / 2), wallY, 0);
 
   // North wall with door opening (door leaf height ~2.2 m, solid above).
   const doorW = HUT_DOOR_W;
   const doorH = 2.2;
   const wing = (HUT_SIZE - 0.36 - doorW) / 2;
-  boxMesh(wing, HUT_H, t, plaster, -(doorW / 2 + wing / 2), wallY, half - t / 2, markSolid, group);
-  boxMesh(wing, HUT_H, t, plaster, doorW / 2 + wing / 2, wallY, half - t / 2, markSolid, group);
-  // Wall above the door to the roof.
-  boxMesh(doorW, HUT_H - doorH, t, plaster, 0, doorH + (HUT_H - doorH) / 2, half - t / 2, markSolid, group);
-  // Timber lintel.
-  boxMesh(doorW + 0.24, 0.2, t + 0.06, wood, 0, doorH + 0.05, half - t / 2, markSolid, group);
+  boxPart(wing, HUT_H, t, plaster, -(doorW / 2 + wing / 2), wallY, half - t / 2);
+  boxPart(wing, HUT_H, t, plaster, doorW / 2 + wing / 2, wallY, half - t / 2);
+  boxPart(doorW, HUT_H - doorH, t, plaster, 0, doorH + (HUT_H - doorH) / 2, half - t / 2);
+  boxPart(doorW + 0.24, 0.2, t + 0.06, wood, 0, doorH + 0.05, half - t / 2);
 
   // Door leaf (hinge on west jamb of the north opening).
   const leafW = doorW - 0.06;
@@ -176,14 +183,21 @@ export function createJailerHut({ markSolid, markVisual } = {}) {
   const hingeLocalX = -doorW / 2 + 0.03;
   const pivot = new THREE.Group();
   pivot.position.set(hingeLocalX, leafH / 2 + 0.04, half - t / 2);
+  const leafGeo = new THREE.BoxGeometry(leafW, leafH, 0.07);
   const leaf = new THREE.Mesh(
-    new THREE.BoxGeometry(leafW, leafH, 0.07),
+    leafGeo,
     new THREE.MeshLambertMaterial({ color: 0x5c3317 }),
   );
   leaf.position.set(leafW / 2, 0, 0);
   markSolid?.(leaf);
   pivot.add(leaf);
-  // Studs.
+  if (markWire) {
+    const leafWire = new THREE.LineSegments(new THREE.EdgesGeometry(leafGeo), wireMat);
+    leafWire.position.copy(leaf.position);
+    markWire(leafWire);
+    pivot.add(leafWire);
+  }
+  // Studs (real-mode detail only).
   for (let r = 0; r < 4; r += 1) {
     for (let c = 0; c < 2; c += 1) {
       const stud = new THREE.Mesh(
@@ -215,41 +229,50 @@ export function createJailerHut({ markSolid, markVisual } = {}) {
   doorPick.userData = { type: 'jailer-hut-door', door };
   leaf.userData = { type: 'jailer-hut-door', door };
 
-  // Lattice windows (decorative, walls still solid behind a thin reveal).
+  // Lattice windows.
   for (const sx of [-1, 1]) {
-    boxMesh(0.05, 1.1, 1.1, wood, sx * (half - 0.02), 1.7, 0, markSolid, group);
+    boxPart(0.05, 1.1, 1.1, wood, sx * (half - 0.02), 1.7, 0, { wire: false });
     for (let i = -1; i <= 1; i += 1) {
-      boxMesh(0.03, 1.0, 0.03, wood, sx * (half - 0.02), 1.7, i * 0.32, markSolid, group);
-      boxMesh(0.03, 0.03, 1.0, wood, sx * (half - 0.02), 1.7 + i * 0.32, 0, markSolid, group);
+      boxPart(0.03, 1.0, 0.03, wood, sx * (half - 0.02), 1.7, i * 0.32, { wire: false });
+      boxPart(0.03, 0.03, 1.0, wood, sx * (half - 0.02), 1.7 + i * 0.32, 0, { wire: false });
     }
   }
 
   // Eaves ring.
-  boxMesh(HUT_SIZE + 0.5, 0.16, HUT_SIZE + 0.5, wood, 0, HUT_H - 0.08, 0, markSolid, group);
+  boxPart(HUT_SIZE + 0.5, 0.16, HUT_SIZE + 0.5, wood, 0, HUT_H - 0.08, 0);
 
   // Grey tiled gable roof sitting on the 5 m cube.
   const roofLen = HUT_SIZE + 1.0;
   const roofW = half + 0.5;
   for (const side of [-1, 1]) {
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(roofLen, 0.1, roofW * 1.1),
-      new THREE.MeshLambertMaterial({ color: tile }),
-    );
-    slab.position.set(0, HUT_H + 0.35, side * (roofW * 0.4));
-    slab.rotation.x = side * 0.46;
+    const geo = new THREE.BoxGeometry(roofLen, 0.1, roofW * 1.1);
+    const slab = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: tile }));
+    const px = 0;
+    const py = HUT_H + 0.35;
+    const pz = side * (roofW * 0.4);
+    const rx = side * 0.46;
+    slab.position.set(px, py, pz);
+    slab.rotation.x = rx;
     markSolid?.(slab);
     group.add(slab);
+    addWire(geo, px, py, pz, rx, 0, 0);
   }
-  boxMesh(roofLen + 0.12, 0.18, 0.22, 0x3f4348, 0, HUT_H + 0.85, 0, markSolid, group);
+  boxPart(roofLen + 0.12, 0.18, 0.22, 0x3f4348, 0, HUT_H + 0.85, 0);
   for (const sx of [-1, 1]) {
-    boxMesh(0.28, 0.32, 0.32, tile, sx * (roofLen / 2 - 0.12), HUT_H + 0.85, 0, markSolid, group);
+    boxPart(0.28, 0.32, 0.32, tile, sx * (roofLen / 2 - 0.12), HUT_H + 0.85, 0);
   }
 
   // Stone threshold flush with ground at the door.
-  boxMesh(doorW + 0.3, 0.08, 0.35, stone, 0, 0.02, half + 0.12, markSolid, group);
+  boxPart(doorW + 0.3, 0.08, 0.35, stone, 0, 0.02, half + 0.12);
 
   // Plaque.
-  boxMesh(1.05, 0.3, 0.05, 0x3a1d0f, 0, doorH + 0.55, half + 0.06, markSolid, group);
+  boxPart(1.05, 0.3, 0.05, 0x3a1d0f, 0, doorH + 0.55, half + 0.06);
+
+  // Outer shell outline for clear wire-mode silhouette.
+  if (markWire) {
+    const shell = new THREE.BoxGeometry(HUT_SIZE, HUT_H, HUT_SIZE);
+    addWire(shell, 0, HUT_H / 2, 0);
+  }
 
   return {
     group,

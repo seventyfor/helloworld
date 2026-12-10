@@ -3062,7 +3062,8 @@ function buildOutdoorEnvironment() {
   outdoorRoot.add(drawbridge.group);
   if (drawbridge.pick) pickList.push(drawbridge.pick);
   if (drawbridge.gate) pickList.push(drawbridge.gate);
-  jailerHut = createJailerHut({ markSolid: markOutdoor, markVisual });
+  // Hut uses wire+solid (visible in 透视图 and 真实模式), not outdoor-only.
+  jailerHut = createJailerHut({ markSolid, markWire, markVisual });
   outdoorRoot.add(jailerHut.group);
   if (jailerHut.door?.pick) pickList.push(jailerHut.door.pick);
   if (jailerHut.door?.leaf) pickList.push(jailerHut.door.leaf);
@@ -3264,6 +3265,11 @@ const VIEWS = {
   hut: jailerHutView(),
 };
 
+function viewCameraOf(name) {
+  if (name === 'hut') return jailerHutView();
+  return VIEWS[name] || VIEWS.persp;
+}
+
 function isTowerViewMode() {
   return orbitView === 'tower';
 }
@@ -3297,49 +3303,46 @@ function currentBodyKg() {
 function setView(name) {
   const next = VIEWS[name] ? name : 'persp';
   const wasTower = isTowerViewMode();
-  const wasHut = orbitView === 'hut';
   orbitView = next;
-  const v = VIEWS[next];
+  const v = viewCameraOf(next);
   camera.position.set(v.pos[0], v.pos[1], v.pos[2]);
   controls.target.set(v.target[0], v.target[1], v.target[2]);
   controls.update();
   document.querySelectorAll('[data-view]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === next);
   });
+
+  // View → default doll: 三层建筑 Bolchi / 高塔 1号 / 小屋 新狱卒
   if (next === 'hut') {
     setOutdoorExplore(true, { syncView: false });
     currentDoll = 'jailer';
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
-    setStatus('小屋视角：狱卒单间在三层建筑南侧 15 米。平视使用「新狱卒」');
-  } else if (wasHut && next !== 'hut') {
-    setOutdoorExplore(false, { syncView: false });
-    if (!walker && isOutdoorDoll(currentDoll)) {
-      currentDoll = 'bolchi';
-      applyWalkerOutfit();
-    }
-    refreshCharMenu();
-    syncTowerSealPadVisibility();
-  } else if (next === 'tower' && !wasTower) {
+    setStatus('小屋视角：已切至小屋透视图，平视默认「新狱卒」');
+    return;
+  }
+
+  if (next === 'tower') {
     if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
-    if (!isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) currentDoll = 'tower1';
+    currentDoll = 'tower1';
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
     moveSealToTowerFloor1();
-    setStatus('高塔视角：印章已放到 1 层内圈；内圈白点可烙印（选朝向+绿/红）');
-  } else if (next !== 'tower' && wasTower) {
-    if (isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !walker) {
-      currentDoll = 'bolchi';
-      applyWalkerOutfit();
-    }
-    refreshCharMenu();
-    syncTowerSealPadVisibility();
-    if (!walker) moveSealToHome();
-  } else {
-    refreshCharMenu();
-    syncTowerSealPadVisibility();
+    setStatus('高塔视角：默认「1号」；印章在 1 层内圈，内圈白点可烙印');
+    return;
+  }
+
+  // 三层建筑及其方位/俯视：退出小屋/高塔 cast，默认 Bolchi
+  if (outdoorExplore) setOutdoorExplore(false, { syncView: false });
+  currentDoll = 'bolchi';
+  applyWalkerOutfit();
+  refreshCharMenu();
+  syncTowerSealPadVisibility();
+  if (wasTower && !walker) moveSealToHome();
+  if (next === 'persp') {
+    setStatus('三层建筑视角：默认「Bolchi」');
   }
 }
 
@@ -10580,14 +10583,16 @@ renderer.domElement.addEventListener('contextmenu', (event) => event.preventDefa
 document.querySelectorAll('[data-view]').forEach((btn) => {
   btn.addEventListener('click', () => {
     setView(btn.dataset.view);
-    setStatus(`已切换到${btn.textContent}视角`);
+    // setView already sets status for 三层建筑 / 高塔 / 小屋.
+    if (!['persp', 'tower', 'hut'].includes(btn.dataset.view)) {
+      setStatus(`已切换到${btn.textContent}视角（默认 Bolchi）`);
+    }
   });
 });
 document.getElementById('zoomIn').addEventListener('click', () => zoomBy(0.8));
 document.getElementById('zoomOut').addEventListener('click', () => zoomBy(1.25));
 document.getElementById('resetView').addEventListener('click', () => {
   setView('persp');
-  setStatus('视角已复位');
 });
 document.getElementById('floorToggle').addEventListener('click', (event) => {
   const btn = event.target.closest('[data-floor]');
