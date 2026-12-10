@@ -51,6 +51,8 @@ const BUILD_L = 20;
 const BUILD_W = 15;
 const FLOOR_H = 5;
 const FLOORS = 3;
+const LAMP_LIGHT_INTENSITY = 5.2;
+const LAMP_LIGHT_DISTANCE = 28;
 const sightMeshes = [];
 const throwMeshes = [];
 const DOOR_H = 2.1;
@@ -6101,9 +6103,6 @@ function makeLampModel(forWorld = false) {
   group.userData.shade = shade;
   return group;
 }
-
-const LAMP_LIGHT_INTENSITY = 5.2;
-const LAMP_LIGHT_DISTANCE = 28;
 
 function makeBlueLampLight() {
   // Brighter / longer reach so blue spill remains visible through open hatches.
