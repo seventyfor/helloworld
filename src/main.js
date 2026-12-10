@@ -408,17 +408,19 @@ function addStoreyMarks(group, floor, y0) {
   for (const room of ROOMS) {
     const text = `${floor + 1}-${room.room}`;
     const y = y0 + 1.42;
-    // Room 2 labels sit on the left (west) wall, not the corridor wall by the door.
+    // Room 2: move the plate off the corridor wall (was east of the door) onto
+    // the west partition. Both the room-1 face and the room-2 face get a stamp.
     if (room.room === 2) {
       const xWall = mx(room.x0);
-      const z = (room.z0 + room.z1) / 2;
+      // Sit near the corridor corner so the number is easy to spot by the door.
+      const z = room.side === 'south' ? room.z1 - 0.9 : room.z0 + 0.9;
       // West wall: into room 2 is layout +X = world -X.
       const intoRoom = -1;
-      const outer = makeStamp(text, 0.62, 0.26);
-      outer.position.set(xWall - intoRoom * 0.03, y, z);
+      const outer = makeStamp(text, 0.82, 0.34);
+      outer.position.set(xWall - intoRoom * 0.04, y, z);
       placeFacingX(outer, -intoRoom);
-      const inner = makeStamp(text, 0.62, 0.26);
-      inner.position.set(xWall + intoRoom * 0.03, y, z);
+      const inner = makeStamp(text, 0.82, 0.34);
+      inner.position.set(xWall + intoRoom * 0.04, y, z);
       placeFacingX(inner, intoRoom);
       group.add(outer, inner);
       continue;
@@ -861,7 +863,7 @@ function placeFacing(mesh, faceZ) {
 
 // Stamp on an X-facing wall. faceX > 0 means the readable side looks toward +X.
 function placeFacingX(mesh, faceX) {
-  mesh.rotation.y = faceX > 0 ? -Math.PI / 2 : Math.PI / 2;
+  mesh.rotation.y = faceX > 0 ? Math.PI / 2 : -Math.PI / 2;
 }
 
 function doorLeafGeometry(leafW, leafH, closedDirX) {
@@ -9434,5 +9436,11 @@ if (import.meta.env.DEV) {
     get clipCount() { return renderer.clippingPlanes.length; },
     get camera() { return camera.position.toArray(); },
     get target() { return controls.target.toArray(); },
+    lookAt(px, py, pz, tx, ty, tz) {
+      if (walker) exitWalker();
+      camera.position.set(px, py, pz);
+      controls.target.set(tx, ty, tz);
+      controls.update();
+    },
   };
 }
