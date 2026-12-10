@@ -2375,6 +2375,11 @@ const towerSeal = {
   greenId: null,
   redId: null,
 };
+// Declared early so buildTowerComplex → syncTowerSealPadVisibility can read them.
+let orbitView = 'persp';
+let currentDoll = 'bolchi';
+let showReal = true;
+let showAnchor = true;
 
 function buildTowerComplex() {
   const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
@@ -2618,6 +2623,7 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     };
     applyTowerPadDir(pad);
     paintTowerPad(pad, 'gray');
+    group.visible = false;
     complex.root.add(group);
     pads.push(pad);
   }
@@ -2640,7 +2646,6 @@ function buildTowerSealPads(complex, { reality = false } = {}) {
     clearTowerPadPicks(towerSeal.anchorPads);
     towerSeal.anchorPads = pads;
   }
-  syncTowerSealPadVisibility();
   return pads;
 }
 
@@ -2847,8 +2852,6 @@ const VIEWS = {
   west: { pos: [78, 18, 7.5], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
   tower: { pos: [TOWER_CENTER_X + 42, 28, TOWER_CENTER_Z + 28], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
 };
-
-let orbitView = 'persp';
 
 function isTowerViewMode() {
   return orbitView === 'tower';
@@ -5004,7 +5007,6 @@ const meteor = {
   active: false,
   silenced: false,
 };
-let currentDoll = 'bolchi';
 const doorState = {
   used16: false,
   open16At: null,
@@ -8701,8 +8703,6 @@ function switchWalkerBuilding(kind) {
   setStatus(`已进入${where} ${landed}，与重叠表对应。人偶已按这栋楼的重力方向站直。${doors}`);
 }
 
-let showReal = true;
-let showAnchor = true;
 function applyShownBuildings() {
   if (reality) reality.root.visible = showReal;
   if (anchor) anchor.root.visible = showAnchor;
