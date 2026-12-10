@@ -826,9 +826,10 @@ function stampTexture(text) {
 }
 
 function makeStamp(text, width, height) {
+  // Lambert so unlit corridor / 2-5 stay blank; hall light can reveal plates again.
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(width, height),
-    new THREE.MeshBasicMaterial({
+    new THREE.MeshLambertMaterial({
       map: stampTexture(text),
       transparent: true,
       depthWrite: false,
@@ -1296,13 +1297,26 @@ function applyExploreMode() {
 }
 
 function sceneHemiIntensity() {
-  if (isFloor2Explore()) return realMode ? 0.26 : 0.2;
+  // Explore: zero ambient so unlit corridor / 2-5 stay pitch black.
+  if (isFloor2Explore()) return 0;
   return realMode ? 1.55 : 1.15;
 }
 
 function sceneSunIntensity() {
-  if (isFloor2Explore()) return realMode ? 0.12 : 0.08;
+  if (isFloor2Explore()) return 0;
   return realMode ? 1.85 : 1.35;
+}
+
+const CORRIDOR_LIGHT_ON = 2.55;
+const CORRIDOR_LIGHT_DISTANCE = 13;
+
+function addExploreRoomFill(group, roomFills, xLayout, z, floorY) {
+  const light = new THREE.PointLight(0xd8e6f4, 1.25, 3.7, 2.25);
+  // Keep the fill deep in the room so the hall stays black when corridor lights are off.
+  light.position.set(mx(xLayout), floorY + 2.15, z);
+  light.castShadow = false;
+  group.add(light);
+  roomFills.push(light);
 }
 
 function createExploreRig(building) {
@@ -1310,28 +1324,32 @@ function createExploreRig(building) {
   const group = new THREE.Group();
   group.name = `${building.kind}-explore-lights`;
   const roomFills = [];
-  // Soft fill for every floor-2 room except 2-5 (stays dark).
+  // Soft fill for every floor-2 room except 2-5 (stays dark until hall light spills in).
   for (const room of ROOMS) {
     if (room.room === 5) continue;
-    const light = new THREE.PointLight(0xd8e6f4, 1.05, 7.5, 1.6);
-    light.position.set(
-      (mx(room.x0) + mx(room.x1)) / 2,
-      floorY + 2.35,
-      (room.z0 + room.z1) / 2,
-    );
-    light.castShadow = false;
-    group.add(light);
-    roomFills.push(light);
+    const z = room.side === 'south' ? room.z0 + 1.15 : room.z1 - 1.15;
+    if (room.room === 2) {
+      addExploreRoomFill(group, roomFills, 7.5, z, floorY);
+      addExploreRoomFill(group, roomFills, 12.5, z, floorY);
+      continue;
+    }
+    addExploreRoomFill(group, roomFills, (room.x0 + room.x1) / 2, z, floorY);
   }
   const corridor = [];
   for (const part of CORRIDORS) {
-    const light = new THREE.PointLight(0xfff2d0, 0, 8.5, 1.4);
+    const light = new THREE.PointLight(0xfff2d0, 0, CORRIDOR_LIGHT_DISTANCE, 1.35);
     light.position.set(
       (mx(part.x0) + mx(part.x1)) / 2,
       floorY + 2.55,
       (part.z0 + part.z1) / 2,
     );
-    light.castShadow = false;
+    // Shadows so walls block the hall light, while open doors/hatches let it spill in.
+    light.castShadow = true;
+    light.shadow.mapSize.set(512, 512);
+    light.shadow.bias = -0.012;
+    light.shadow.normalBias = 0.035;
+    light.shadow.camera.near = 0.12;
+    light.shadow.camera.far = CORRIDOR_LIGHT_DISTANCE;
     group.add(light);
     corridor.push(light);
   }
@@ -1388,20 +1406,36 @@ function paintCorridorBulb(on) {
   }
 }
 
+function syncExploreCeilingEmissive(explore = isFloor2Explore()) {
+  for (const building of buildings) {
+    const pack = building.packs?.[1];
+    if (!pack) continue;
+    const hallOn = explore && exploreLightState.corridorOn;
+    if (pack.ceiling?.emissiveIntensity != null) {
+      pack.ceiling.emissiveIntensity = explore ? 0 : 0.28;
+    }
+    if (pack.corridorCeiling?.emissiveIntensity != null) {
+      pack.corridorCeiling.emissiveIntensity = explore ? (hallOn ? 0.16 : 0) : 0.28;
+    }
+  }
+}
+
 function setCorridorLight(on, { silent = false } = {}) {
   exploreLightState.corridorOn = !!on;
   exploreLightState.corridorOnAt = on ? sealNowSeconds() : null;
   ensureExploreLightRigs();
   for (const building of buildings) {
     for (const light of building.exploreRig?.corridor || []) {
-      light.intensity = on ? 1.55 : 0;
+      light.intensity = on ? CORRIDOR_LIGHT_ON : 0;
+      light.distance = CORRIDOR_LIGHT_DISTANCE;
     }
   }
   paintCorridorBulb(on);
+  syncExploreCeilingEmissive(isFloor2Explore());
   if (!silent) {
     setStatus(on
-      ? '走廊灯已打开，十分钟后自动关闭'
-      : '走廊灯已关闭');
+      ? '走廊灯已打开，十分钟后自动关闭；灯光可从门洞照进房间'
+      : '走廊灯已关闭，走廊与 2-5 回到全黑');
   }
 }
 
@@ -1435,10 +1469,12 @@ function syncExploreLighting() {
     for (const light of rig.roomFills) light.visible = explore;
     for (const light of rig.corridor) {
       light.visible = explore;
-      light.intensity = explore && exploreLightState.corridorOn ? 1.55 : 0;
+      light.intensity = explore && exploreLightState.corridorOn ? CORRIDOR_LIGHT_ON : 0;
+      light.distance = CORRIDOR_LIGHT_DISTANCE;
     }
     if (rig.bulb) rig.bulb.visible = explore;
   }
+  syncExploreCeilingEmissive(explore);
   paintCorridorBulb(explore && exploreLightState.corridorOn);
   tickCorridorLight();
 }
