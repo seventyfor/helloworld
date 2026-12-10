@@ -230,38 +230,45 @@ function makeDoorStamp(text, width, height) {
   );
 }
 
-/** European arched stone frame around an arc door. */
+/**
+ * Zero-thickness arched frame flush with the ring (same radius as the door).
+ * Side jambs + lintel are flat arc strips — no radial depth.
+ */
 function addDoorArch({ root, cx, cz, radius, y0, doorCenter, material, markSolid }) {
   const half = doorHalfAngle(radius);
   const archH = DOOR_H + 0.35;
-  const frameR0 = radius - 0.02;
-  const frameR1 = radius + 0.04;
-  // Side posts
-  for (const side of [-1, 1]) {
-    const a = doorCenter + side * half;
-    const p = pointOn(cx, cz, radius, a);
-    const post = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, archH, 0.14),
-      material,
-    );
-    post.position.set(p.x, y0 + archH / 2, p.z);
-    post.rotation.y = -a + Math.PI / 2;
-    markSolid(post);
-    post.raycast = () => {};
-    root.add(post);
-  }
-  // Curved lintel band (CylinderGeometry θ covers the door gap).
-  const lintel = makeTube(
-    (frameR0 + frameR1) / 2,
-    y0 + DOOR_H,
-    y0 + archH,
-    material,
-    markSolid,
-    16,
-    toCylinderTheta(doorCenter + half) - 0.04,
-    half * 2 + 0.08,
-  );
-  root.add(lintel);
+  const jambW = 0.08; // visual width along the arc; thickness = 0
+  const jambA = (jambW / radius);
+  const doorA0 = doorCenter - half;
+  const doorA1 = doorCenter + half;
+  const mat = material.clone();
+  mat.side = THREE.DoubleSide;
+
+  const mkStrip = (a0, a1, ya, yb, segs = 6) => {
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    pushArcStrip(positions, uvs, indices, radius, a0, a1, ya, yb, segs);
+    // Arc strip is built about origin — shift onto the tower center.
+    for (let i = 0; i < positions.length; i += 3) {
+      positions[i] += cx;
+      positions[i + 2] += cz;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    markSolid(mesh);
+    mesh.raycast = () => {};
+    root.add(mesh);
+  };
+
+  // Jambs sit just outside the leaf edges; lintel caps the arch above the opening.
+  mkStrip(doorA0 - jambA, doorA0, y0, y0 + archH, 3);
+  mkStrip(doorA1, doorA1 + jambA, y0, y0 + archH, 3);
+  mkStrip(doorA0 - jambA, doorA1 + jambA, y0 + DOOR_H, y0 + archH, 10);
 }
 
 /** Append a cylindrical surface strip (about origin) into mesh buffers. */
@@ -386,24 +393,28 @@ function makeRingDoor({
   stampOut.raycast = () => {};
   pivot.add(stampOut);
 
-  // Feed-window frame flush with the cutout edges (same local space as the leaf).
+  // Feed-window frame: zero-thickness strips on the door surface (no box depth).
   if (withFeed) {
     const frameMat = new THREE.MeshBasicMaterial({
       color: 0x2a1c12,
       side: THREE.DoubleSide,
     });
+    const faceOut = radial.clone();
     const mkEdge = (ax, ay, az, bx, by, bz) => {
       const a = toLocal(ax, ay, az);
       const b = toLocal(bx, by, bz);
-      const dir = new THREE.Vector3().subVectors(b, a);
-      const len = dir.length() || 1;
-      dir.multiplyScalar(1 / len);
-      const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.018, 0.018, len),
-        frameMat,
-      );
-      bar.position.copy(a).add(b).multiplyScalar(0.5);
-      bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      const mid = a.clone().add(b).multiplyScalar(0.5);
+      const edge = new THREE.Vector3().subVectors(b, a);
+      const len = edge.length() || 1;
+      edge.multiplyScalar(1 / len);
+      // PlaneGeometry lies in XY facing +Z; map X→across strip, Y→along edge, Z→outward.
+      let across = new THREE.Vector3().crossVectors(faceOut, edge);
+      if (across.lengthSq() < 1e-8) across = new THREE.Vector3(1, 0, 0);
+      across.normalize();
+      const face = new THREE.Vector3().crossVectors(edge, across).normalize();
+      const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.022, len), frameMat);
+      bar.position.copy(mid);
+      bar.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, edge, face));
       markSolid(bar);
       bar.raycast = () => {};
       pivot.add(bar);
