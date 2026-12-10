@@ -8546,10 +8546,10 @@ function walkTowerFacingForward(distance, hatchOpen) {
     setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
   }
   if (step.landed) {
-    // Arrive on the platform where the stair ends — no flash to center.
+    // Arrive on the platform where the stair ends — keep current facing (no flip).
     const floorNo = towerFloorNoAt(step.y);
     walker._wasOnLanding = true;
-    applyTowerCorridorFacing(true);
+    applyTowerCorridorFacing(facingUp);
     if (walker.landingFloorAnnounced !== floorNo) {
       walker.landingFloorAnnounced = floorNo;
       showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
@@ -8593,10 +8593,10 @@ function updateTowerStairMode() {
   walker._platformDoorExit = false;
 
   if (state.onLanding) {
-    // Enter platform from stairs/door: keep position (no flash to center).
+    // Enter platform from stairs: keep position and facing (Space-chosen / travel dir).
     if (!walker._wasOnLanding) {
       const floorNo = towerFloorNoAt(walker.pos.y);
-      applyTowerCorridorFacing(true);
+      applyTowerCorridorFacing(towerCorridorAscending());
       if (walker.landingFloorAnnounced !== floorNo) {
         walker.landingFloorAnnounced = floorNo;
         showHeadWarning(`已到${floorNo}层`, { kind: 'info', ms: 2200 });
