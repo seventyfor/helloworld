@@ -9,13 +9,16 @@ import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSp
 import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
-  TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
+  TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R,   OUTER_RING_R,
   approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck,
   landingCenterPoint, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
   radiusOf, roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint,
   stepAlongStair, stepOnLanding, towerAnnulusRadii, towerFloorNoAt, towerStairState,
   towerSupportY, yawFromStep,
 } from './tower.js';
+import {
+  listTowerSealPads, nextTowerSealDir, towerSealDirAngle, towerSealPadPose,
+} from './towerSeal.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
@@ -2360,8 +2363,19 @@ buildDoorsAndLabels(true);
 reality = active;
 
 let towerComplex = null;
+let towerRealityMount = null;
+let towerAnchorComplex = null;
+let towerAnchorMount = null;
 const towerLabels = [];
 const towerDoors = [];
+/** Inner-ring floor seals (tower view). */
+const towerSeal = {
+  pads: [],
+  focus: null,
+  greenId: null,
+  redId: null,
+};
+
 function buildTowerComplex() {
   const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
   const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
@@ -2461,7 +2475,13 @@ function buildTowerComplex() {
     markWire,
     markSolid,
   });
-  scene.add(towerComplex.root);
+  if (!towerRealityMount) {
+    towerRealityMount = new THREE.Group();
+    towerRealityMount.name = 'tower-reality-mount';
+    scene.add(towerRealityMount);
+  }
+  while (towerRealityMount.children.length) towerRealityMount.remove(towerRealityMount.children[0]);
+  towerRealityMount.add(towerComplex.root);
   towerDoors.length = 0;
   for (const door of towerComplex.doors || []) {
     towerDoors.push(door);
@@ -2484,13 +2504,316 @@ function buildTowerComplex() {
     towerComplex.root.add(obj);
     towerLabels.push(obj);
   }
+  buildTowerSealPads(towerComplex, { reality: true });
   syncTowerVisual();
 }
 
 function syncTowerVisual() {
-  if (!towerComplex) return;
-  applyVisualVisibility(towerComplex.root, true, realMode);
+  if (towerComplex) applyVisualVisibility(towerComplex.root, true, realMode);
+  if (towerAnchorComplex) applyVisualVisibility(towerAnchorComplex.root, true, realMode);
   for (const obj of towerLabels) obj.visible = !realMode;
+  syncTowerSealPadVisibility();
+}
+
+/** Tiny floor arrow (no ring) for inner-ring seal pads. */
+function makeTowerSealArrowMesh() {
+  const arrowShape = new THREE.Shape();
+  // Tip +Y; laid flat with rotX=-π/2 so tip starts along −Z.
+  arrowShape.moveTo(0, 0.16);
+  arrowShape.lineTo(0.055, 0.04);
+  arrowShape.lineTo(0.022, 0.04);
+  arrowShape.lineTo(0.022, -0.08);
+  arrowShape.lineTo(-0.022, -0.08);
+  arrowShape.lineTo(-0.022, 0.04);
+  arrowShape.lineTo(-0.055, 0.04);
+  arrowShape.closePath();
+  const mat = new THREE.MeshBasicMaterial({
+    color: SEAL_COLOR.gray,
+    side: THREE.DoubleSide,
+    depthWrite: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const mesh = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.012;
+  mesh.renderOrder = 4;
+  return { mesh, mat };
+}
+
+function applyTowerPadDir(pad) {
+  if (!pad?.group) return;
+  // After rotX=-π/2, tip is −Z; rotation.y = π/2 − planAngle aims tip at plan dir.
+  pad.group.rotation.y = Math.PI / 2 - towerSealDirAngle(pad.dir);
+}
+
+function paintTowerPad(pad, name) {
+  if (!pad) return;
+  pad.seal = name || 'gray';
+  const color = SEAL_COLOR[pad.seal] || SEAL_COLOR.gray;
+  if (pad.arrowMat) pad.arrowMat.color.set(color);
+}
+
+function findTowerPad(id, complex = towerComplex) {
+  const list = complex === towerAnchorComplex ? towerSeal.anchorPads : towerSeal.pads;
+  return (list || []).find((p) => p.id === id) || null;
+}
+
+function clearTowerPadPicks(pads) {
+  const drop = new Set();
+  for (const pad of pads || []) {
+    if (pad.dirPick) drop.add(pad.dirPick);
+    if (pad.sealPick) drop.add(pad.sealPick);
+  }
+  for (let i = pickList.length - 1; i >= 0; i -= 1) {
+    if (drop.has(pickList[i])) pickList.splice(i, 1);
+  }
+}
+
+function buildTowerSealPads(complex, { reality = false } = {}) {
+  if (!complex?.root) return [];
+  const pads = [];
+  const pickMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    colorWrite: false,
+  });
+  for (const spec of listTowerSealPads()) {
+    const group = new THREE.Group();
+    group.position.set(spec.x, spec.y, spec.z);
+    group.name = spec.id;
+    const { mesh, mat } = makeTowerSealArrowMesh();
+    group.add(mesh);
+    // Invisible picks: small for direction tap, slightly larger for seal menu.
+    const dirPick = new THREE.Mesh(new THREE.CircleGeometry(0.1, 16), pickMat.clone());
+    dirPick.rotation.x = -Math.PI / 2;
+    dirPick.position.y = 0.02;
+    dirPick.userData = { type: 'tower-seal-dir', padId: spec.id, reality: !!reality };
+    markVisual(dirPick);
+    group.add(dirPick);
+    pickList.push(dirPick);
+    const sealPick = new THREE.Mesh(new THREE.CircleGeometry(0.16, 16), pickMat.clone());
+    sealPick.rotation.x = -Math.PI / 2;
+    sealPick.position.y = 0.018;
+    sealPick.userData = { type: 'tower-seal', padId: spec.id, reality: !!reality };
+    markVisual(sealPick);
+    group.add(sealPick);
+    pickList.push(sealPick);
+    const pad = {
+      id: spec.id,
+      floor: spec.floor,
+      slot: spec.slot,
+      dir: spec.dir,
+      x: spec.x,
+      y: spec.y,
+      z: spec.z,
+      seal: 'gray',
+      group,
+      arrowMat: mat,
+      dirPick,
+      sealPick,
+      reality: !!reality,
+    };
+    applyTowerPadDir(pad);
+    paintTowerPad(pad, 'gray');
+    complex.root.add(group);
+    pads.push(pad);
+  }
+  if (reality) {
+    clearTowerPadPicks(towerSeal.pads);
+    towerSeal.pads = pads;
+    towerSeal.focus = null;
+    // Restore active brands after rebuild.
+    if (towerSeal.greenId) {
+      const g = pads.find((p) => p.id === towerSeal.greenId);
+      if (g) paintTowerPad(g, 'green');
+      else towerSeal.greenId = null;
+    }
+    if (towerSeal.redId) {
+      const r = pads.find((p) => p.id === towerSeal.redId);
+      if (r) paintTowerPad(r, 'red');
+      else towerSeal.redId = null;
+    }
+  } else {
+    clearTowerPadPicks(towerSeal.anchorPads);
+    towerSeal.anchorPads = pads;
+  }
+  syncTowerSealPadVisibility();
+  return pads;
+}
+
+function syncTowerSealPadVisibility() {
+  const show = isTowerCastActive();
+  for (const pad of towerSeal.pads || []) {
+    if (pad.group) pad.group.visible = show;
+  }
+  for (const pad of towerSeal.anchorPads || []) {
+    if (pad.group) pad.group.visible = show && showAnchor;
+  }
+}
+
+function cycleTowerPadDir(pad) {
+  if (!pad || !pad.reality) return;
+  pad.dir = nextTowerSealDir(pad.dir);
+  applyTowerPadDir(pad);
+  setStatus(`高塔印记朝向：${({
+    north: '北', east: '东', south: '南', west: '西',
+  })[pad.dir]}`);
+}
+
+function clearTowerPadBrand(kind) {
+  const id = kind === 'green' ? towerSeal.greenId : towerSeal.redId;
+  if (!id) return;
+  const pad = findTowerPad(id);
+  if (pad) paintTowerPad(pad, 'gray');
+  if (kind === 'green') towerSeal.greenId = null;
+  else towerSeal.redId = null;
+  // Mirror on anchor copy if present.
+  const ap = findTowerPad(id, towerAnchorComplex);
+  if (ap) paintTowerPad(ap, 'gray');
+}
+
+function brandTowerPad(pad, color) {
+  if (!pad?.reality) return false;
+  if (color === 'green') {
+    if (towerSeal.greenId && towerSeal.greenId !== pad.id) clearTowerPadBrand('green');
+    // Also clear door green — only one anchor mark exists.
+    const door = alignDoor(reality);
+    if (door && door.seal === 'green') paintArrow(door, 'gray');
+    paintTowerPad(pad, 'green');
+    towerSeal.greenId = pad.id;
+    const ap = findTowerPad(pad.id, towerAnchorComplex);
+    if (ap) {
+      ap.dir = pad.dir;
+      applyTowerPadDir(ap);
+      paintTowerPad(ap, 'green');
+    }
+    return true;
+  }
+  if (color === 'red') {
+    if (towerSeal.redId && towerSeal.redId !== pad.id) clearTowerPadBrand('red');
+    const door = alignDoor(reality);
+    if (door && door.seal === 'red') paintArrow(door, 'gray');
+    paintTowerPad(pad, 'red');
+    towerSeal.redId = pad.id;
+    return true;
+  }
+  if (color === 'gray') {
+    if (towerSeal.greenId === pad.id) clearTowerPadBrand('green');
+    if (towerSeal.redId === pad.id) clearTowerPadBrand('red');
+    paintTowerPad(pad, 'gray');
+    return true;
+  }
+  return false;
+}
+
+function towerPadWorldBasis(mount, pad) {
+  mount.updateWorldMatrix(true, true);
+  const local = new THREE.Vector3(pad.x, pad.y, pad.z);
+  const pos = local.clone().applyMatrix4(mount.matrixWorld);
+  const plan = towerSealDirAngle(pad.dir);
+  // Tip direction in tower-local XZ, then through mount.
+  const tipLocal = new THREE.Vector3(Math.cos(plan), 0, Math.sin(plan));
+  const dir = tipLocal.clone().transformDirection(mount.matrixWorld).normalize();
+  const normal = new THREE.Vector3(0, 1, 0).transformDirection(mount.matrixWorld).normalize();
+  return { pos, dir, normal };
+}
+
+/** Align reality tower so its red pad coincides with the anchor tower's green pad. */
+function alignTowerBySeals() {
+  if (!towerRealityMount || !towerAnchorMount) return false;
+  const green = findTowerPad(towerSeal.greenId, towerAnchorComplex);
+  const red = findTowerPad(towerSeal.redId, towerComplex);
+  if (!green || !red) return false;
+  // Express red pad in reality-mount local space (pads baked in absolute coords = mount-local when mount at origin).
+  const redLocalPos = new THREE.Vector3(red.x, red.y, red.z);
+  const redPlan = towerSealDirAngle(red.dir);
+  const redLocalDir = new THREE.Vector3(Math.cos(redPlan), 0, Math.sin(redPlan));
+  const redLocalN = new THREE.Vector3(0, 1, 0);
+  const world = towerPadWorldBasis(towerAnchorMount, green);
+  const next = basisFrom(world.pos, world.dir, world.normal)
+    .multiply(basisFrom(redLocalPos, redLocalDir, redLocalN).invert());
+  next.decompose(towerRealityMount.position, towerRealityMount.quaternion, towerRealityMount.scale);
+  towerRealityMount.scale.set(1, 1, 1);
+  towerRealityMount.updateMatrixWorld(true);
+  return true;
+}
+
+function removeTowerAnchor() {
+  if (!towerAnchorMount && !towerAnchorComplex) return;
+  clearTowerPadPicks(towerSeal.anchorPads);
+  towerSeal.anchorPads = [];
+  if (towerAnchorMount) {
+    scene.remove(towerAnchorMount);
+    towerAnchorMount = null;
+  }
+  towerAnchorComplex = null;
+  if (towerRealityMount) {
+    towerRealityMount.position.set(0, 0, 0);
+    towerRealityMount.quaternion.identity();
+    towerRealityMount.scale.set(1, 1, 1);
+    towerRealityMount.updateMatrixWorld(true);
+  }
+}
+
+function makeTowerAnchor() {
+  removeTowerAnchor();
+  if (!towerComplex) return null;
+  // Rebuild a full tower+well copy for the seal anchor world.
+  const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
+  const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0xf0e6d6, roughness: 0.9, metalness: 0.04, side: THREE.DoubleSide,
+  });
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: 0xe8dfd0, roughness: 0.92, metalness: 0.03, side: THREE.DoubleSide,
+  });
+  const wellMat = new THREE.MeshStandardMaterial({
+    color: 0x4a453c, roughness: 0.97, metalness: 0.02, side: THREE.DoubleSide,
+  });
+  const ringMat = wallMat.clone();
+  const stairMat = floorMat.clone();
+  const doorMat = new THREE.MeshStandardMaterial({
+    color: 0xc4a06a, roughness: 0.78, metalness: 0.08, side: THREE.DoubleSide,
+  });
+  const trimMat = wallMat.clone();
+  towerAnchorComplex = createTowerComplex({
+    solidLineMat,
+    dashLineMat,
+    wallMat,
+    floorMat,
+    wellMat,
+    ringMat,
+    stairMat,
+    doorMat,
+    trimMat,
+    markWire,
+    markSolid,
+  });
+  // Match door open states from reality tower.
+  for (const src of towerDoors) {
+    const dst = (towerAnchorComplex.doors || []).find(
+      (d) => d.floor === src.floor && d.ring === src.ring && !!d.isHatch === !!src.isHatch,
+    );
+    if (dst) setTowerDoorOpen(dst, !!src.open);
+  }
+  buildTowerSealPads(towerAnchorComplex, { reality: false });
+  // Copy brand colors / dirs onto anchor pads.
+  for (const src of towerSeal.pads) {
+    const dst = findTowerPad(src.id, towerAnchorComplex);
+    if (!dst) continue;
+    dst.dir = src.dir;
+    applyTowerPadDir(dst);
+    paintTowerPad(dst, src.seal);
+  }
+  towerAnchorMount = new THREE.Group();
+  towerAnchorMount.name = 'tower-anchor-mount';
+  towerAnchorMount.add(towerAnchorComplex.root);
+  scene.add(towerAnchorMount);
+  syncTowerVisual();
+  return towerAnchorComplex;
 }
 
 buildTowerComplex();
@@ -2571,15 +2894,18 @@ function setView(name) {
     if (!isTowerDoll(currentDoll)) currentDoll = 'tower1';
     applyWalkerOutfit();
     refreshCharMenu();
-    setStatus('高塔视角：平视将使用 1号–9号人偶，不能切换三层楼里的人偶');
+    syncTowerSealPadVisibility();
+    setStatus('高塔视角：平视将使用 1号–9号人偶；内圈地面灰箭头可烙印（绿锚定/红回归）');
   } else if (next !== 'tower' && wasTower) {
     if (isTowerDoll(currentDoll) && !walker) {
       currentDoll = 'bolchi';
       applyWalkerOutfit();
     }
     refreshCharMenu();
+    syncTowerSealPadVisibility();
   } else {
     refreshCharMenu();
+    syncTowerSealPadVisibility();
   }
 }
 
@@ -2984,6 +3310,33 @@ function activatePick(result) {
       }
       setArrowEast(door, !door.arrowEast);
       setStatus(`${buildingName(door.building)}箭头已${door.arrowEast ? '朝东（开）' : '向上（锁）'}`);
+      return;
+    }
+    if (type === 'tower-seal-dir' || type === 'tower-seal') {
+      if (!isTowerCastActive()) {
+        setStatus('地面印记仅在高塔视角下可用');
+        return;
+      }
+      if (!chosen.object.userData.reality) {
+        setStatus('锚定高塔上的印记只能观看');
+        return;
+      }
+      const pad = findTowerPad(chosen.object.userData.padId);
+      if (!pad) return;
+      towerSeal.focus = pad;
+      if (type === 'tower-seal-dir') {
+        cycleTowerPadDir(pad);
+        return;
+      }
+      if (!seal.carried) {
+        setSealNotice('请先把印章放入背包，再烙印地面印记', true);
+        cycleTowerPadDir(pad);
+        return;
+      }
+      openSealChoices();
+      setSealNotice(`已选中 ${pad.floor} 层${({
+        center: '中心', north: '北侧', east: '东侧', south: '南侧', west: '西侧',
+      })[pad.slot]}印记位。绿=锚定，红=回归，灰=擦除`, false);
       return;
     }
     if (type === 'tower-door') {
@@ -3462,6 +3815,21 @@ function captureSealSnapshot() {
       seal: door.seal || 'gray',
       hatchOpen: !!door.hatchOpen,
     })),
+    towerDoors: towerDoors.map((door) => ({
+      floor: door.floor,
+      ring: door.ring || (door.isHatch ? 'roof' : ''),
+      isHatch: !!door.isHatch,
+      open: !!door.open,
+    })),
+    towerPads: (towerSeal.pads || []).map((pad) => ({
+      id: pad.id,
+      floor: pad.floor,
+      slot: pad.slot,
+      dir: pad.dir,
+      seal: pad.seal || 'gray',
+    })),
+    towerGreenId: towerSeal.greenId,
+    towerRedId: towerSeal.redId,
     shell: shellPose(),
     barriers: barrierPoses(),
     pods: podPoses(),
@@ -4155,11 +4523,26 @@ function stampAnchorMark() {
     setSealNotice(`先到 ${sealHomeRoom()} 拾取印章`, true);
     return;
   }
-  if (seal.branded) {
-    setSealNotice('同一时间只能有一个锚定印记', true);
+  if (seal.returnMarked) {
+    setSealNotice('已有回归印记时请先处理回归，不能改烙锚定', true);
     return;
   }
-  paintArrow(alignDoor(reality), 'green');
+  if (seal.phase || seal.live) {
+    setSealNotice('锚定世界还在时不能改烙新的锚定印记', true);
+    return;
+  }
+  const towerPad = isTowerCastActive() ? towerSeal.focus : null;
+  // New same-type brand replaces the old one.
+  if (seal.branded) {
+    paintArrow(alignDoor(reality), 'gray');
+    clearTowerPadBrand('green');
+  }
+  if (towerPad) {
+    brandTowerPad(towerPad, 'green');
+  } else {
+    clearTowerPadBrand('green');
+    paintArrow(alignDoor(reality), 'green');
+  }
   seal.branded = true;
   seal.brandAt = sealNowSeconds();
   seal.snapshot = captureSealSnapshot();
@@ -4169,12 +4552,14 @@ function stampAnchorMark() {
   seal.nextEvents = [];
   seal.lastSample = {
     when: seal.brandAt,
-    x: walker.pos.x,
-    y: walker.pos.y,
-    z: walker.pos.z,
-    yaw: walker.yaw,
+    x: walker?.pos.x ?? 0,
+    y: walker?.pos.y ?? 0,
+    z: walker?.pos.z ?? 0,
+    yaw: walker?.yaw ?? 0,
   };
-  setSealNotice('已烙下绿色锚定印记。当前建筑和人偶已记为起点，还没有生成锚定建筑', false);
+  setSealNotice(towerPad
+    ? `已在高塔 ${towerPad.floor} 层烙下绿色锚定印记（旧锚定已失效）`
+    : '已烙下绿色锚定印记。当前建筑和人偶已记为起点，还没有生成锚定建筑', false);
 }
 
 function eraseAnchorMark() {
@@ -4207,10 +4592,13 @@ function eraseAnchorMark() {
   if (anchor && (anchorSource === 'seal' || hadLive)) {
     removeAnchor();
   }
+  removeTowerAnchor();
   showReal = true;
   showAnchor = false;
   applyShownBuildings();
   paintArrow(alignDoor(reality), 'gray');
+  clearTowerPadBrand('green');
+  clearTowerPadBrand('red');
   seal.branded = false;
   seal.brandAt = 0;
   seal.snapshot = null;
@@ -4239,21 +4627,35 @@ function stampReturnMark() {
     setSealNotice('要先有一个锚定印记，才能烙回归印记', true);
     return;
   }
-  if (seal.returnMarked) {
-    setSealNotice('同一时间只能有一个回归印记', true);
+  if (seal.phase || seal.live) {
+    setSealNotice('锚定世界还在时不能改烙回归印记', true);
     return;
   }
   const bound = seal.nextBrandAt
     ? { snapshot: seal.nextSnapshot, brandAt: seal.nextBrandAt, events: seal.nextEvents }
     : { snapshot: seal.snapshot, brandAt: seal.brandAt, events: seal.events };
   seal.returnBind = bound;
-  const door = alignDoor(reality);
-  paintArrow(door, 'red');
-  if (door) recordSeal({ type: 'seal', id: door.id, seal: 'red' });
+  const towerPad = isTowerCastActive() ? towerSeal.focus : null;
+  // Replacing an existing return mark.
+  if (seal.returnMarked) {
+    const door = alignDoor(reality);
+    if (door?.seal === 'red') paintArrow(door, 'gray');
+    clearTowerPadBrand('red');
+  }
+  if (towerPad) {
+    brandTowerPad(towerPad, 'red');
+  } else {
+    clearTowerPadBrand('red');
+    const door = alignDoor(reality);
+    paintArrow(door, 'red');
+    if (door) recordSeal({ type: 'seal', id: door.id, seal: 'red' });
+  }
   seal.returnMarked = true;
-  const note = seal.nextBrandAt
-    ? '已烙回归印记。它只绑定上一次触发时记下的新世界，和眼前这个锚定世界无关'
-    : '已烙下红色回归印记。它只绑定当前这个锚定印记记下的世界';
+  const note = towerPad
+    ? `已在高塔 ${towerPad.floor} 层烙下红色回归印记（旧回归已失效）`
+    : (seal.nextBrandAt
+      ? '已烙回归印记。它只绑定上一次触发时记下的新世界，和眼前这个锚定世界无关'
+      : '已烙下红色回归印记。它只绑定当前这个锚定印记记下的世界');
   setSealNotice(note, false);
 }
 
@@ -4347,19 +4749,36 @@ function triggerReturnMark() {
   };
   seal.triggerAt = now;
   makeAnchor('seal');
+  // Tower seals: duplicate tower+well and align so anchor-green coincides with reality-red.
+  const usedTowerSeals = !!(towerSeal.greenId && towerSeal.redId);
+  if (usedTowerSeals) {
+    makeTowerAnchor();
+    alignTowerBySeals();
+  }
   seal.phase = 'prep-in';
   seal.returnMarked = false;
   seal.returnBind = null;
   seal.branded = true;
-  const door = alignDoor(reality);
-  paintArrow(door, 'green');
-  if (door) {
-    seal.live.events.push({
-      t: now - seal.live.brandAt,
-      type: 'seal',
-      id: door.id,
-      seal: 'green',
-    });
+  if (towerSeal.redId) {
+    // Triggered return pad becomes the new green anchor mark.
+    const redPad = findTowerPad(towerSeal.redId);
+    clearTowerPadBrand('red');
+    if (redPad) {
+      brandTowerPad(redPad, 'green');
+      const door = alignDoor(reality);
+      if (door && door.seal === 'red') paintArrow(door, 'gray');
+    }
+  } else {
+    const door = alignDoor(reality);
+    paintArrow(door, 'green');
+    if (door) {
+      seal.live.events.push({
+        t: now - seal.live.brandAt,
+        type: 'seal',
+        id: door.id,
+        seal: 'green',
+      });
+    }
   }
   seal.nextSnapshot = captureSealSnapshot();
   seal.nextBrandAt = now;
@@ -4373,7 +4792,9 @@ function triggerReturnMark() {
   refreshEnterButton();
   refreshStateButtons();
   updateSealHud();
-  setStatus('回归印记已触发，并变成新的锚定印记。眼前的锚定世界仍属于旧印记，触发这一刻另记为下一个回归印记的起点');
+  setStatus(usedTowerSeals
+    ? '回归印记已触发：高塔已按锚定绿印与现实红印重合对齐，并变成新的锚定印记'
+    : '回归印记已触发，并变成新的锚定印记。眼前的锚定世界仍属于旧印记，触发这一刻另记为下一个回归印记的起点');
 }
 
 function advanceSealPhase() {
@@ -7554,10 +7975,11 @@ function updateSealHud() {
   const eraseAnchorBtn = document.getElementById('eraseAnchor');
   const stampReturnBtn = document.getElementById('stampReturn');
   const triggerBtn = document.getElementById('triggerReturn');
-  if (stampAnchorBtn) stampAnchorBtn.disabled = !!seal.branded;
-  if (eraseAnchorBtn) eraseAnchorBtn.disabled = !seal.branded || !!seal.returnMarked;
-  if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded || !!seal.returnMarked;
-  if (triggerBtn) triggerBtn.disabled = !seal.returnMarked;
+  // Allow re-brand (replaces old); block only while a live seal world is running.
+  if (stampAnchorBtn) stampAnchorBtn.disabled = !!(seal.phase || seal.live || seal.returnMarked);
+  if (eraseAnchorBtn) eraseAnchorBtn.disabled = !seal.branded || !!seal.returnMarked || !!(seal.phase || seal.live);
+  if (stampReturnBtn) stampReturnBtn.disabled = !seal.branded || !!(seal.phase || seal.live);
+  if (triggerBtn) triggerBtn.disabled = !seal.returnMarked || !!(seal.phase || seal.live);
   const hint = document.getElementById('sealHint');
   if (hint) {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
@@ -8284,6 +8706,9 @@ let showAnchor = true;
 function applyShownBuildings() {
   if (reality) reality.root.visible = showReal;
   if (anchor) anchor.root.visible = showAnchor;
+  if (towerRealityMount) towerRealityMount.visible = showReal;
+  if (towerAnchorMount) towerAnchorMount.visible = showAnchor;
+  syncTowerSealPadVisibility();
   const realBtn = document.getElementById('showReal');
   const hideAnchorBtn = document.getElementById('hideAnchor');
   if (realBtn) {
@@ -8983,6 +9408,16 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     else if (type === 'seal') setStatus(seal.carried ? '印章已在背包中，可直接烙印' : `${sealHomeRoom()} 的印章，点击放入背包`);
     else if (type === 'arrow') setStatus(`${buildingName(door.building)}箭头：点击切换向上（锁）/ 朝东（开）`);
     else if (type === 'wheel') setStatus(seal.carried ? '箭头区域：点击后选择要烙的印记' : '箭头区域：先把印章放入背包，再点这里');
+    else if (type === 'tower-seal' || type === 'tower-seal-dir') {
+      const pad = findTowerPad(chosen.object.userData.padId);
+      const slotName = ({
+        center: '中心', north: '北', east: '东', south: '南', west: '西',
+      })[pad?.slot] || '';
+      const colorName = ({ gray: '灰', green: '绿锚定', red: '红回归' })[pad?.seal] || '灰';
+      setStatus(seal.carried
+        ? `高塔 ${pad?.floor || '?'} 层${slotName}印记（${colorName}）：点击烙印；点箭头可改朝向`
+        : `高塔 ${pad?.floor || '?'} 层${slotName}印记（${colorName}）：点箭头改朝向；背包带印章后可烙印`);
+    }
     else if (type === 'tower-door') {
       if (door.isHatch) {
         setStatus(door.open
