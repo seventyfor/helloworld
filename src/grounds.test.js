@@ -25,9 +25,12 @@ test('west gate spawn sits just outside on the dirt side', () => {
   assert.equal(pointOnOutdoorGround(spot.x, spot.z), true);
 });
 
-test('clamp keeps walkers out of the well disk', () => {
+test('clamp keeps yard bounds but leaves the well open', () => {
   const mid = clampToOutdoor(55, 7.5, 0.2);
-  assert.ok(Math.hypot(mid.x - 55, mid.z - 7.5) >= 15);
+  assert.equal(mid.x, 55);
+  assert.equal(mid.z, 7.5);
+  const west = clampToOutdoor(200, 7.5, 0.2);
+  assert.ok(west.x < 200);
 });
 
 test('36-digit west gate code is nine outer-door codes joined', () => {

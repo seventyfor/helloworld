@@ -11,20 +11,28 @@ export const DOLLS = [
   { id: 'fina', name: 'Fina', room: '2-7', hair: 0x6b4423, coat: 0x141414, shirt: 0xf4f4f4, pants: 0x141414, hairLong: false },
 ];
 
-/** Outdoor exploration cast — only available in 外部探索 mode. */
+/**
+ * Outdoor exploration cast — same body/uniform rules as tower 1–9
+ * (striped black/white, tower scale, arm number tag style).
+ * Only available in 外部探索 mode.
+ */
 export const OUTDOOR_DOLLS = [
   {
     id: 'jailer',
     name: '新狱卒',
     room: '楼外',
-    hair: 0x1c1410,
-    coat: 0x2c3a2e,
-    shirt: 0xd8d2c4,
-    pants: 0x1a1a1a,
+    towerFloor: 6,
+    hair: 0x1a1a1a,
+    coat: 0xf5f5f5,
+    shirt: 0x111111,
+    pants: 0xf5f5f5,
     hairLong: false,
-    cast: 'outdoor',
-    bodyJin: 145,
-    bodyKg: 72.5,
+    female: false,
+    striped: true,
+    bodyJin: 150,
+    bodyKg: 75,
+    cast: 'tower',
+    outdoor: true,
   },
 ];
 
@@ -102,11 +110,13 @@ export function dollById(id) {
 }
 
 export function isTowerDoll(id) {
-  return TOWER_DOLLS.some((doll) => doll.id === id);
+  // Jailer shares tower-doll body/controls; still filtered out of the 1–9 menu.
+  return TOWER_DOLLS.some((doll) => doll.id === id) || id === 'jailer';
 }
 
 export function isOutdoorDoll(id) {
-  return OUTDOOR_DOLLS.some((doll) => doll.id === id);
+  return OUTDOOR_DOLLS.some((doll) => doll.id === id)
+    || dollById(id)?.outdoor === true;
 }
 
 export function dollsForCast(towerMode, outdoorMode = false) {

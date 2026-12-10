@@ -54,11 +54,12 @@ import {
 } from './rules.js';
 import {
   createOutdoorEnvironment, clampToOutdoor, outdoorWestGateSpawn,
+  pointInWell, slideInWell, WELL_WEST_X,
 } from './grounds.js';
 import {
   TOWER_WEST_GATE_CODE, climbRopeLadder, codesMatch, createDrawbridge, createRopeLadder,
-  drawbridgeStandNearGate, drawbridgeStandNearRim, nearRopeLadder, outerDoorCodeForFloor,
-  pointOnDrawbridge,
+  drawbridgeStandNearGate, drawbridgeWalkBounds, nearRopeLadder, outerDoorCodeForFloor,
+  pointAtDrawbridgeExit, pointOnDrawbridge, ropeLadderPath,
 } from './outdoors.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
@@ -3694,7 +3695,7 @@ function activatePick(result) {
       return;
     }
     if (type === 'rope-ladder') {
-      setStatus('绳梯：靠近后按 W/↑ 上、S/↓ 下，可下到井底或回到地面');
+      setStatus('绳梯：靠近后按 P 抓住，再用 W/↑、S/↓ 上下，到顶/底再按 P 离开');
       return;
     }
     if (type === 'tower-door') {
@@ -8789,6 +8790,44 @@ function nearTowerOuterDoorInside() {
 }
 
 /**
+ * P near the east-rim rope ladder: mount / dismount.
+ * While mounted, W/↑ climbs up and S/↓ climbs down.
+ */
+function tryRopeLadderPass() {
+  if (!walker || !(isOutdoorExploreActive() || isOutdoorDoll(currentDoll))) return false;
+  if (!nearRopeLadder(walker.pos.x, walker.pos.z, walker.pos.y)) return false;
+  const path = ropeLadderPath();
+  if (walker.ladderLock) {
+    const atTop = walker.pos.y >= path.yTop - 0.12;
+    const atBottom = walker.pos.y <= path.yBottom + 0.12;
+    if (!atTop && !atBottom) {
+      setStatus('请先爬到绳梯顶端或底端，再按 P 离开');
+      return true;
+    }
+    walker.ladderLock = false;
+    if (atTop) {
+      // Step onto east rim ground, slightly outside the shaft.
+      walker.pos.set(path.x - 0.85, 0, path.z);
+      walker.yaw = Math.PI / 2;
+      setStatus('已离开绳梯，站在深井东侧地面');
+    } else {
+      walker.pos.set(path.x, path.yBottom, path.z);
+      setStatus('已离开绳梯，可在井底自由活动');
+    }
+    syncWalkerCamera();
+    return true;
+  }
+  clearTowerStairLock();
+  walker.ladderLock = true;
+  walker.pos.x = path.x;
+  walker.pos.z = path.z;
+  walker.pos.y = Math.max(path.yBottom, Math.min(path.yTop, walker.pos.y));
+  setStatus('已抓住绳梯：W/↑ 上、S/↓ 下；到顶或底再按 P 离开');
+  syncWalkerCamera();
+  return true;
+}
+
+/**
  * P near the roof hatch: open → terrace, or close → back under the hatch.
  * Stair camera is locked so the overhead leaf is hard to click; keyboard is the primary path.
  */
@@ -8995,11 +9034,11 @@ function transferAlignSealPaint(prevExplore, nextExplore) {
 
 function switchDoll(id) {
   const look = dollById(id);
-  if (outdoorExplore && look.cast !== 'outdoor') {
+  if (outdoorExplore && !isOutdoorDoll(look.id)) {
     setStatus('外部探索模式下只能使用「新狱卒」');
     return;
   }
-  if (!outdoorExplore && look.cast === 'outdoor') {
+  if (!outdoorExplore && isOutdoorDoll(look.id)) {
     setStatus('请先打开「外部探索」，再使用新狱卒');
     return;
   }
@@ -9608,6 +9647,7 @@ function towerHatchOpen() {
 function clearTowerStairLock() {
   if (!walker) return;
   walker.stairLock = false;
+  walker.ladderLock = false;
   walker.stairMode = null;
   walker.landingFloorAnnounced = null;
   walker._wasOnLanding = false;
@@ -9928,15 +9968,17 @@ function stepWalker(dt) {
   if (inPod) lockWalkerInPod();
   const immobile = playerImmobile();
   const outdoorNow = isOutdoorExploreActive();
-  const onLadder = !!(outdoorNow && walker && nearRopeLadder(
-    walker.pos.x, walker.pos.z, walker.pos.y,
-  ));
-  const onBridge = !!(outdoorNow && walker && pointOnDrawbridge(walker.pos.x, walker.pos.z));
+  const onLadder = !!(walker?.ladderLock);
+  const onBridge = !!(outdoorNow && walker && pointOnDrawbridge(walker.pos.x, walker.pos.z)
+    && !pointAtDrawbridgeExit(walker.pos.x, walker.pos.z));
+  const inWellShaft = !!(outdoorNow && walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
   const inTower = isTowerDoll(currentDoll)
-    || (outdoorNow && !onBridge && !onLadder && (
-      walker?.stairLock
+    && !onLadder
+    && (
+      !outdoorNow
+      || walker?.stairLock
       || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
-    ));
+    );
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
   const onStairsRun = !!(stairState && stairState.onStairs);
@@ -9944,7 +9986,6 @@ function stepWalker(dt) {
   const onCorridor = !!(walker.stairLock && (onStairsRun || onLandingPad));
 
   // Corridor / platform: only Up walks forward in Space-chosen facing.
-  // Down / Left / Right disabled on both 楼道 and 平台; door uses P in the label circle.
   let corridorWalked = 0;
   const wantCorridorUp = !immobile && (moveKeys.has('ArrowUp') || moveKeys.has('KeyW'));
   if (inTower && !inPod && walker.stairLock && wantCorridorUp && !isOnRoofDeck(walker.pos.y)) {
@@ -9956,7 +9997,7 @@ function stepWalker(dt) {
     walker.yaw = godViewYaw();
   }
 
-  // Rope ladder: W/S climb while standing on the east-rim ladder.
+  // Rope ladder (mounted via P): W/S climb only while ladderLock is on.
   if (!immobile && !inPod && onLadder) {
     const up = moveKeys.has('KeyW') || moveKeys.has('ArrowUp') || joy.y < -0.35;
     const down = moveKeys.has('KeyS') || moveKeys.has('ArrowDown') || joy.y > 0.35;
@@ -9965,12 +10006,12 @@ function stepWalker(dt) {
       walker.pos.x = stepped.x;
       walker.pos.z = stepped.z;
       walker.pos.y = stepped.y;
-      if (stepped.atTop) setStatus('已到深井东侧地面（绳梯顶端）');
-      else if (stepped.atBottom) setStatus('已到井底（绳梯底端）');
+      if (stepped.atTop) setStatus('已到绳梯顶端，按 P 离开到东侧地面');
+      else if (stepped.atBottom) setStatus('已到绳梯底端，按 P 离开后可在井底活动');
     }
   }
 
-  // Free move only off the stair lock (interior / roof). No L/R door strafe on platform.
+  // Free move only off stair / ladder locks.
   const keys = keyboardAxes({
     allowStrafe: !walker?.stairLock && !onLadder,
     allowForward: !walker?.stairLock && !onLadder,
@@ -9995,29 +10036,34 @@ function stepWalker(dt) {
     const dx = (right.x * axisX - forward.x * axisY) * speed;
     const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (inTower) {
-      // Always collide with tower rings/walls (doors open to pass); wire mode still blocks.
       const moved = slideTower(p.x, p.z, dx, dz, collisionTowerDoors(), BODY_R, p.y);
-      // Floor 1: block stepping off the landing into the void under the upper helix.
       const support = towerSupportY(moved.x, moved.z, p.y, hatchOpen);
       if (support != null && support <= p.y + 1.25) {
         p.x = moved.x;
         p.z = moved.z;
       }
-    } else if (outdoorNow || onBridge) {
+    } else if (outdoorNow) {
       let nx = p.x + dx;
       let nz = p.z + dz;
-      if (onBridge) {
-        // Stay on the west drawbridge strip.
-        const midZ = TOWER_CENTER_Z;
-        nz = Math.max(midZ - 0.7, Math.min(midZ + 0.7, nz));
-        const minX = Math.min(drawbridgeStandNearRim().x, drawbridgeStandNearGate().x) - 0.2;
-        const maxX = Math.max(drawbridgeStandNearRim().x, drawbridgeStandNearGate().x) + 0.2;
-        nx = Math.max(minX, Math.min(maxX, nx));
+      if (pointOnDrawbridge(p.x, p.z) || pointOnDrawbridge(nx, nz)) {
+        const bounds = drawbridgeWalkBounds(0.2);
+        nz = Math.max(bounds.z - bounds.halfW, Math.min(bounds.z + bounds.halfW, nz));
+        nx = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
+        // Past the west step-off → free outdoor dirt.
+        if (pointAtDrawbridgeExit(nx, nz) && nx > WELL_WEST_X + 0.2) {
+          const clamped = clampToOutdoor(nx, nz, BODY_R);
+          nx = clamped.x;
+          nz = clamped.z;
+        }
+      } else if (pointInWell(nx, nz, -0.05) || (inWellShaft && p.y < -0.4)) {
+        // Free roam in the open well annulus (between tower shell and well wall).
+        const moved = slideInWell(p.x, p.z, nx - p.x, nz - p.z, BODY_R);
+        nx = moved.x;
+        nz = moved.z;
       } else {
         const clamped = clampToOutdoor(nx, nz, BODY_R);
         nx = clamped.x;
         nz = clamped.z;
-        // Entering the building footprint uses indoor collision.
         const inside = nx >= 0 && nx <= BUILD_L && nz >= 0 && nz <= BUILD_W;
         if (inside && realMode && walker.building?.doors) {
           const moved = slide(p.x, p.z, nx - p.x, nz - p.z, 0, walker.building.doors);
@@ -10029,7 +10075,6 @@ function stepWalker(dt) {
       p.z = nz;
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
-      // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.
       let moved;
       if (nuke.shellCarried) {
         moved = slideRadius(p.x, p.z, dx, dz, floor, walker.building.doors, BODY_R, NUKE_MIN_OPENING);
@@ -10057,11 +10102,26 @@ function stepWalker(dt) {
   } else if (onLadder) {
     // Y driven by climbRopeLadder.
   } else if (inTower) {
-    // Auto-stair already set Y; still settle onto the nearest surface.
     feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 12, hatchOpen);
     syncTowerBackFloorTag();
-  } else if (outdoorNow || onBridge) {
-    feet.y = 0;
+  } else if (outdoorNow) {
+    if (pointOnDrawbridge(feet.x, feet.z) && !pointAtDrawbridgeExit(feet.x, feet.z)) {
+      feet.y = 0;
+    } else if (pointInWell(feet.x, feet.z, BODY_R * 0.5)) {
+      // Open shaft: fall to the well floor unless already supported near ground rim.
+      if (feet.y > -0.15 && !pointInWell(feet.x, feet.z, 0.8)) {
+        feet.y = 0;
+      } else {
+        feet.y = dropTowardTower(feet.x, feet.z, feet.y, dt, 14, false);
+        if (feet.y > TOWER_BASE_Y + 0.05 && pointInWell(feet.x, feet.z, TOWER_RADIUS + 0.4)) {
+          // Between tower and well wall with no deck — keep falling to bottom.
+          const fall = feet.y - 14 * dt;
+          feet.y = Math.max(TOWER_BASE_Y, fall);
+        }
+      }
+    } else {
+      feet.y = 0;
+    }
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
     feet.y = dropTowardFloor(feet.y, inside, dt);
@@ -10183,10 +10243,10 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
-  // P: roof hatch first (hard to click overhead), else outer-door pass.
+  // P: rope ladder (outdoor) → roof hatch → outer-door pass.
   if (event.code === 'KeyP' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
     if (!event.repeat) {
-      if (!tryTowerRoofHatchPass()) tryTowerOuterDoorPass();
+      if (!tryRopeLadderPass() && !tryTowerRoofHatchPass()) tryTowerOuterDoorPass();
     }
     event.preventDefault();
     return;
@@ -10260,10 +10320,10 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         : `高塔 ${pad?.floor || '?'} 层${slotName}白点（${markHint}）：先把印章放入背包再烙印`);
     }
     else if (type === 'tower-west-gate') {
-      setStatus('六层高塔大门：站在吊桥上点击，立即传到 6 层外门平台');
+      setStatus('六层高塔大门：站在吊桥上点击，立即传到 6 层外门平台；平台按 O 可回吊桥');
     }
     else if (type === 'rope-ladder') {
-      setStatus('深井东侧绳梯：靠近后 W/↑ 上、S/↓ 下');
+      setStatus('深井东侧绳梯：靠近后按 P 抓住，W/↑ 上、S/↓ 下，到顶/底再按 P 离开');
     }
     else if (type === 'tower-door') {
       if (door.isHatch) {

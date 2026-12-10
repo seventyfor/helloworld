@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
-  MAIN_WEST_X, TOWER_CENTER_X, TOWER_CENTER_Z, WELL_RADIUS,
+  MAIN_WEST_X, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_RADIUS, WELL_RADIUS,
+  TOWER_BASE_Y,
 } from './tower.js';
 
 /** Building footprint after mx mirror: east x=0, west x=MAIN_WEST_X, south z=0, north z=15. */
@@ -53,21 +54,44 @@ export function pointOutsideWell(x, z, margin = 0.35) {
   return Math.hypot(dx, dz) >= WELL_RADIUS + margin;
 }
 
+export function pointInWell(x, z, margin = 0) {
+  const dx = x - TOWER_CENTER_X;
+  const dz = z - TOWER_CENTER_Z;
+  return Math.hypot(dx, dz) < WELL_RADIUS - margin;
+}
+
+/** Clamp to yard bounds only — the well shaft stays open (no push-out). */
 export function clampToOutdoor(x, z, bodyR = 0.2) {
-  let nx = Math.max(GROUND_EAST_X + bodyR, Math.min(GROUND_WEST_X - bodyR, x));
-  let nz = Math.max(GROUND_SOUTH_Z + bodyR, Math.min(GROUND_NORTH_Z - bodyR, z));
-  const dx = nx - TOWER_CENTER_X;
-  const dz = nz - TOWER_CENTER_Z;
-  const r = Math.hypot(dx, dz);
-  const minR = WELL_RADIUS + bodyR;
-  if (r < minR && r > 1e-6) {
-    nx = TOWER_CENTER_X + (dx / r) * minR;
-    nz = TOWER_CENTER_Z + (dz / r) * minR;
-  } else if (r < minR) {
+  const nx = Math.max(GROUND_EAST_X + bodyR, Math.min(GROUND_WEST_X - bodyR, x));
+  const nz = Math.max(GROUND_SOUTH_Z + bodyR, Math.min(GROUND_NORTH_Z - bodyR, z));
+  return { x: nx, z: nz };
+}
+
+/**
+ * Free move inside the open well: stay between the tower shell and the well wall.
+ * Returns null if the point is not in the well annulus band.
+ */
+export function slideInWell(x, z, dx, dz, bodyR = 0.2) {
+  let nx = x + dx;
+  let nz = z + dz;
+  const minR = TOWER_RADIUS + bodyR + 0.05;
+  const maxR = WELL_RADIUS - bodyR - 0.05;
+  const ddx = nx - TOWER_CENTER_X;
+  const ddz = nz - TOWER_CENTER_Z;
+  let r = Math.hypot(ddx, ddz);
+  if (r < 1e-6) {
     nx = TOWER_CENTER_X + minR;
     nz = TOWER_CENTER_Z;
+    r = minR;
   }
-  return { x: nx, z: nz };
+  if (r < minR) {
+    nx = TOWER_CENTER_X + (ddx / r) * minR;
+    nz = TOWER_CENTER_Z + (ddz / r) * minR;
+  } else if (r > maxR) {
+    nx = TOWER_CENTER_X + (ddx / r) * maxR;
+    nz = TOWER_CENTER_Z + (ddz / r) * maxR;
+  }
+  return { x: nx, z: nz, y: TOWER_BASE_Y };
 }
 
 function makeGroundPlane(x0, x1, z0, z1, y, color, markSolid) {
@@ -84,6 +108,39 @@ function makeGroundPlane(x0, x1, z0, z1, y, color, markSolid) {
   return mesh;
 }
 
+/** Rectangular deck with a circular well cutout (open air above the shaft). */
+function makeGroundWithWellHole(x0, x1, z0, z1, y, color, markSolid) {
+  const shape = new THREE.Shape();
+  shape.moveTo(x0, z0);
+  shape.lineTo(x1, z0);
+  shape.lineTo(x1, z1);
+  shape.lineTo(x0, z1);
+  shape.closePath();
+
+  const hole = new THREE.Path();
+  const seg = 64;
+  // CW hole so ShapeGeometry cuts correctly.
+  for (let i = 0; i <= seg; i += 1) {
+    const a = -((i / seg) * Math.PI * 2);
+    const hx = TOWER_CENTER_X + Math.cos(a) * WELL_RADIUS;
+    const hz = TOWER_CENTER_Z + Math.sin(a) * WELL_RADIUS;
+    if (i === 0) hole.moveTo(hx, hz);
+    else hole.lineTo(hx, hz);
+  }
+  shape.holes.push(hole);
+
+  const geo = new THREE.ShapeGeometry(shape, 24);
+  // Shape XY → world XZ.
+  geo.rotateX(Math.PI / 2);
+  const mat = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.y = y;
+  mesh.receiveShadow = true;
+  markSolid?.(mesh);
+  mesh.raycast = () => {};
+  return mesh;
+}
+
 /** Instanced tall grass (east plot only). Kept modest for performance. */
 function makeGrassField(root, markSolid) {
   const blade = new THREE.ConeGeometry(0.035, GRASS_HEIGHT, 4);
@@ -93,7 +150,6 @@ function makeGrassField(root, markSolid) {
   const mesh = new THREE.InstancedMesh(blade, mat, count);
   const dummy = new THREE.Object3D();
   let i = 0;
-  // Skip building footprint and the well disk.
   for (let n = 0; n < count * 4 && i < count; n += 1) {
     const x = GROUND_EAST_X + Math.random() * (GROUND_SPLIT_X - GROUND_EAST_X);
     const z = GROUND_SOUTH_Z + Math.random() * (GROUND_NORTH_Z - GROUND_SOUTH_Z);
@@ -157,19 +213,19 @@ export function outdoorWestGateSpawn() {
 
 /**
  * Build the outdoor ground, sea/cliff, and grass into a scene group.
- * Does not include rope ladder / drawbridge (those hang off the well).
+ * Well cylinder is cut open — no deck over the shaft.
  */
 export function createOutdoorEnvironment({ markSolid } = {}) {
   const root = new THREE.Group();
   root.name = 'outdoor-grounds';
 
-  // West dirt (split → west rim).
-  root.add(makeGroundPlane(
+  // West dirt with open well cutout.
+  root.add(makeGroundWithWellHole(
     GROUND_SPLIT_X, GROUND_WEST_X,
     GROUND_SOUTH_Z, GROUND_NORTH_Z,
     -0.02, 0x8b6b45, markSolid,
   ));
-  // East grass bed (east rim → split), under the blades.
+  // East grass bed (no well here).
   root.add(makeGroundPlane(
     GROUND_EAST_X, GROUND_SPLIT_X,
     GROUND_SOUTH_Z, GROUND_NORTH_Z,
