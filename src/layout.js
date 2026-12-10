@@ -79,6 +79,7 @@ export function placeSpots() {
 }
 
 // Keep the wall number off the doorway. Prefer the room midpoint, otherwise the wider solid side.
+// Room 2 stays on the corridor wall, pinned west of the door (left = west).
 export function wallMarkX(room, doorSpan) {
   const mid = (room.x0 + room.x1) / 2;
   const half = 0.24;
@@ -86,6 +87,11 @@ export function wallMarkX(room, doorSpan) {
   if (mid + half <= d0 + 1e-4 || mid - half >= d1 - 1e-4) return mid;
   const west = d0 - room.x0;
   const east = room.x1 - d1;
+  if (room.room === 2) {
+    if (west >= half * 2) return room.x0 + west / 2;
+    if (east >= half * 2) return d1 + east / 2;
+    return mid;
+  }
   if (east >= west) return d1 + east / 2;
   return room.x0 + west / 2;
 }
