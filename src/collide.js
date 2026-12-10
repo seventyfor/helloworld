@@ -1,6 +1,9 @@
 export const BODY_R = 0.18;
 const BUILD_L = 20;
 const BUILD_W = 15;
+/** Ground-floor east/west gate opening (matches main.js GATE_*). */
+export const SIDE_GATE_Z = 7.5;
+export const SIDE_GATE_W = 2.5;
 
 function distToSeg(px, pz, ax, az, bx, bz) {
   const abx = bx - ax;
@@ -61,15 +64,29 @@ function leafSegment(door) {
   return [door.hingeX + dx / len * inset, door.hingeZ + dz / len * inset, x1, z1];
 }
 
+function pushSideWall(segs, x, floor, gateOpen) {
+  if (floor !== 0) {
+    pushSeg(segs, x, 0, x, BUILD_W);
+    return;
+  }
+  const g0 = SIDE_GATE_Z - SIDE_GATE_W / 2;
+  const g1 = SIDE_GATE_Z + SIDE_GATE_W / 2;
+  pushSeg(segs, x, 0, x, g0);
+  pushSeg(segs, x, g1, x, BUILD_W);
+  if (!gateOpen) pushSeg(segs, x, g0, x, g1);
+}
+
 export function blockersForFloor(floor, doors, options = {}) {
   const mine = doors.filter((door) => door.floor === floor);
   const minOpening = options.minOpening ?? 0;
   const wide = (door) => (door.width ?? door.leafW) + 1e-4 >= minOpening;
+  const sideGates = options.sideGates || {};
   const segs = [];
   pushSeg(segs, 0, 0, 20, 0);
   pushSeg(segs, 0, 15, 20, 15);
-  pushSeg(segs, 0, 0, 0, 15);
-  pushSeg(segs, 20, 0, 20, 15);
+  // East / west walls: ground floor has a gate opening the jailer can unlock.
+  pushSideWall(segs, 0, floor, !!sideGates.west);
+  pushSideWall(segs, BUILD_L, floor, !!sideGates.east);
 
   for (const z of [5, 10]) {
     const holes = mine.filter((door) => Math.abs(door.hingeZ - z) < 0.2 && wide(door)).map(doorSpan);
@@ -169,7 +186,7 @@ export function yawWithClearance(x, z, yaw, floor, doors, center) {
   return toward;
 }
 
-function slideAgainst(x, z, dx, dz, segs, radius) {
+function slideAgainst(x, z, dx, dz, segs, radius, options = {}) {
   let nx = x + dx;
   let nz = z + dz;
   if (circleHits(nx, z, segs, radius)) nx = x;
@@ -178,6 +195,7 @@ function slideAgainst(x, z, dx, dz, segs, radius) {
     nx = x;
     nz = z;
   }
+  if (options.noClamp) return { x: nx, z: nz };
   const margin = radius + 0.04;
   return {
     x: Math.min(BUILD_L - margin, Math.max(margin, nx)),
@@ -185,8 +203,18 @@ function slideAgainst(x, z, dx, dz, segs, radius) {
   };
 }
 
-export function slide(x, z, dx, dz, floor, doors) {
-  return slideAgainst(x, z, dx, dz, blockersForFloor(floor, doors), BODY_R);
+export function slide(x, z, dx, dz, floor, doors, options = {}) {
+  return slideAgainst(
+    x, z, dx, dz,
+    blockersForFloor(floor, doors, options),
+    BODY_R,
+    options,
+  );
+}
+
+/** Segment-only slide (no building AABB clamp) — used for outdoor ↔ side-gate transit. */
+export function slideSegments(x, z, dx, dz, segs, radius = BODY_R) {
+  return slideAgainst(x, z, dx, dz, segs, radius, { noClamp: true });
 }
 
 // Move the doll out of a kinematic circle. The circle's center stays put.
@@ -242,7 +270,11 @@ export function shoveFromSegments(x, z, segments, radius) {
 }
 
 export function slideRadius(x, z, dx, dz, floor, doors, radius, minOpening) {
-  return slideAgainst(x, z, dx, dz, blockersForFloor(floor, doors, { minOpening }), radius);
+  return slideAgainst(
+    x, z, dx, dz,
+    blockersForFloor(floor, doors, { minOpening }),
+    radius,
+  );
 }
 
 // Where a world-to-building transfer would put the feet.

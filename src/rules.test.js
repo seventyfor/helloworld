@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, dollById, dollsForCast, door13Open,
-  forcedOpen, isTowerDoll, lastSignalAt, segmentHitsSphere,
+  DOLLS, OUTDOOR_DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, canToggleSideGate,
+  dollById, dollsForCast, door13Open,
+  forcedOpen, isOutdoorDoll, isTowerDoll, lastSignalAt, segmentHitsSphere,
 } from './rules.js';
 
 test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
@@ -90,4 +91,18 @@ test('tower cast has nine striped short-hair dolls with rising weight', () => {
 test('a barrier film blocks a sight line that crosses it', () => {
   assert.equal(segmentHitsSphere(0, 0, 0, 2, 0, 0, 1, 0, 0, 0.2), true);
   assert.equal(segmentHitsSphere(0, 0, 0, 2, 0, 0, 1, 1, 0, 0.2), false);
+});
+
+test('jailer wears a grey police uniform and alone can open side gates', () => {
+  assert.equal(OUTDOOR_DOLLS.length, 1);
+  const jailer = dollById('jailer');
+  assert.equal(jailer.name, '新狱卒');
+  assert.equal(jailer.hat, 'police');
+  assert.equal(jailer.striped, false);
+  assert.equal(jailer.outdoor, true);
+  assert.equal(isOutdoorDoll('jailer'), true);
+  assert.equal(canToggleSideGate('jailer'), true);
+  assert.equal(canToggleSideGate('bolchi'), false);
+  assert.equal(canToggleSideGate('tower1'), false);
+  assert.equal(dollsForCast(false, true)[0].id, 'jailer');
 });

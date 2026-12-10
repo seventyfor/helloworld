@@ -12,29 +12,35 @@ export const DOLLS = [
 ];
 
 /**
- * Outdoor exploration cast — same body/uniform rules as tower 1–9
- * (striped black/white, tower scale, arm number tag style).
- * Only available in 外部探索 mode.
+ * Outdoor exploration cast — grey uniform + police cap.
+ * Can open the three-storey building's east/west side gates.
+ * Only available in 外部探索 / 小屋 mode.
  */
 export const OUTDOOR_DOLLS = [
   {
     id: 'jailer',
     name: '新狱卒',
     room: '楼外',
-    towerFloor: 6,
+    towerFloor: null,
     hair: 0x1a1a1a,
-    coat: 0xf5f5f5,
-    shirt: 0x111111,
-    pants: 0xf5f5f5,
+    coat: 0x5c6068,
+    shirt: 0x8a9098,
+    pants: 0x4a4e56,
     hairLong: false,
     female: false,
-    striped: true,
+    striped: false,
+    hat: 'police',
     bodyJin: 150,
     bodyKg: 75,
-    cast: 'tower',
+    cast: 'jailer',
     outdoor: true,
   },
 ];
+
+/** East / west gates of the three-storey building — jailer only. */
+export function canToggleSideGate(dollId) {
+  return dollId === 'jailer';
+}
 
 // Tower cast: 1号–9号. Weight starts at 130 斤 (=65 kg) and rises 5 斤 each.
 // 1–4 female, 5–9 male; all short hair, striped black/white uniforms.

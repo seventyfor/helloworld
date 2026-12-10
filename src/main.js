@@ -29,7 +29,10 @@ import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './ove
 import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
+import {
+  BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments,
+  slide, slideRadius, slideSegments, stepIntoRegion, yawWithClearance,
+} from './collide.js';
 import {
   CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
   sealPhaseAction, sealPhaseLabel, sealRecordLanes,
@@ -48,7 +51,8 @@ import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
-  DEFAULT_OPEN, DOOR_HOLD, DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, dollById, dollsForCast,
+  DEFAULT_OPEN, DOOR_HOLD, DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, canToggleSideGate,
+  dollById, dollsForCast,
   isTowerDoll, isOutdoorDoll, dollRooms,
   forcedOpen, segmentHitsSphere,
 } from './rules.js';
@@ -230,6 +234,7 @@ function beginBuilding(kind, color) {
     edges: new Map(),
     slabRecords: [],
     doors: [],
+    gates: [],
     labels: [],
     wallSolidLine: null,
     wallDashLine: null,
@@ -2262,14 +2267,24 @@ function addGate(x, floor) {
   const y0 = floor * FLOOR_H;
   const leafW = GATE_W - 0.04;
   const leafH = GATE_H - 0.04;
-  const group = new THREE.Group();
-  group.position.set(x, y0 + leafH / 2, 7.5);
+  const side = x < BUILD_L / 2 ? 'west' : 'east';
+  const id = side === 'west' ? 'gate-west' : 'gate-east';
+  const openAngle = side === 'west' ? -Math.PI / 2 : Math.PI / 2;
+  // Hinge on the south jamb; leaf fills +Z along the wall when closed.
+  const hingeZ = 7.5 - leafW / 2;
+  const pivot = new THREE.Group();
+  pivot.position.set(x, y0, hingeZ);
+  const leaf = new THREE.Group();
+  leaf.position.set(0, leafH / 2, leafW / 2);
+  pivot.add(leaf);
+
   const box = new THREE.BoxGeometry(GATE_T, leafH, leafW);
   const edgesGeo = new THREE.EdgesGeometry(box);
   const [solid, dash] = makeEdgeLines(edgesGeo, gateSolidMat, gateDashMat);
   markWire(solid);
   markWire(dash);
-  group.add(solid, dash);
+  leaf.add(solid, dash);
+
   const rail = new LineSegmentsGeometry();
   rail.setPositions([
     0, 0, -leafW / 2, 0, 0, leafW / 2,
@@ -2290,20 +2305,85 @@ function addGate(x, floor) {
   railDash.computeLineDistances();
   railSolid.raycast = () => {};
   railDash.raycast = () => {};
-  group.add(railSolid, railDash);
+  leaf.add(railSolid, railDash);
+
   const occ = new THREE.Mesh(box, occMat);
   markOcc(occ);
-  group.add(occ);
-  const pack = active.packs[0];
-  const outsidePositive = x > 10;
+  leaf.add(occ);
+
+  const pack = active.packs[floor] || active.packs[0];
+  const outsidePositive = x > BUILD_L / 2;
   const gateMesh = new THREE.Mesh(box, [
     outsidePositive ? pack.doorOut : pack.doorIn,
     outsidePositive ? pack.doorIn : pack.doorOut,
     pack.doorOut, pack.doorOut, pack.doorOut, pack.doorOut,
   ]);
   markSolid(gateMesh);
-  group.add(gateMesh);
-  active.floorGroups[floor].add(group);
+  leaf.add(gateMesh);
+
+  const pick = new THREE.Mesh(
+    new THREE.BoxGeometry(GATE_T + 0.2, leafH + 0.1, leafW + 0.1),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  markVisual(pick);
+  leaf.add(pick);
+
+  const record = {
+    id,
+    side,
+    floor,
+    open: false,
+    openAngle,
+    pivot,
+    leaf,
+    pick,
+    gateMesh,
+    leafW,
+    hingeX: x,
+    hingeZ,
+    building: active,
+  };
+  pick.userData = { type: 'building-gate', door: record, gate: record };
+  gateMesh.userData = { type: 'building-gate', door: record, gate: record };
+  pickList.push(pick);
+  pickList.push(gateMesh);
+  active.gates.push(record);
+  active.floorGroups[floor].add(pivot);
+}
+
+function sideGateOpenState(building = reality) {
+  const gates = building?.gates || [];
+  return {
+    west: !!gates.find((g) => g.side === 'west')?.open,
+    east: !!gates.find((g) => g.side === 'east')?.open,
+  };
+}
+
+function setSideGateOpen(gate, open) {
+  if (!gate) return false;
+  gate.open = !!open;
+  gate.pivot.rotation.y = gate.open ? gate.openAngle : 0;
+  return true;
+}
+
+function trySideGate(gate) {
+  if (!gate) return false;
+  if (sealBlocksWorldInteraction(gate.building?.kind === 'anchor')) {
+    setStatus('锚定世界是影像，不能改变大门');
+    return true;
+  }
+  if (gate.building?.kind !== 'real') {
+    setStatus('在锚定建筑里不能改变大门');
+    return true;
+  }
+  if (!walker || !canToggleSideGate(currentDoll)) {
+    setStatus('只有新狱卒可以开关三层建筑的东西大门');
+    return true;
+  }
+  setSideGateOpen(gate, !gate.open);
+  const which = gate.side === 'west' ? '西侧' : '东侧';
+  setStatus(gate.open ? `三层建筑${which}大门已打开` : `三层建筑${which}大门已关闭`);
+  return true;
 }
 
 const figureGeos = new Map();
@@ -3740,6 +3820,10 @@ function activatePick(result) {
       tryJailerHutDoor(chosen.object.userData.door);
       return;
     }
+    if (type === 'building-gate') {
+      trySideGate(chosen.object.userData.gate || chosen.object.userData.door);
+      return;
+    }
     if (type === 'tower-door') {
       const door = chosen.object.userData.door;
       if (!door) return;
@@ -3961,6 +4045,18 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   }
   for (const lock of longLocks) lock.visible = !!look.hairLong;
   if (nape) nape.visible = !look.hairLong;
+  // Police cap for the outdoor jailer (grey uniform).
+  const capMat = new THREE.MeshLambertMaterial({ color: 0x3a3f48 });
+  const brimMat = new THREE.MeshLambertMaterial({ color: 0x2a2e36 });
+  const badgeMat = new THREE.MeshLambertMaterial({ color: 0xc9a227 });
+  const capCrown = addBox(0.23, 0.09, 0.23, 0, 1.03, 0.01, capMat);
+  const capBrim = addBox(0.17, 0.028, 0.13, 0, 0.985, 0.145, brimMat);
+  const capBand = addBox(0.235, 0.03, 0.235, 0, 0.99, 0.01, brimMat);
+  const capBadge = addBox(0.045, 0.04, 0.02, 0, 1.01, 0.125, badgeMat);
+  const capParts = [capCrown, capBrim, capBand, capBadge];
+  const showCap = look.hat === 'police';
+  for (const part of capParts) part.visible = showCap;
+  if (showCap && nape) nape.visible = false;
   // Model +X is the left arm. Tower inmates wear their number on the left-arm rear.
   const armName = armNamePlate(look.name);
   armName.position.set(0, -0.2, -0.075);
@@ -4060,6 +4156,7 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
     hair: hairMat,
     nape,
     longLocks,
+    capParts,
     armName,
     tagMesh,
     backFloorMesh,
@@ -4108,8 +4205,10 @@ function applyFigureLook(group, look, showHair = true, floorOverride = null) {
     clothes.striped = false;
   }
   clothes.hair?.color.set(look.hair);
-  if (clothes.nape) clothes.nape.visible = showHair && !look.hairLong;
-  for (const lock of clothes.longLocks || []) lock.visible = showHair && !!look.hairLong;
+  const showCap = look.hat === 'police';
+  for (const part of clothes.capParts || []) part.visible = showCap;
+  if (clothes.nape) clothes.nape.visible = showHair && !look.hairLong && !showCap;
+  for (const lock of clothes.longLocks || []) lock.visible = showHair && !!look.hairLong && !showCap;
   paintArmName(clothes.armName, look.name);
   // Keep the plate on the left arm for tower cast, right arm otherwise.
   if (clothes.armName && clothes.armL && clothes.armR) {
@@ -9259,7 +9358,7 @@ function enterWalker() {
   syncBackpackUi();
   refreshCharMenu();
   if (outdoorCast) {
-    setStatus('新狱卒已站在小屋门外。可在平地探索；深井东侧绳梯按 P 上下，西侧吊桥通往六层高塔大门');
+    setStatus('新狱卒已站在小屋门外。可开关三层建筑东西大门；深井东侧绳梯按 P 上下，西侧吊桥通往六层高塔大门');
     return;
   }
   if (towerCast) {
@@ -10141,9 +10240,13 @@ function stepWalker(dt) {
         );
         nx = hutMoved.x;
         nz = hutMoved.z;
-        const inside = nx >= 0 && nx <= BUILD_L && nz >= 0 && nz <= BUILD_W;
-        if (inside && realMode && walker.building?.doors) {
-          const moved = slide(p.x, p.z, nx - p.x, nz - p.z, 0, walker.building.doors);
+        // Three-storey shell + room doors; open E/W gates let the jailer in/out.
+        if (realMode) {
+          const build = walker.building?.doors ? walker.building : reality;
+          const segs = blockersForFloor(0, build?.doors || [], {
+            sideGates: sideGateOpenState(build || reality),
+          });
+          const moved = slideSegments(p.x, p.z, nx - p.x, nz - p.z, segs, BODY_R);
           nx = moved.x;
           nz = moved.z;
         }
@@ -10400,6 +10503,13 @@ renderer.domElement.addEventListener('pointermove', (event) => {
       setStatus(door?.open
         ? '狱卒小屋门（已开）：仅新狱卒可关闭'
         : '狱卒小屋门：仅新狱卒可打开');
+    }
+    else if (type === 'building-gate') {
+      const gate = chosen.object.userData.gate || door;
+      const which = gate?.side === 'west' ? '西侧' : '东侧';
+      setStatus(gate?.open
+        ? `三层建筑${which}大门（已开）：仅新狱卒可关闭`
+        : `三层建筑${which}大门：仅新狱卒可打开`);
     }
     else if (type === 'tower-door') {
       if (door.isHatch) {

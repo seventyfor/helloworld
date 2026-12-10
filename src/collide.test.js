@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { circleHits, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, stepIntoRegion, yawWithClearance } from './collide.js';
+import {
+  circleHits, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle,
+  shoveFromSegments, slide, slideSegments, SIDE_GATE_W, SIDE_GATE_Z, stepIntoRegion,
+  yawWithClearance,
+} from './collide.js';
 
 const room1 = {
   floor: 0,
@@ -114,4 +118,24 @@ test('the middle of a room is not inside a wall', () => {
   assert.equal(circleHits(10, 2.5, segs), false);
   assert.equal(circleHits(10, 7.5, segs), false);
   assert.equal(circleHits(0.1, 7.5, segs), true);
+});
+
+test('closed side gates block the east/west openings; open gates allow transit', () => {
+  const closed = blockersForFloor(0, [], { sideGates: { west: false, east: false } });
+  assert.equal(circleHits(0.05, SIDE_GATE_Z, closed), true);
+  assert.equal(circleHits(19.95, SIDE_GATE_Z, closed), true);
+  const opened = blockersForFloor(0, [], { sideGates: { west: true, east: true } });
+  assert.equal(circleHits(0.05, SIDE_GATE_Z, opened), false);
+  assert.equal(circleHits(19.95, SIDE_GATE_Z, opened), false);
+  // Still solid away from the gate span.
+  assert.equal(circleHits(0.05, 1.0, opened), true);
+  assert.ok(SIDE_GATE_W >= 2);
+  let x = -0.4;
+  let z = SIDE_GATE_Z;
+  for (let i = 0; i < 20; i += 1) {
+    const next = slideSegments(x, z, 0.2, 0, opened, 0.18);
+    x = next.x;
+    z = next.z;
+  }
+  assert.ok(x > 0.5, `expected to walk in through the open west gate, still at x=${x}`);
 });
