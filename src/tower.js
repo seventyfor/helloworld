@@ -744,8 +744,9 @@ export function towerStairState(x, z, y, hatchOpen = false) {
 
 /**
  * Walkable support height. Picks the surface nearest preferY so ascending and
- * descending both work. Floor 1 has no ramp below; floor 9 continues to the roof
- * (blocked under the hatch when closed).
+ * descending both work. Floor 1 has no ramp below — its outer door sits on the
+ * well floor with only an upward run; floor 9 continues to the roof (blocked
+ * under the hatch when closed).
  */
 export function towerSupportY(x, z, preferY = 0, hatchOpen = false) {
   const cx = TOWER_CENTER_X;
@@ -756,27 +757,33 @@ export function towerSupportY(x, z, preferY = 0, hatchOpen = false) {
 
   if (r > maxR) return null;
 
+  // Ignore surfaces more than ~½ storey away so floor-1 never snaps onto the
+  // top of the 1→2 helix (the void under the upper ribbon stays non-walkable).
+  const SNAP = TOWER_FLOOR_H * 0.55;
   const candidates = [];
+  const consider = (y) => {
+    if (Math.abs(y - preferY) <= SNAP) candidates.push(y);
+  };
 
   // Interior slabs (through outer ring) + rooftop deck.
   if (r <= OUTER_RING_R + 0.02) {
     for (let f = 0; f < TOWER_FLOORS; f += 1) {
-      candidates.push(TOWER_BASE_Y + f * TOWER_FLOOR_H);
+      consider(TOWER_BASE_Y + f * TOWER_FLOOR_H);
     }
   } else {
     // Annulus landings at each storey + roof landing.
     if (isLandingAngle(ang)) {
       for (let f = 0; f < TOWER_FLOORS; f += 1) {
-        candidates.push(TOWER_BASE_Y + f * TOWER_FLOOR_H);
+        consider(TOWER_BASE_Y + f * TOWER_FLOOR_H);
       }
-      candidates.push(TOWER_TOP_Y);
+      consider(TOWER_TOP_Y);
     } else {
       const t = rampParam(ang);
       if (t != null) {
         // Ramps between storeys 1→2 … 8→9.
         for (let f = 0; f < TOWER_FLOORS - 1; f += 1) {
           const y0 = TOWER_BASE_Y + f * TOWER_FLOOR_H;
-          candidates.push(y0 + t * TOWER_FLOOR_H);
+          consider(y0 + t * TOWER_FLOOR_H);
         }
         // Floor 9 → roof. Closed hatch stops under the ceiling near the top.
         const y9 = TOWER_BASE_Y + (TOWER_FLOORS - 1) * TOWER_FLOOR_H;
@@ -786,14 +793,14 @@ export function towerSupportY(x, z, preferY = 0, hatchOpen = false) {
         } else if (hatchOpen && t > 0.9) {
           yRoof = TOWER_TOP_Y;
         }
-        candidates.push(yRoof);
+        consider(yRoof);
       }
     }
   }
 
   // Rooftop deck once the hatch is open and the body is near/above the roof.
   if (hatchOpen && preferY >= TOWER_TOP_Y - 1.2) {
-    candidates.push(TOWER_TOP_Y);
+    consider(TOWER_TOP_Y);
   }
 
   if (!candidates.length) return null;
@@ -872,8 +879,8 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
 
   const band = rampBandForHeight(y, t, hatchOpen);
 
-  // Floor 1: cannot descend off the bottom of the first ramp.
-  if (!ascending && band.y0 <= TOWER_BASE_Y + 1e-6 && band.t < 0.05) {
+  // Floor 1 has no downward stair past the well-floor landing — only up to 2.
+  if (!ascending && band.y0 <= TOWER_BASE_Y + 1e-6 && (band.t < 0.05 || y <= TOWER_BASE_Y + 0.4)) {
     const land = pointOn(cx, cz, rMid, SOUTH);
     return { x: land.x, z: land.z, y: TOWER_BASE_Y, landed: true, ang: SOUTH };
   }

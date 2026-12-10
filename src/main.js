@@ -11,7 +11,7 @@ import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
   createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower, towerFloorNoAt,
-  towerStairState, stepAlongStair, towerAnnulusRadii,
+  towerStairState, stepAlongStair, towerAnnulusRadii, towerSupportY,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -8320,8 +8320,16 @@ function updateTowerStairMode() {
   const hatch = towerHatchOpen();
   const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
   if (state.onStairs || state.onLanding || (state.onRoof && walker.stairMode)) {
+    const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
     if (moveKeys.has('ArrowUp')) walker.stairMode = 'up';
-    else if (moveKeys.has('ArrowDown')) walker.stairMode = 'down';
+    else if (moveKeys.has('ArrowDown')) {
+      // Floor-1 outer door is the well floor: no further downward stair.
+      if (onFloor1Deck && state.onLanding) {
+        if (walker.stairMode === 'down') walker.stairMode = null;
+      } else {
+        walker.stairMode = 'down';
+      }
+    }
   }
   // Leave stair lock when back inside the outer ring away from the landing.
   if (!state.inAnnulus && !state.onRoof) {
@@ -8470,11 +8478,9 @@ function stepWalker(dt) {
   if (inTower && !inPod && !immobile && walker.stairMode && stairState
     && (stairState.onStairs || stairState.onLanding || stairState.onRoof || walker.stairLock)) {
     const ascending = walker.stairMode === 'up';
-    // Floor 1: down mode only wanders the deck — cancel forced descend on the first landing.
+    // Floor-1 outer door is floor level — down mode ends on that landing (no stairs below).
     if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
       walker.stairMode = null;
-      walker.stairLock = false;
-      setStatus('一层不能再往下，请沿外圈门楼梯往上走');
     } else {
       const step = stepAlongStair(
         walker.pos.x, walker.pos.z, walker.pos.y,
@@ -8496,7 +8502,7 @@ function stepWalker(dt) {
       }
       if (step.landed) {
         walker.stairLock = false;
-        // Keep mode so pressing again continues; clear if arrived at destination deck.
+        // Arriving back on the floor-1 well deck ends downward travel.
         if (!ascending && step.y <= TOWER_BASE_Y + 0.2) walker.stairMode = null;
       }
     }
@@ -8521,8 +8527,13 @@ function stepWalker(dt) {
     if (inTower) {
       // Always collide with tower rings/walls (doors open to pass); wire mode still blocks.
       const moved = slideTower(p.x, p.z, dx, dz, towerDoors, BODY_R, p.y);
-      p.x = moved.x;
-      p.z = moved.z;
+      // Floor 1: block stepping off the landing into the void under the upper helix
+      // (that angle's ribbon is near floor 2 — not a downward stair from floor 1).
+      const support = towerSupportY(moved.x, moved.z, p.y, hatchOpen);
+      if (support != null && support <= p.y + 1.25) {
+        p.x = moved.x;
+        p.z = moved.z;
+      }
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.

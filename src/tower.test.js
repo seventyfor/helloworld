@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
-  pointInTower, setTowerDoorOpen, slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
+  pointInTower, setTowerDoorOpen, slideTower, stepAlongStair, toCylinderTheta, towerFloorNoAt,
+  towerSupportY,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -112,6 +113,34 @@ test('floor-1 support never falls below the first deck', () => {
   const y = towerSupportY(x, z, TOWER_BASE_Y - 2);
   assert.ok(y >= TOWER_BASE_Y - 1e-6);
   assert.ok(y < TOWER_BASE_Y + TOWER_FLOOR_H);
+});
+
+test('floor-1 outer door is well-floor level with only an upward stair', () => {
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const landHalf = landingHalfAngle();
+  // On the south landing itself: support is the well floor.
+  const landX = TOWER_CENTER_X + Math.cos(SOUTH) * r;
+  const landZ = TOWER_CENTER_Z + Math.sin(SOUTH) * r;
+  assert.equal(towerSupportY(landX, landZ, TOWER_BASE_Y + 0.1), TOWER_BASE_Y);
+
+  // West of the landing is the top of the 1→2 ribbon — not walkable from floor 1.
+  const westAng = SOUTH - landHalf - 0.2;
+  const westX = TOWER_CENTER_X + Math.cos(westAng) * r;
+  const westZ = TOWER_CENTER_Z + Math.sin(westAng) * r;
+  assert.equal(towerSupportY(westX, westZ, TOWER_BASE_Y + 0.1), null);
+
+  // East of the landing starts the upward 1→2 ramp near floor level.
+  const eastAng = SOUTH + landHalf + 0.2;
+  const eastX = TOWER_CENTER_X + Math.cos(eastAng) * r;
+  const eastZ = TOWER_CENTER_Z + Math.sin(eastAng) * r;
+  const up = towerSupportY(eastX, eastZ, TOWER_BASE_Y + 0.1);
+  assert.ok(up != null);
+  assert.ok(up < TOWER_BASE_Y + 3);
+
+  // Descending from the floor-1 landing stays on the deck (no stairs below).
+  const down = stepAlongStair(landX, landZ, TOWER_BASE_Y, false, 0.8);
+  assert.equal(down.landed, true);
+  assert.ok(Math.abs(down.y - TOWER_BASE_Y) < 1e-6);
 });
 
 test('closed hatch clamps the roof ramp under the ceiling', () => {
