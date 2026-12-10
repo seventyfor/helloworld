@@ -1433,6 +1433,7 @@ function removeAnchor() {
   echoItems.key = null;
   echoItems.pot = null;
   echoItems.nuke = null;
+  echoItems.lamp = null;
   refreshStateButtons();
   applyShownBuildings();
   syncAnchorHudTools();
@@ -1478,6 +1479,7 @@ function makeAnchor(source = 'copy') {
   syncExploreArrows();
   applyFloorVisibility();
   applyShownBuildings();
+  syncAnchorLampEcho();
   document.getElementById('removeAnchor').disabled = false;
   document.getElementById('openAllAnchor').disabled = false;
   document.getElementById('closeAllAnchor').disabled = false;
@@ -5880,6 +5882,7 @@ function ensureItemEcho(id) {
   group.traverse((obj) => {
     if (obj.isMesh) obj.raycast = () => {};
   });
+  if (id === 'lamp') ensureEchoLampLight(group);
   anchor.root.add(group);
   echoItems[id] = group;
   return group;
@@ -5958,15 +5961,28 @@ function makeLampModel(forWorld = false) {
   return group;
 }
 
-function ensureLampLight() {
-  if (lampItem.light) return lampItem.light;
+function makeBlueLampLight() {
   const light = new THREE.PointLight(0x5eb0ff, 1.35, 9, 2);
   light.castShadow = true;
   light.shadow.mapSize.set(512, 512);
   light.shadow.bias = -0.01;
   light.shadow.normalBias = 0.04;
   light.position.set(0, 0.15, 0);
-  lampItem.light = light;
+  return light;
+}
+
+function ensureLampLight() {
+  if (lampItem.light) return lampItem.light;
+  lampItem.light = makeBlueLampLight();
+  return lampItem.light;
+}
+
+function ensureEchoLampLight(echo) {
+  if (!echo) return null;
+  if (echo.userData.lampLight) return echo.userData.lampLight;
+  const light = makeBlueLampLight();
+  echo.add(light);
+  echo.userData.lampLight = light;
   return light;
 }
 
@@ -5978,11 +5994,43 @@ function syncLampLight() {
   if (!host) {
     if (light.parent) light.parent.remove(light);
     light.intensity = 0;
+  } else {
+    if (light.parent !== host) host.add(light);
+    light.position.set(0, 0.15, 0);
+    light.intensity = 1.35;
+  }
+  if (seal.phase || seal.live) syncEchoLampLight();
+  else syncAnchorLampEcho();
+}
+
+function syncEchoLampLight() {
+  const echo = echoItems.lamp;
+  if (!echo) return;
+  const light = ensureEchoLampLight(echo);
+  // Anchor lamp keeps glowing whenever it is present in the scene.
+  const on = !!echo.visible && !!echo.parent;
+  light.intensity = on ? 1.35 : 0;
+  light.visible = on;
+}
+
+// Copy-anchor keeps a glowing lamp twin so the anchored world also shines blue.
+function syncAnchorLampEcho() {
+  if (!anchor || seal.phase || seal.live) {
+    syncEchoLampLight();
     return;
   }
-  if (light.parent !== host) host.add(light);
-  light.position.set(0, 0.15, 0);
-  light.intensity = 1.35;
+  const echo = ensureItemEcho('lamp');
+  if (!echo) return;
+  if (lampItem.carried || findPackSlot('lamp') >= 0 || !lampItem.mesh?.visible) {
+    echo.visible = false;
+    syncEchoLampLight();
+    return;
+  }
+  if (echo.parent !== anchor.root) anchor.root.add(echo);
+  echo.position.copy(lampItem.mesh.position);
+  echo.quaternion.copy(lampItem.mesh.quaternion);
+  echo.visible = true;
+  syncEchoLampLight();
 }
 
 function makeKeyModel() {
@@ -6010,9 +6058,15 @@ function placeReplayItems() {
     }
     echo.visible = true;
     if (pose.carried && seal.echo?.userData?.pivots) {
-      const arm = id === 'key' ? seal.echo.userData.pivots.armL : seal.echo.userData.pivots.armR;
+      const arm = (id === 'key' || id === 'lamp')
+        ? seal.echo.userData.pivots.armL
+        : seal.echo.userData.pivots.armR;
       if (echo.parent !== arm) arm.add(echo);
-      echo.position.set(id === 'pot' ? 0.28 : id === 'seal' ? -0.02 : 0, -0.4, 0.06);
+      echo.position.set(
+        id === 'pot' ? 0.28 : id === 'seal' ? -0.02 : id === 'lamp' ? -0.22 : 0,
+        -0.4,
+        0.06,
+      );
       echo.rotation.set(0, 0, 0);
       if (id === 'seal') echo.scale.setScalar(1);
     } else {
@@ -6023,6 +6077,7 @@ function placeReplayItems() {
   }
   placeReplayNuke(state);
   placeReplayProps(state);
+  syncEchoLampLight();
 }
 
 function placeReplayNuke(state) {
