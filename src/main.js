@@ -2027,19 +2027,26 @@ function isBuildingCastDoll(id = currentDoll) {
   return DOLLS.some((d) => d.id === id);
 }
 
-/** 现实/锚定 外内锁开：仅三层建筑人偶，且人偶在楼内（或未平视时的建筑场景）时显示。 */
+/**
+ * 现实/锚定 外内锁开：仅当平视人偶是三层建筑角色，并且脚在楼体占地内时显示。
+ * 小屋 / 高塔 / 楼外一律隐藏。
+ */
 function isBuildingStateDockVisible() {
+  if (!walker) return false;
   if (!isBuildingCastDoll()) return false;
-  if (outdoorExplore || orbitView === 'hut' || orbitView === 'tower') return false;
-  if (!walker) return true;
+  if (outdoorExplore || isOutdoorDoll(currentDoll)) return false;
+  if (orbitView === 'hut' || orbitView === 'tower') return false;
+  if (isTowerDoll(currentDoll) && !isBuildingCastDoll(currentDoll)) return false;
   const { x, z } = walker.pos;
-  return x >= -0.05 && x <= BUILD_L + 0.05 && z >= -0.05 && z <= BUILD_W + 0.05;
+  // Strictly inside the three-storey footprint (not yard / hut / well).
+  return x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W;
 }
 
 function syncStateDockVisibility() {
   const show = isBuildingStateDockVisible();
   document.querySelectorAll('#stateDock .dock-cluster').forEach((el) => {
     el.hidden = !show;
+    el.classList.toggle('is-hidden', !show);
   });
 }
 
@@ -10466,8 +10473,8 @@ function stepWalker(dt) {
   syncWalkerCamera();
   sampleSealWalker(false);
   // Keep 外内锁开 dock in sync as the doll enters/leaves the three-storey footprint.
-  syncStateDockVisibility();
   if (realMode) refreshStateButtons();
+  else syncStateDockVisibility();
 }
 
 renderer.domElement.addEventListener('pointerdown', (event) => {

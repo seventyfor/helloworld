@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>透明三维房间 21</title>
+  <title>透明三维房间 22</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="app">
     <aside id="panel">
       <header class="title">
-        <h1>透明三维房间 21</h1>
+        <h1>透明三维房间 22</h1>
         <p>20 × 15 × 15 米三层楼 · 西侧深井高塔 · 楼外平地/悬崖大海</p>
       </header>
 
@@ -137,14 +137,14 @@
     <div id="viewport">
       <button type="button" id="panelToggle" aria-expanded="true">隐藏面板</button>
       <div id="stateDock">
-        <div class="dock-cluster real">
+        <div class="dock-cluster real is-hidden" hidden>
           <span class="dock-label">现实</span>
           <button type="button" id="realOut" class="state-chip out" title="现实门关闭">外</button>
           <button type="button" id="realIn" class="state-chip in" title="现实门开启">内</button>
           <button type="button" id="realUp" class="state-chip lock" title="现实箭头向上，记为锁">锁</button>
           <button type="button" id="realLock" class="state-chip up" title="现实箭头朝东，记为开">开</button>
         </div>
-        <div class="dock-cluster anchor">
+        <div class="dock-cluster anchor is-hidden" hidden>
           <span class="dock-label">锚定</span>
           <button type="button" id="anchorOut" class="state-chip out" title="锚定门关闭" disabled>外</button>
           <button type="button" id="anchorIn" class="state-chip in" title="锚定门开启" disabled>内</button>

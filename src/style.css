@@ -332,6 +332,12 @@ summary {
   border: 1px solid rgba(110, 175, 212, 0.45);
 }
 
+/* Author display:flex must not override the hidden attribute. */
+#stateDock .dock-cluster[hidden],
+#stateDock .dock-cluster.is-hidden {
+  display: none !important;
+}
+
 .dock-cluster.anchor { border-color: rgba(226, 161, 90, 0.55); }
 
 .dock-label {
