@@ -30,7 +30,8 @@ import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
-  DEFAULT_OPEN, DOLLS, canToggleDoor, dollById, forcedOpen, segmentHitsSphere,
+  DEFAULT_OPEN, DOLLS, canToggleDoor, canToggleHatch, dollById, dollRooms,
+  forcedOpen, segmentHitsSphere,
 } from './rules.js';
 import {
   POD_KG, canAct, freshVitals, nukeRadTick, radiationZone, tickPodHeal, tickRadiationExposure,
@@ -51,6 +52,7 @@ const BUILD_W = 15;
 const FLOOR_H = 5;
 const FLOORS = 3;
 const sightMeshes = [];
+const throwMeshes = [];
 const DOOR_H = 2.1;
 const SPECIAL_DOOR_H = 5;
 const DOOR_T = 0.004;
@@ -867,6 +869,151 @@ function setHatchOpen(door, open) {
   return true;
 }
 
+function tryPlayerHatch(door) {
+  if (anchorReplayLocked(door)) {
+    setStatus('锚定建筑正在重演过去，不能改变');
+    return false;
+  }
+  if (walker && (walker.building?.kind === 'anchor' || door.building?.kind === 'anchor')) {
+    setStatus('在锚定建筑里不能改变门和小窗');
+    return false;
+  }
+  const decision = canToggleHatch(door.id, doorContext(door));
+  if (!decision.ok) {
+    setStatus(decision.message || `${door.id} 小窗不能开关`);
+    return false;
+  }
+  if (!setHatchOpen(door, !door.hatchOpen)) return false;
+  setStatus(decision.message || (door.hatchOpen ? `${door.id} 小窗已拉开` : `${door.id} 小窗已关上`));
+  return true;
+}
+
+function makeHatchWireMesh(width, height) {
+  const positions = [];
+  const step = 0.028;
+  for (let x = -width / 2; x <= width / 2 + 1e-6; x += step) {
+    positions.push(x, -height / 2, 0, x, height / 2, 0);
+  }
+  for (let y = -height / 2; y <= height / 2 + 1e-6; y += step) {
+    positions.push(-width / 2, y, 0, width / 2, y, 0);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: 0x6a737a,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const lines = new THREE.LineSegments(geo, mat);
+  lines.raycast = () => {};
+  markVisual(lines);
+  return lines;
+}
+
+function attachDoorArrow(record, leaf, {
+  x, y, z, fixed = false, visible = true, pickType = 'arrow',
+}) {
+  const wheel = new THREE.Group();
+  wheel.position.set(x, y, z);
+  wheel.visible = visible;
+
+  const ringGeo = new THREE.BufferGeometry();
+  const ringPos = [
+    ...makeCirclePositions(0.5, 48),
+    ...makeCirclePositions(0.38, 40),
+    ...makeCirclePositions(0.07, 16),
+  ];
+  ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
+  const [ringSolid, ringDash] = makeEdgeLines(ringGeo, wheelSolidMat, wheelDashMat);
+  markVisual(ringSolid);
+  markVisual(ringDash);
+  wheel.add(ringSolid, ringDash);
+
+  const arrow = new THREE.Group();
+  const arrowPos = [
+    0, 0.34, 0, -0.13, 0.16, 0,
+    0, 0.34, 0, 0.13, 0.16, 0,
+    -0.13, 0.16, 0, 0.13, 0.16, 0,
+    -0.04, 0.16, 0, -0.04, -0.02, 0,
+    0.04, 0.16, 0, 0.04, -0.02, 0,
+    -0.04, -0.02, 0, 0.04, -0.02, 0,
+  ];
+  const arrowGeo = new THREE.BufferGeometry();
+  arrowGeo.setAttribute('position', new THREE.Float32BufferAttribute(arrowPos, 3));
+  const arrowLine = arrowSolidMat.clone();
+  const arrowDash = arrowDashMat.clone();
+  arrowLine.color.set(0x9aa3ab);
+  arrowDash.color.set(0x9aa3ab);
+  lineMaterials.push(arrowLine, arrowDash);
+  if (renderer.domElement.width) {
+    arrowLine.resolution.set(renderer.domElement.width, renderer.domElement.height);
+    arrowDash.resolution.set(renderer.domElement.width, renderer.domElement.height);
+  }
+  const [arrowWire, arrowWireDash] = makeEdgeLines(arrowGeo, arrowLine, arrowDash);
+  markWire(arrowWire);
+  markWire(arrowWireDash);
+  arrow.add(arrowWire, arrowWireDash);
+  const arrowShape = new THREE.Shape();
+  arrowShape.moveTo(0, 0.4);
+  arrowShape.lineTo(0.16, 0.16);
+  arrowShape.lineTo(0.06, 0.16);
+  arrowShape.lineTo(0.06, -0.06);
+  arrowShape.lineTo(-0.06, -0.06);
+  arrowShape.lineTo(-0.06, 0.16);
+  arrowShape.lineTo(-0.16, 0.16);
+  arrowShape.closePath();
+  const arrowMat = new THREE.MeshBasicMaterial({
+    color: 0x9aa3ab,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const arrowMesh = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), arrowMat);
+  arrowMesh.position.z = -0.012;
+  arrowMesh.renderOrder = 3;
+  arrowMesh.raycast = () => {};
+  markSolid(arrowMesh);
+  const arrowPick = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), pickMat);
+  arrowPick.position.z = -0.02;
+  arrowPick.userData = { type: pickType, door: record };
+  markVisual(arrowPick);
+  arrow.add(arrowPick);
+  pickList.push(arrowPick);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xb7c0c8,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 40), ringMat);
+  ringMesh.position.z = -0.008;
+  ringMesh.renderOrder = 2;
+  ringMesh.raycast = () => {};
+  markSolid(ringMesh);
+  arrow.add(ringMesh, arrowMesh);
+  wheel.add(arrow);
+
+  const wheelPick = new THREE.Mesh(new THREE.CircleGeometry(0.52, 28), pickMat);
+  wheelPick.userData = { type: 'wheel', door: record };
+  markVisual(wheelPick);
+  wheel.add(wheelPick);
+  pickList.push(wheelPick);
+  leaf.add(wheel);
+
+  record.arrow = arrow;
+  record.wheel = wheel;
+  record.wheelPick = wheelPick;
+  record.arrowEast = false;
+  record.arrowFixed = !!fixed;
+  record.seal = record.seal || 'gray';
+  record.arrowMat = arrowMat;
+  record.arrowLine = arrowLine;
+  record.arrowDash = arrowDash;
+  return wheel;
+}
+
 function createDoor(floor, room, spec) {
   const y0 = floor * FLOOR_H;
   const leafW = spec.width - (spec.special ? 0 : LEAF_GAP);
@@ -979,106 +1126,44 @@ function createDoor(floor, room, spec) {
   }
 
   if (spec.special) {
-    const wheel = new THREE.Group();
-    wheel.position.set(
-      closedDirX * leafW / 2,
-      leafH / 2,
-      -spec.outsideZ * (DOOR_T / 2 + 0.025),
-    );
-    const ringGeo = new THREE.BufferGeometry();
-    const ringPos = [
-      ...makeCirclePositions(0.5, 48),
-      ...makeCirclePositions(0.38, 40),
-      ...makeCirclePositions(0.07, 16),
-    ];
-    ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
-    const [ringSolid, ringDash] = makeEdgeLines(ringGeo, wheelSolidMat, wheelDashMat);
-    markVisual(ringSolid);
-    markVisual(ringDash);
-    wheel.add(ringSolid, ringDash);
-
-    const arrow = new THREE.Group();
-    const arrowPos = [
-      0, 0.34, 0, -0.13, 0.16, 0,
-      0, 0.34, 0, 0.13, 0.16, 0,
-      -0.13, 0.16, 0, 0.13, 0.16, 0,
-      -0.04, 0.16, 0, -0.04, -0.02, 0,
-      0.04, 0.16, 0, 0.04, -0.02, 0,
-      -0.04, -0.02, 0, 0.04, -0.02, 0,
-    ];
-    const arrowGeo = new THREE.BufferGeometry();
-    arrowGeo.setAttribute('position', new THREE.Float32BufferAttribute(arrowPos, 3));
-    const arrowLine = arrowSolidMat.clone();
-    const arrowDash = arrowDashMat.clone();
-    arrowLine.color.set(0x9aa3ab);
-    arrowDash.color.set(0x9aa3ab);
-    lineMaterials.push(arrowLine, arrowDash);
-    if (renderer.domElement.width) {
-      arrowLine.resolution.set(renderer.domElement.width, renderer.domElement.height);
-      arrowDash.resolution.set(renderer.domElement.width, renderer.domElement.height);
-    }
-    const [arrowWire, arrowWireDash] = makeEdgeLines(arrowGeo, arrowLine, arrowDash);
-    markWire(arrowWire);
-    markWire(arrowWireDash);
-    arrow.add(arrowWire, arrowWireDash);
-    const arrowShape = new THREE.Shape();
-    arrowShape.moveTo(0, 0.4);
-    arrowShape.lineTo(0.16, 0.16);
-    arrowShape.lineTo(0.06, 0.16);
-    arrowShape.lineTo(0.06, -0.06);
-    arrowShape.lineTo(-0.06, -0.06);
-    arrowShape.lineTo(-0.06, 0.16);
-    arrowShape.lineTo(-0.16, 0.16);
-    arrowShape.closePath();
-    const arrowMat = new THREE.MeshBasicMaterial({
-      color: 0x9aa3ab,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
+    attachDoorArrow(record, leaf, {
+      x: closedDirX * leafW / 2,
+      y: leafH / 2,
+      z: -spec.outsideZ * (DOOR_T / 2 + 0.025),
+      fixed: false,
+      visible: true,
     });
-    const arrowMesh = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), arrowMat);
-    arrowMesh.position.z = -0.012;
-    arrowMesh.renderOrder = 3;
-    arrowMesh.raycast = () => {};
-    markSolid(arrowMesh);
-    const arrowPick = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), pickMat);
-    arrowPick.position.z = -0.02;
-    arrowPick.userData = { type: 'arrow', door: record };
-    markVisual(arrowPick);
-    arrow.add(arrowPick);
-    pickList.push(arrowPick);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xb7c0c8,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
+  } else if (id === '2-5') {
+    // Floor-2 explore arrow: inside face, above the hatch, always points up.
+    attachDoorArrow(record, leaf, {
+      x: closedDirX * leafW / 2,
+      y: HATCH_Y + HATCH_H / 2 + 0.32,
+      z: -spec.outsideZ * (DOOR_T / 2 + 0.025),
+      fixed: true,
+      visible: false,
     });
-    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 40), ringMat);
-    ringMesh.position.z = -0.008;
-    ringMesh.renderOrder = 2;
-    ringMesh.raycast = () => {};
-    markSolid(ringMesh);
-    arrow.add(ringMesh, arrowMesh);
-    wheel.add(arrow);
+  }
 
-    const wheelPick = new THREE.Mesh(
-      new THREE.CircleGeometry(0.52, 28),
-      pickMat,
+  if (dollRooms().has(id)) {
+    const grill = makeHatchWireMesh(HATCH_W * 0.96, HATCH_H * 0.96);
+    grill.position.set(closedDirX * leafW / 2, HATCH_Y, 0);
+    leaf.add(grill);
+    const throwPlane = new THREE.Mesh(
+      new THREE.BoxGeometry(HATCH_W, HATCH_H, DOOR_T + 0.02),
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
     );
-    wheelPick.userData = { type: 'wheel', door: record };
-    markVisual(wheelPick);
-    wheel.add(wheelPick);
-    pickList.push(wheelPick);
-    leaf.add(wheel);
-    record.arrow = arrow;
-    record.wheelPick = wheelPick;
-    record.arrowEast = false;
-    record.seal = 'gray';
-    record.arrowMat = arrowMat;
-    record.arrowLine = arrowLine;
-    record.arrowDash = arrowDash;
+    throwPlane.position.set(closedDirX * leafW / 2, HATCH_Y, 0);
+    throwPlane.userData = { type: 'hatch-mesh', door: record, blocksThrow: true };
+    markVisual(throwPlane);
+    leaf.add(throwPlane);
+    throwMeshes.push(throwPlane);
+    record.hatchMesh = grill;
+    record.hatchThrow = throwPlane;
   }
 
   pivot.userData.openAngle = openAngle;
@@ -1106,6 +1191,67 @@ function refreshDoorFaces(door) {
 
 function specialDoor(b) {
   return b?.doors.find((d) => d.special) || null;
+}
+
+function isFloor2Explore() {
+  return currentDoll === 'andre';
+}
+
+// Door used for reality/anchor arrow alignment and seal branding.
+function alignDoor(b) {
+  if (!b) return null;
+  if (isFloor2Explore()) return b.doors.find((d) => d.id === '2-5') || null;
+  return specialDoor(b);
+}
+
+function syncExploreArrows() {
+  const explore = isFloor2Explore();
+  for (const building of buildings) {
+    for (const door of building.doors) {
+      if (!door.wheel) continue;
+      if (door.id === '2-5' && door.arrowFixed) door.wheel.visible = explore;
+      if (door.special) door.wheel.visible = !explore;
+    }
+  }
+}
+
+function applyExploreMode() {
+  const explore = isFloor2Explore();
+  if (explore) {
+    visibleFloors.clear();
+    visibleFloors.add(1);
+  } else {
+    visibleFloors.clear();
+    visibleFloors.add(0).add(1).add(2);
+  }
+  document.querySelectorAll('[data-floor]').forEach((btn) => {
+    const floor = btn.dataset.floor;
+    const active = explore ? floor === '1' : floor === 'all';
+    btn.classList.toggle('active', active);
+    btn.disabled = explore && floor !== '1';
+  });
+  const labels = explore
+    ? { out: '关', inn: '开', outTitle: '2-5 门关闭', inTitle: '2-5 门打开' }
+    : { out: '外', inn: '内', outTitle: '现实门关闭', inTitle: '现实门开启' };
+  for (const prefix of ['real', 'anchor']) {
+    const outBtn = document.getElementById(`${prefix}Out`);
+    const inBtn = document.getElementById(`${prefix}In`);
+    const upBtn = document.getElementById(`${prefix}Up`);
+    const lockBtn = document.getElementById(`${prefix}Lock`);
+    if (outBtn) {
+      outBtn.textContent = labels.out;
+      outBtn.title = prefix === 'real' ? labels.outTitle : labels.outTitle.replace('现实', '锚定');
+    }
+    if (inBtn) {
+      inBtn.textContent = labels.inn;
+      inBtn.title = prefix === 'real' ? labels.inTitle : labels.inTitle.replace('现实', '锚定');
+    }
+    if (upBtn) upBtn.hidden = explore;
+    if (lockBtn) lockBtn.hidden = explore;
+  }
+  syncExploreArrows();
+  applyFloorVisibility();
+  refreshStateButtons();
 }
 
 function basisFrom(pos, dir, normal) {
@@ -1148,8 +1294,11 @@ function arrowWorldBasis(door) {
 let aligning = false;
 function alignReality() {
   if (aligning || !anchor || !reality) return;
-  const local = arrowLocalBasis(reality.root, specialDoor(reality));
-  const world = arrowWorldBasis(specialDoor(anchor));
+  const realArrow = alignDoor(reality);
+  const anchorArrow = alignDoor(anchor);
+  if (!realArrow?.arrow || !anchorArrow?.arrow) return;
+  const local = arrowLocalBasis(reality.root, realArrow);
+  const world = arrowWorldBasis(anchorArrow);
   const next = basisFrom(world.pos, world.dir, world.normal)
     .multiply(basisFrom(local.pos, local.dir, local.normal).invert());
   next.decompose(reality.root.position, reality.root.quaternion, reality.root.scale);
@@ -1240,6 +1389,16 @@ function removeAnchor() {
       node = node.parent;
     }
   }
+  for (let i = throwMeshes.length - 1; i >= 0; i -= 1) {
+    let node = throwMeshes[i];
+    while (node) {
+      if (node === doomed.root) {
+        throwMeshes.splice(i, 1);
+        break;
+      }
+      node = node.parent;
+    }
+  }
   seal.echo = null;
   seal.echoPods = null;
   seal.echoBarriers = null;
@@ -1274,9 +1433,11 @@ function makeAnchor(source = 'copy') {
     if (!dst) continue;
     setDoorOpen(dst, src.open);
     setHatchOpen(dst, !!src.hatchOpen);
-    if (src.special && dst.special) {
-      dst.arrowEast = !!src.arrowEast;
-      if (dst.arrow) dst.arrow.rotation.z = dst.arrowEast ? Math.PI / 2 : 0;
+    if (src.arrow && dst.arrow) {
+      if (!dst.arrowFixed) {
+        dst.arrowEast = !!src.arrowEast;
+        dst.arrow.rotation.z = dst.arrowEast ? Math.PI / 2 : 0;
+      }
       paintArrow(dst, src.seal || 'gray');
     }
   }
@@ -1287,6 +1448,7 @@ function makeAnchor(source = 'copy') {
   anchor.root.quaternion.copy(reality.root.quaternion);
   anchor.root.updateMatrixWorld(true);
   alignReality();
+  syncExploreArrows();
   applyFloorVisibility();
   applyShownBuildings();
   document.getElementById('removeAnchor').disabled = false;
@@ -1319,7 +1481,7 @@ function setDoorOpen(door, open) {
     btn.classList.toggle('open', open);
   }
   if (changed && door.building?.kind === 'real' && !applyingReplay) recordSeal({ type: 'door', id: door.id, open });
-  if (door.special) {
+  if (door.special || (door.arrow && door === alignDoor(door.building))) {
     alignReality();
     refreshStateButtons();
   }
@@ -1490,6 +1652,12 @@ function setArrowEast(door, east) {
     refreshStateButtons();
     return false;
   }
+  if (!door?.arrow) return false;
+  if (door.arrowFixed) {
+    setStatus(`${door.id} 箭头固定向上，不能旋转`);
+    refreshStateButtons();
+    return false;
+  }
   const changed = door.arrowEast !== east;
   door.arrowEast = east;
   door.arrow.rotation.z = east ? Math.PI / 2 : 0;
@@ -1517,17 +1685,18 @@ function paintChip(id, on, disabled) {
 }
 
 function refreshStateButtons() {
-  const realDoor = specialDoor(reality);
-  const anchorDoor = specialDoor(anchor);
+  const realDoor = alignDoor(reality);
+  const anchorDoor = alignDoor(anchor);
+  const explore = isFloor2Explore();
   const anchorBlocked = !anchorDoor || !!seal.phase;
   paintChip('realOut', !!realDoor && !realDoor.open, false);
   paintChip('realIn', !!realDoor && realDoor.open, false);
-  paintChip('realUp', !!realDoor && !realDoor.arrowEast, false);
-  paintChip('realLock', !!realDoor && realDoor.arrowEast, false);
+  paintChip('realUp', !!realDoor && !realDoor.arrowEast && !explore, explore);
+  paintChip('realLock', !!realDoor && !!realDoor.arrowEast && !explore, explore);
   paintChip('anchorOut', !!anchorDoor && !anchorDoor.open, anchorBlocked);
   paintChip('anchorIn', !!anchorDoor && anchorDoor.open, anchorBlocked);
-  paintChip('anchorUp', !!anchorDoor && !anchorDoor.arrowEast, anchorBlocked);
-  paintChip('anchorLock', !!anchorDoor && anchorDoor.arrowEast, anchorBlocked);
+  paintChip('anchorUp', !!anchorDoor && !anchorDoor.arrowEast && !explore, anchorBlocked || explore);
+  paintChip('anchorLock', !!anchorDoor && !!anchorDoor.arrowEast && !explore, anchorBlocked || explore);
 }
 
 function buildingName(b) {
@@ -2210,9 +2379,7 @@ function activatePick(result) {
       return;
     }
     if (type === 'hatch') {
-      const door = chosen.object.userData.door;
-      if (!setHatchOpen(door, !door.hatchOpen)) return;
-      setStatus(door.hatchOpen ? `${door.id} 小窗已拉开` : `${door.id} 小窗已关上`);
+      tryPlayerHatch(chosen.object.userData.door);
       return;
     }
     if (type === 'shell') {
@@ -2229,12 +2396,21 @@ function activatePick(result) {
     }
     if (type === 'arrow' || type === 'wheel') {
       const door = chosen.object.userData.door;
-      if (type === 'wheel' && door.special && door.building?.kind === 'real') {
+      const sealTarget = door === alignDoor(door.building);
+      if ((type === 'wheel' || door.arrowFixed) && sealTarget && door.building?.kind === 'real') {
         openSealChoices();
+        return;
+      }
+      if (door.arrowFixed) {
+        setStatus(`${door.id} 箭头固定向上，点击圆盘烙印`);
         return;
       }
       if (walker && (walker.building?.kind === 'anchor' || door.building?.kind === 'anchor')) {
         setStatus('在锚定建筑里不能改变门和箭头');
+        return;
+      }
+      if (isFloor2Explore() && door.special) {
+        setStatus('二层探索模式对齐 2-5 箭头，不再使用 1-2 箭头');
         return;
       }
       setArrowEast(door, !door.arrowEast);
@@ -3171,12 +3347,12 @@ function writeReplayDoor(door, item) {
     }
     changed = true;
   }
-  if (door.special && door.arrowEast !== !!item.arrowEast) {
+  if (door.arrow && !door.arrowFixed && door.arrowEast !== !!item.arrowEast) {
     door.arrowEast = !!item.arrowEast;
-    if (door.arrow) door.arrow.rotation.z = door.arrowEast ? Math.PI / 2 : 0;
+    door.arrow.rotation.z = door.arrowEast ? Math.PI / 2 : 0;
     changed = true;
   }
-  if (door.special && item.seal && door.seal !== item.seal) paintArrow(door, item.seal);
+  if (door.arrow && item.seal && door.seal !== item.seal) paintArrow(door, item.seal);
   if (item.hatchOpen != null && door.hatchOpen !== !!item.hatchOpen) {
     setHatchOpen(door, !!item.hatchOpen);
     changed = true;
@@ -3272,7 +3448,7 @@ function stampAnchorMark() {
     setSealNotice('同一时间只能有一个锚定印记', true);
     return;
   }
-  paintArrow(specialDoor(reality), 'green');
+  paintArrow(alignDoor(reality), 'green');
   seal.branded = true;
   seal.brandAt = sealNowSeconds();
   seal.snapshot = captureSealSnapshot();
@@ -3323,7 +3499,7 @@ function eraseAnchorMark() {
   showReal = true;
   showAnchor = false;
   applyShownBuildings();
-  paintArrow(specialDoor(reality), 'gray');
+  paintArrow(alignDoor(reality), 'gray');
   seal.branded = false;
   seal.brandAt = 0;
   seal.snapshot = null;
@@ -3360,9 +3536,9 @@ function stampReturnMark() {
     ? { snapshot: seal.nextSnapshot, brandAt: seal.nextBrandAt, events: seal.nextEvents }
     : { snapshot: seal.snapshot, brandAt: seal.brandAt, events: seal.events };
   seal.returnBind = bound;
-  const door = specialDoor(reality);
+  const door = alignDoor(reality);
   paintArrow(door, 'red');
-  recordSeal({ type: 'seal', id: door.id, seal: 'red' });
+  if (door) recordSeal({ type: 'seal', id: door.id, seal: 'red' });
   seal.returnMarked = true;
   const note = seal.nextBrandAt
     ? '已烙回归印记。它只绑定上一次触发时记下的新世界，和眼前这个锚定世界无关'
@@ -3464,14 +3640,16 @@ function triggerReturnMark() {
   seal.returnMarked = false;
   seal.returnBind = null;
   seal.branded = true;
-  const door = specialDoor(reality);
+  const door = alignDoor(reality);
   paintArrow(door, 'green');
-  seal.live.events.push({
-    t: now - seal.live.brandAt,
-    type: 'seal',
-    id: door.id,
-    seal: 'green',
-  });
+  if (door) {
+    seal.live.events.push({
+      t: now - seal.live.brandAt,
+      type: 'seal',
+      id: door.id,
+      seal: 'green',
+    });
+  }
   seal.nextSnapshot = captureSealSnapshot();
   seal.nextBrandAt = now;
   seal.nextEvents = [];
@@ -3789,6 +3967,7 @@ function placeMeteor(building) {
 
 // One sleep pod per doll room. Sized so a 1 m figure lies inside without clipping.
 const POD_DEFS = [
+  { room: '2-1', x: 2.5, z: 2.35, yaw: 0 },
   { room: '2-2', x: 10, z: 2.35, yaw: 0 },
   { room: '2-4', x: 17.5, z: 12.65, yaw: Math.PI },
   { room: '2-5', x: 12.5, z: 12.65, yaw: Math.PI },
@@ -4811,15 +4990,18 @@ function clearThrowPath(worldPoint, ignoreHostId = null) {
   if (dist > 22) return false;
   raycaster.set(eye, dir.multiplyScalar(1 / dist));
   raycaster.far = Math.max(0.05, dist - 0.08);
-  const blockers = sightMeshes.filter((mesh) => {
-    if (!isShown(mesh)) return false;
-    // The film on the target itself should not block throwing onto that object.
-    if (ignoreHostId) {
-      const owner = barriers.find((item) => item.film === mesh || item.filmPick === mesh);
-      if (owner?.host === ignoreHostId) return false;
-    }
-    return true;
-  });
+  const blockers = [
+    ...sightMeshes.filter((mesh) => {
+      if (!isShown(mesh)) return false;
+      // The film on the target itself should not block throwing onto that object.
+      if (ignoreHostId) {
+        const owner = barriers.find((item) => item.film === mesh || item.filmPick === mesh);
+        if (owner?.host === ignoreHostId) return false;
+      }
+      return true;
+    }),
+    ...throwMeshes.filter((mesh) => isShown(mesh)),
+  ];
   const hit = raycaster.intersectObjects(blockers, false)[0];
   raycaster.far = Infinity;
   return !hit;
@@ -6626,18 +6808,51 @@ function syncWalkerCamera() {
   camera.lookAt(controls.target);
 }
 
+function transferAlignSealPaint(prevExplore, nextExplore) {
+  if (!reality || prevExplore === nextExplore) return;
+  const from = prevExplore
+    ? reality.doors.find((d) => d.id === '2-5')
+    : specialDoor(reality);
+  const to = nextExplore
+    ? reality.doors.find((d) => d.id === '2-5')
+    : specialDoor(reality);
+  if (!from?.arrow || !to?.arrow || from === to) return;
+  const color = from.seal || 'gray';
+  paintArrow(to, color);
+  if (color !== 'gray') paintArrow(from, 'gray');
+  if (anchor) {
+    const aFrom = prevExplore
+      ? anchor.doors.find((d) => d.id === '2-5')
+      : specialDoor(anchor);
+    const aTo = nextExplore
+      ? anchor.doors.find((d) => d.id === '2-5')
+      : specialDoor(anchor);
+    if (aFrom?.arrow && aTo?.arrow && aFrom !== aTo) {
+      paintArrow(aTo, aFrom.seal || 'gray');
+      if ((aFrom.seal || 'gray') !== 'gray') paintArrow(aFrom, 'gray');
+    }
+  }
+}
+
 function switchDoll(id) {
   const look = dollById(id);
+  const prevExplore = isFloor2Explore();
   currentDoll = look.id;
+  const nextExplore = isFloor2Explore();
+  transferAlignSealPaint(prevExplore, nextExplore);
   applyWalkerOutfit();
   refreshCharMenu();
+  applyExploreMode();
+  if (anchor) alignReality();
   if (!walker) {
-    setStatus(`已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
+    setStatus(nextExplore
+      ? `已选定 ${look.name}（${look.room}）。二层探索模式：只显示 2 层，对齐 2-5 箭头`
+      : `已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
   const def = POD_DEFS.find((item) => item.room === look.room) || POD_DEFS[0];
-  const side = look.room === '2-2' ? 0.62 : -0.62;
+  const side = look.room === '2-2' || look.room === '2-1' ? 0.62 : -0.62;
   walker.pos.set(
     def.x + Math.sin(def.yaw) * side,
     5,
@@ -6651,7 +6866,9 @@ function switchDoll(id) {
   walker.wakeUntil = performance.now() + 1400;
   setWalkerView('first');
   syncHealthBar();
-  setStatus(`${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
+  setStatus(nextExplore
+    ? `${look.name} 在 ${look.room} 休眠仓醒来。二层探索模式：只显示 2 层，对齐 2-5 箭头`
+    : `${look.name} 在 ${look.room} 休眠仓醒来。世界没有改变`);
 }
 
 function enterWalker() {
@@ -7390,6 +7607,13 @@ document.getElementById('resetView').addEventListener('click', () => {
 document.getElementById('floorToggle').addEventListener('click', (event) => {
   const btn = event.target.closest('[data-floor]');
   if (!btn) return;
+  if (isFloor2Explore()) {
+    visibleFloors.clear();
+    visibleFloors.add(1);
+    applyFloorVisibility();
+    setStatus('André 二层探索模式固定只显示 2 层');
+    return;
+  }
   visibleFloors.clear();
   if (btn.dataset.floor === 'all') visibleFloors.add(0).add(1).add(2);
   else visibleFloors.add(Number(btn.dataset.floor));
@@ -7448,41 +7672,59 @@ function bindStateChip(id, kind, apply) {
       setStatus('请先复制锚定建筑');
       return;
     }
-    const door = specialDoor(building);
+    const door = alignDoor(building);
     if (!door) return;
     const who = kind === 'anchor' ? '锚定' : '现实';
     apply(door, who);
   });
 }
 bindStateChip('realOut', 'real', (door, who) => {
+  if (isFloor2Explore()) {
+    if (!setDoorOpen(door, false)) return;
+    setStatus(`${who} 2-5 门已关闭`);
+    return;
+  }
   setDoorOpen(door, false);
   setStatus(`${who} 1-2 门已关闭`);
 });
 bindStateChip('realIn', 'real', (door, who) => {
+  if (isFloor2Explore()) {
+    if (!setDoorOpen(door, true)) return;
+    setStatus(`${who} 2-5 门已打开`);
+    return;
+  }
   setDoorOpen(door, true);
   setStatus(`${who} 1-2 门已向内打开`);
 });
 bindStateChip('realUp', 'real', (door, who) => {
+  if (isFloor2Explore()) return;
   setArrowEast(door, false);
   setStatus(`${who}箭头已向上，记为锁，并与另一栋贴合`);
 });
 bindStateChip('realLock', 'real', (door, who) => {
+  if (isFloor2Explore()) return;
   setArrowEast(door, true);
   setStatus(`${who}箭头已朝东，记为开，并与另一栋贴合`);
 });
 bindStateChip('anchorOut', 'anchor', (door, who) => {
   if (!setDoorOpen(door, false)) return;
-  setStatus(`${who} 1-2 门已关闭，现实建筑已重新贴合`);
+  setStatus(isFloor2Explore()
+    ? `${who} 2-5 门已关闭，现实建筑已重新贴合`
+    : `${who} 1-2 门已关闭，现实建筑已重新贴合`);
 });
 bindStateChip('anchorIn', 'anchor', (door, who) => {
   if (!setDoorOpen(door, true)) return;
-  setStatus(`${who} 1-2 门已向内打开，现实建筑已重新贴合`);
+  setStatus(isFloor2Explore()
+    ? `${who} 2-5 门已打开，现实建筑已重新贴合`
+    : `${who} 1-2 门已向内打开，现实建筑已重新贴合`);
 });
 bindStateChip('anchorUp', 'anchor', (door, who) => {
+  if (isFloor2Explore()) return;
   if (!setArrowEast(door, false)) return;
   setStatus(`${who}箭头已向上，记为锁，现实建筑已重新贴合`);
 });
 bindStateChip('anchorLock', 'anchor', (door, who) => {
+  if (isFloor2Explore()) return;
   if (!setArrowEast(door, true)) return;
   setStatus(`${who}箭头已朝东，记为开，现实建筑已重新贴合`);
 });
@@ -8534,6 +8776,7 @@ function frame() {
 }
 refreshStateButtons();
 refreshCharMenu();
+applyExploreMode();
 resize();
 document.addEventListener('pointerdown', (event) => {
   if (event.target.closest('#sealClock')) return;
@@ -8555,6 +8798,8 @@ if (import.meta.env.DEV) {
     applyFloorVisibility,
     buildings,
     specialDoor,
+    alignDoor,
+    isFloor2Explore,
     setArrowEast,
     setDoorOpen,
     makeAnchor,

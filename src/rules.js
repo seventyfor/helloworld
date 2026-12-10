@@ -3,6 +3,7 @@ export const SIGNAL_PERIOD = 48 * 3600;
 export const DOOR_HOLD = 10 * 60;
 
 export const DOLLS = [
+  { id: 'andre', name: 'André', room: '2-1', hair: 0x2a1c14, coat: 0x3d4f3a, shirt: 0xd8d2c4, pants: 0x1c1c1c, hairLong: false },
   { id: 'bolchi', name: 'Bolchi', room: '2-4', hair: 0xb5b5b5, coat: 0x4a3428, shirt: 0x4a3428, pants: 0x2c3a55, hairLong: false },
   { id: 'cecilia', name: 'Cecilia', room: '2-2', hair: 0xf4f4f4, coat: 0xf7f7f7, shirt: 0xf7f7f7, pants: 0xe4e4e4, hairLong: true },
   { id: 'deepak', name: 'Deepak', room: '2-5', hair: 0x1a1a1a, coat: 0xf4f4f4, shirt: 0xf4f4f4, pants: 0x161616, hairLong: false },
@@ -11,9 +12,33 @@ export const DOLLS = [
 ];
 
 // Default open at spawn; players may freely open/close (not forced every tick).
-export const DEFAULT_OPEN = new Set(['1-1', '1-4', '1-7', '2-5']);
-const ALWAYS_LOCKED = new Set(['2-1', '2-3', '3-1', '3-3', '3-4', '3-5', '3-6', '3-7']);
-const DOLL_DOOR = { '2-2': 'cecilia', '2-4': 'bolchi', '2-6': 'echo', '2-7': 'fina' };
+export const DEFAULT_OPEN = new Set(['1-1', '1-4', '1-7']);
+const ALWAYS_LOCKED = new Set(['2-3', '3-1', '3-3', '3-4', '3-5', '3-6', '3-7']);
+const DOLL_DOOR = {
+  '2-1': 'andre',
+  '2-2': 'cecilia',
+  '2-4': 'bolchi',
+  '2-5': 'deepak',
+  '2-6': 'echo',
+  '2-7': 'fina',
+};
+
+export function dollDoorOwner(id) {
+  return DOLL_DOOR[id] || null;
+}
+
+export function dollRooms() {
+  return new Set(Object.keys(DOLL_DOOR));
+}
+
+export function canControlDollDoor(id, dollId) {
+  const owner = DOLL_DOOR[id];
+  if (!owner) return true;
+  if (dollId === owner) return true;
+  // André may also operate Deepak's 2-5 door and hatch.
+  if (id === '2-5' && dollId === 'andre') return true;
+  return false;
+}
 
 export function lastSignalAt(seconds) {
   if (seconds + 1e-9 < SIGNAL_START) return null;
@@ -43,8 +68,18 @@ export function forcedOpen(id, ctx) {
   if (id === '3-2' && (ctx.locked32 || (ctx.open32At != null && ctx.seconds - ctx.open32At >= DOOR_HOLD))) {
     return false;
   }
-  if (DOLL_DOOR[id] && ctx.open && ctx.doll !== DOLL_DOOR[id]) return false;
+  if (DOLL_DOOR[id] && ctx.open && !canControlDollDoor(id, ctx.doll)) return false;
   return null;
+}
+
+function dollDoorDenied(id, dollId) {
+  const owner = DOLL_DOOR[id];
+  if (!owner || canControlDollDoor(id, dollId)) return null;
+  const doll = DOLLS.find((item) => item.id === owner);
+  if (id === '2-5') {
+    return { ok: false, message: '2-5 只认 Deepak，André 也可操作' };
+  }
+  return { ok: false, message: `${id} 只认 ${doll.name}，其他人打不开` };
 }
 
 // Player tries to open or close. Returns whether the click is allowed.
@@ -97,12 +132,20 @@ export function canToggleDoor(id, open, ctx) {
     if (!ctx.open) return { ok: false, message: '3-2 已经关着' };
     return { ok: true, message: '3-2 已关闭' };
   }
-  const owner = DOLL_DOOR[id];
-  if (owner && open && ctx.doll !== owner) {
-    const doll = DOLLS.find((item) => item.id === owner);
-    return { ok: false, message: `${id} 只认 ${doll.name}，其他人打不开` };
-  }
+  const denied = dollDoorDenied(id, ctx.doll);
+  if (denied) return denied;
   return { ok: true, message: '' };
+}
+
+export function canToggleHatch(id, ctx) {
+  const denied = dollDoorDenied(id, ctx.doll);
+  if (denied) {
+    return {
+      ok: false,
+      message: denied.message.replace('打不开', '不能开关小窗').replace('也可操作', '也可开关小窗'),
+    };
+  }
+  return { ok: true };
 }
 
 export function segmentHitsSphere(ax, ay, az, bx, by, bz, cx, cy, cz, radius) {

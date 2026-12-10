@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DOLLS, canToggleDoor, door13Open, forcedOpen, lastSignalAt, segmentHitsSphere } from './rules.js';
+import {
+  DOLLS, canToggleDoor, canToggleHatch, door13Open, forcedOpen, lastSignalAt, segmentHitsSphere,
+} from './rules.js';
 
 test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
   assert.equal(lastSignalAt(8 * 3600), null);
@@ -15,11 +17,20 @@ test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
 test('floor doors follow who may open them', () => {
   assert.equal(forcedOpen('1-1', {}), null);
   assert.equal(forcedOpen('3-7', {}), false);
-  assert.equal(forcedOpen('2-5', {}), null);
+  assert.equal(forcedOpen('2-5', { open: true, doll: 'bolchi' }), false);
+  assert.equal(forcedOpen('2-5', { open: true, doll: 'deepak' }), null);
+  assert.equal(forcedOpen('2-5', { open: true, doll: 'andre' }), null);
   assert.equal(canToggleDoor('1-1', false, { open: true }).ok, true);
   assert.equal(canToggleDoor('1-4', true, { open: false }).ok, true);
   assert.equal(canToggleDoor('1-7', false, { open: true }).ok, true);
-  assert.equal(canToggleDoor('2-5', true, { open: false }).ok, true);
+  assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'deepak' }).ok, true);
+  assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'andre' }).ok, true);
+  assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'bolchi' }).ok, false);
+  assert.equal(canToggleDoor('2-1', true, { open: false, doll: 'andre' }).ok, true);
+  assert.equal(canToggleDoor('2-1', true, { open: false, doll: 'deepak' }).ok, false);
+  assert.equal(canToggleHatch('2-5', { doll: 'andre' }).ok, true);
+  assert.equal(canToggleHatch('2-5', { doll: 'cecilia' }).ok, false);
+  assert.equal(canToggleHatch('2-1', { doll: 'andre' }).ok, true);
   assert.equal(canToggleDoor('1-5', true, { metalOn15: false }).ok, false);
   assert.equal(canToggleDoor('1-5', true, { metalOn15: true }).ok, true);
   assert.equal(canToggleDoor('2-4', true, { doll: 'cecilia' }).ok, false);
@@ -51,9 +62,10 @@ test('men and Fina have short hair, Cecilia and Echo have long hair', () => {
     const long = doll.id === 'cecilia' || doll.id === 'echo';
     assert.equal(doll.hairLong, long, doll.name);
   }
+  assert.ok(DOLLS.some((doll) => doll.id === 'andre' && doll.room === '2-1'));
 });
 
 test('a barrier film blocks a sight line that crosses it', () => {
-  assert.equal(segmentHitsSphere(0, 1, 0, 0, 1, 4, 0, 1, 2, 0.5), true);
-  assert.equal(segmentHitsSphere(0, 1, 0, 0, 1, 4, 3, 1, 2, 0.5), false);
+  assert.equal(segmentHitsSphere(0, 0, 0, 2, 0, 0, 1, 0, 0, 0.2), true);
+  assert.equal(segmentHitsSphere(0, 0, 0, 2, 0, 0, 1, 1, 0, 0.2), false);
 });
