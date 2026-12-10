@@ -506,48 +506,76 @@ function makeRingDoor({
   leafMat.side = THREE.DoubleSide;
   const leaf = new THREE.Mesh(geo, leafMat);
   markSolid(leaf);
+  // Zero-thickness leaves cast ugly strip shadows across the feed cut.
+  leaf.castShadow = false;
   pivot.add(leaf);
 
-  // Floor labels on both faces at door mid-height.
-  const stampW = 0.42;
-  const midLocal = toLocal(mid.x, y0 + DOOR_H * 0.62, mid.z);
   const radial = new THREE.Vector3(mid.x - cx, 0, mid.z - cz).normalize();
-  const stampIn = makeDoorStamp(String(floorNo), stampW, stampW);
-  stampIn.position.copy(midLocal).addScaledVector(radial, -0.01);
-  stampIn.lookAt(
-    stampIn.position.x - radial.x,
-    stampIn.position.y,
-    stampIn.position.z - radial.z,
-  );
-  markSolid(stampIn);
-  stampIn.raycast = () => {};
-  pivot.add(stampIn);
-  const stampOut = makeDoorStamp(String(floorNo), stampW, stampW);
-  stampOut.position.copy(midLocal).addScaledVector(radial, 0.01);
-  stampOut.lookAt(
-    stampOut.position.x + radial.x,
-    stampOut.position.y,
-    stampOut.position.z + radial.z,
-  );
-  markSolid(stampOut);
-  stampOut.raycast = () => {};
-  pivot.add(stampOut);
-  // Feed opening is cut into the leaf itself (no extra frame bars — they read as stray strips).
+  // Outer doors keep floor stamps. Inner feed doors skip them — the dark brown
+  // plates sat right above the 送饭口 and read as a stray brown strip.
+  if (!withFeed) {
+    const stampW = 0.42;
+    const midLocal = toLocal(mid.x, y0 + DOOR_H * 0.62, mid.z);
+    const stampIn = makeDoorStamp(String(floorNo), stampW, stampW);
+    stampIn.position.copy(midLocal).addScaledVector(radial, -0.01);
+    stampIn.lookAt(
+      stampIn.position.x - radial.x,
+      stampIn.position.y,
+      stampIn.position.z - radial.z,
+    );
+    markSolid(stampIn);
+    stampIn.raycast = () => {};
+    pivot.add(stampIn);
+    const stampOut = makeDoorStamp(String(floorNo), stampW, stampW);
+    stampOut.position.copy(midLocal).addScaledVector(radial, 0.01);
+    stampOut.lookAt(
+      stampOut.position.x + radial.x,
+      stampOut.position.y,
+      stampOut.position.z + radial.z,
+    );
+    markSolid(stampOut);
+    stampOut.raycast = () => {};
+    pivot.add(stampOut);
+  }
 
-  // Invisible pick volume along the chord (easier to click than the thin arc).
+  // Invisible pick volume(s) along the chord — never fill the feed opening.
   const chord = Math.hypot(j1.x - j0.x, j1.z - j0.z);
-  const pick = new THREE.Mesh(
-    new THREE.BoxGeometry(chord, DOOR_H, 0.18),
-    new THREE.MeshBasicMaterial({ visible: false }),
-  );
-  pick.position.set(
-    (j1.x + j0.x) / 2 - j0.x,
-    y0 + DOOR_H / 2,
-    (j1.z + j0.z) / 2 - j0.z,
-  );
   const closedDir = new THREE.Vector3(j1.x - j0.x, 0, j1.z - j0.z).normalize();
-  pick.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), closedDir);
-  pivot.add(pick);
+  const pickMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    colorWrite: false,
+  });
+  const mkPickBox = (width, height, localCenterY) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.18), pickMat);
+    mesh.position.set(
+      (j1.x + j0.x) / 2 - j0.x,
+      localCenterY,
+      (j1.z + j0.z) / 2 - j0.z,
+    );
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), closedDir);
+    return mesh;
+  };
+  let pick;
+  if (withFeed) {
+    // Left / right full-height + panel above the 30 cm feed hole only.
+    const feedW = FEED_WIN;
+    const sideW = Math.max(0.08, (chord - feedW) / 2);
+    const pickGroup = new THREE.Group();
+    const left = mkPickBox(sideW, DOOR_H, y0 + DOOR_H / 2);
+    left.position.addScaledVector(closedDir, -(feedW / 2 + sideW / 2));
+    const right = mkPickBox(sideW, DOOR_H, y0 + DOOR_H / 2);
+    right.position.addScaledVector(closedDir, feedW / 2 + sideW / 2);
+    const topH = Math.max(0.1, DOOR_H - FEED_WIN);
+    const top = mkPickBox(chord, topH, y0 + FEED_WIN + topH / 2);
+    pickGroup.add(left, right, top);
+    pick = pickGroup;
+    pivot.add(pickGroup);
+  } else {
+    pick = mkPickBox(chord, DOOR_H, y0 + DOOR_H / 2);
+    pivot.add(pick);
+  }
 
   const openSign = Math.sign(
     new THREE.Vector3().crossVectors(closedDir, inward).y || 1,
@@ -572,8 +600,12 @@ function makeRingDoor({
   };
   leaf.userData.type = 'tower-door';
   leaf.userData.door = record;
-  pick.userData.type = 'tower-door';
-  pick.userData.door = record;
+  const tagPick = (obj) => {
+    obj.userData.type = 'tower-door';
+    obj.userData.door = record;
+  };
+  if (pick.isGroup) pick.children.forEach(tagPick);
+  else tagPick(pick);
   return record;
 }
 

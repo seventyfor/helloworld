@@ -2465,7 +2465,13 @@ function buildTowerComplex() {
   towerDoors.length = 0;
   for (const door of towerComplex.doors || []) {
     towerDoors.push(door);
-    if (door.pick) pickList.push(door.pick);
+    if (door.pick) {
+      if (door.pick.isGroup) {
+        for (const child of door.pick.children) pickList.push(child);
+      } else {
+        pickList.push(door.pick);
+      }
+    }
     if (door.leaf) pickList.push(door.leaf);
   }
   for (const spec of towerComplex.labelSpecs) {
