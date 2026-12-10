@@ -5,7 +5,7 @@ import {
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
   landingBrandRadius, landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint,
   isOnRoofDeck, outerDoorInsidePoint, pointInLandingBrand, pointInTower, roofTerracePoint,
-  setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, stepOnLanding,
+  setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, stepOnLanding,
   toCylinderTheta, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
 
@@ -34,6 +34,26 @@ test('tower rings block crossing unless the matching door is open', () => {
     doors, 0.18, y,
   );
   assert.ok(openMove.z > inside + 0.3);
+});
+
+test('closed replay doors passively shove the doll off the ring', () => {
+  const y = TOWER_BASE_Y;
+  const doors = [{
+    ring: 'inner',
+    floor: 1,
+    doorCenter: Math.PI / 2,
+    halfAngle: 0.2,
+    open: false,
+  }];
+  // Stand on the closed north door leaf.
+  const onLeafZ = TOWER_CENTER_Z + INNER_RING_R;
+  const shoved = shoveFromTowerDoors(TOWER_CENTER_X, onLeafZ, y, doors, 0.18);
+  assert.equal(shoved.moved, true);
+  assert.ok(Math.abs(Math.hypot(shoved.x - TOWER_CENTER_X, shoved.z - TOWER_CENTER_Z) - INNER_RING_R) > 0.15);
+
+  doors[0].open = true;
+  const free = shoveFromTowerDoors(TOWER_CENTER_X, onLeafZ, y, doors, 0.18);
+  assert.equal(free.moved, false);
 });
 
 test('outer shell clamps the walker inside the tower', () => {

@@ -179,10 +179,12 @@ test('doors, hatches, the shell, pods and barriers replay without changing the r
   assert.equal(snapshot.pods[0].open, false);
 });
 
-test('replay bodies are images until the doll is inside the anchor world', () => {
+test('replay bodies are images in prep-in; solids once inside the anchor world', () => {
+  // prep-in: still in reality — even if looking at anchor, bodies are images.
   assert.equal(replayBodiesSolid('prep-in', true), false);
   assert.equal(replayBodiesSolid('prep-in', false), false);
   assert.equal(replayBodiesSolid('in', false), false);
+  // 锚入期 / 锚出准备期 inside anchor: rigid solids that shove the player.
   assert.equal(replayBodiesSolid('in', true), true);
   assert.equal(replayBodiesSolid('prep-out', true), true);
 });

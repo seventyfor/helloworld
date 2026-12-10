@@ -866,10 +866,39 @@ function addSpiralStairs({
   root.add(roofLand);
 }
 
-function doorGapOpen(doors, ring, floorNo, ang) {
+export function doorGapOpen(doors, ring, floorNo, ang) {
   const door = doors.find((d) => d.ring === ring && d.floor === floorNo);
   if (!door || !door.open) return false;
   return Math.abs(normalizeAngle(ang - door.doorCenter)) <= door.halfAngle + 0.04;
+}
+
+/**
+ * Passive shove off closed ring doors (replay solids). Player cannot occupy
+ * a closed door leaf / ring wall — gets pushed to the nearer free side.
+ */
+export function shoveFromTowerDoors(x, z, y, doors = [], bodyR = BODY_PAD) {
+  if (isOnRoofDeck(y)) return { x, z, moved: false };
+  const cx = TOWER_CENTER_X;
+  const cz = TOWER_CENTER_Z;
+  const floorNo = towerFloorNoAt(y);
+  let px = x;
+  let pz = z;
+  let moved = false;
+  for (const { r, ring } of [
+    { r: INNER_RING_R, ring: 'inner' },
+    { r: OUTER_RING_R, ring: 'outer' },
+  ]) {
+    const rad = radiusOf(px, pz, cx, cz);
+    if (Math.abs(rad - r) > bodyR + 0.04) continue;
+    const ang = angleOf(px, pz, cx, cz);
+    if (doorGapOpen(doors, ring, floorNo, ang)) continue;
+    const side = rad <= r ? -1 : 1;
+    const keep = r + side * (bodyR + 0.03);
+    px = cx + Math.cos(ang) * keep;
+    pz = cz + Math.sin(ang) * keep;
+    moved = true;
+  }
+  return { x: px, z: pz, moved };
 }
 
 function crossesRadius(rFrom, rTo, ringR, pad = BODY_PAD) {

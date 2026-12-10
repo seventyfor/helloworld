@@ -12,7 +12,7 @@ import {
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R,   OUTER_RING_R,
   approachYaw, createTowerComplex, dropTowardTower, hatchCorridorPoint, isOnRoofDeck,
   landingCenterPoint, outerDoorInsidePoint, pointInLandingBrand, pointInTower,
-  radiusOf, roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint,
+  radiusOf, roofTerracePoint, setTowerDoorOpen, shoveFromTowerDoors, slideTower, stairYawAt, stairYawAtPoint,
   stepAlongStair, stepOnLanding, towerAnnulusRadii, towerFloorNoAt, towerStairState,
   towerSupportY, yawFromStep,
 } from './tower.js';
@@ -904,6 +904,12 @@ function setHatchOpen(door, open, { force = false } = {}) {
 }
 
 function tryPlayerHatch(door) {
+  if (sealBlocksWorldInteraction(door?.building?.kind === 'anchor')) {
+    setStatus(inSealAnchorPresence()
+      ? '人偶仍在锚定世界里，不能交互'
+      : '锚定世界是影像，不能改变');
+    return false;
+  }
   if (anchorReplayLocked(door)) {
     setStatus('锚定建筑正在重演过去，不能改变');
     return false;
@@ -1715,6 +1721,23 @@ function anchorReplayLocked(door) {
   return !applyingReplay && !!seal.phase && door?.building?.kind === 'anchor';
 }
 
+/** Doll is present inside the seal-anchor world (锚入期 / 锚出准备期). */
+function inSealAnchorPresence() {
+  return !!walker
+    && walker.building?.kind === 'anchor'
+    && (seal.phase === 'in' || seal.phase === 'prep-out');
+}
+
+/**
+ * prep-in: still in reality — reality OK, anchor images not interactive.
+ * in / prep-out: inside anchor world — no interactions at all (even if reality is visible).
+ */
+function sealBlocksWorldInteraction(targetIsAnchor = false) {
+  if (!seal.phase) return false;
+  if (inSealAnchorPresence()) return true;
+  return !!targetIsAnchor;
+}
+
 function setDoorOpen(door, open, { force = false } = {}) {
   if (!force && anchorReplayLocked(door)) {
     setStatus('锚定建筑正在重演过去，不能改变');
@@ -1851,6 +1874,12 @@ function tryUseKeyOn32() {
 }
 
 function tryPlayerDoor(door) {
+  if (sealBlocksWorldInteraction(door?.building?.kind === 'anchor')) {
+    setStatus(inSealAnchorPresence()
+      ? '人偶仍在锚定世界里，不能交互（锚出准备期看得到现实，但仍不可操作）'
+      : '锚定世界是影像，不能改变');
+    return;
+  }
   if (!door || door.building?.kind !== 'real') {
     setStatus('在锚定建筑里不能改变门');
     return;
@@ -3209,6 +3238,12 @@ function activatePick(result) {
       setStatus('濒死状态无法行动，请进入自己房间的休眠仓修复 8 小时');
       return;
     }
+  }
+  // 锚入期 / 锚出准备期：身在锚定世界，一切世界交互关闭（即使看得到现实影像）。
+  // Seal phase HUD buttons are separate and still work.
+  if (inSealAnchorPresence() && chosen) {
+    setStatus('人偶仍在锚定世界里：重演体是刚体且不可交互（锚出准备期亦然）');
+    return;
   }
   if (tryAimBarrierThrow(chosen, floorHit)) return;
   if (chosen) {
@@ -4617,9 +4652,11 @@ function isAnchorTowerDoor(door) {
 /** Open/close a reality tower door and record the change for seal replay. */
 function applyTowerDoorOpen(door, open, { force = false } = {}) {
   if (!door) return false;
-  // Rule 6–7: the seal-anchor tower is replay-only — never interactive.
-  if (!force && isAnchorTowerDoor(door)) {
-    setStatus('锚定高塔正在重演过去，不能改变门');
+  // Anchor tower is always replay-only; in/prep-out also lock reality interactions.
+  if (!force && (isAnchorTowerDoor(door) || sealBlocksWorldInteraction(isAnchorTowerDoor(door)))) {
+    setStatus(inSealAnchorPresence()
+      ? '人偶仍在锚定世界里，不能交互'
+      : '锚定高塔正在重演过去，不能改变门');
     return false;
   }
   const next = !!open;
@@ -4956,9 +4993,13 @@ function triggerReturnMark() {
   refreshEnterButton();
   refreshStateButtons();
   updateSealHud();
+  // prep-in: still standing in reality; anchor world is a visible image only.
+  if (walker && walker.building?.kind === 'anchor' && reality) {
+    walker.building = reality;
+  }
   setStatus(usedTowerSeals
-    ? '回归已触发：进入锚入准备期；旧世界继续重演至锚出。红印已成新绿印。高塔已按绿/红印重合'
-    : '回归已触发：进入锚入准备期。旧世界继续重演至锚出；红印已成新绿印，另记下一世界');
+    ? '回归已触发：锚入准备期（仍在现实，看得见锚定影像）。高塔已按绿/红印重合'
+    : '回归已触发：锚入准备期（仍在现实，看得见锚定影像）。红印已成新绿印');
 }
 
 function advanceSealPhase() {
@@ -4999,12 +5040,12 @@ function advanceSealPhase() {
       return;
     }
     shiftBoundItems('anchor');
-    setStatus('已进入锚入期。只有背包里勾选绑定的物品会带走，其余已丢在原地');
+    setStatus('已进入锚入期。重演体是刚体，会撞开人偶；人偶挡不住它们。只有绑定物品被带走');
   } else if (next === 'prep-out') {
     showReal = true;
     showAnchor = true;
     applyShownBuildings();
-    // Keep the doll parented to a live building root (prep-out still stands in the anchor world).
+    // Still inside the anchor world: reality is only a visible image — no interactions.
     if (walker && !walker.building?.root) {
       walker.building = anchor || reality;
     }
@@ -5012,7 +5053,7 @@ function advanceSealPhase() {
       walker.building = anchor;
     }
     seal.phase = 'prep-out';
-    setStatus('已进入锚出准备期。看得到现实建筑，人偶仍在锚定建筑里');
+    setStatus('已进入锚出准备期。看得到现实影像，但人偶仍在锚定世界，不可交互');
   } else if (next === 'reality') {
     if (walker?.building?.kind === 'anchor') {
       switchWalkerBuilding('real');
@@ -7547,11 +7588,12 @@ function replaySolidCircles() {
 }
 
 function pushDollFromReplay() {
-  if (!replayBodiesSolid(seal.phase, walker?.building?.kind === 'anchor') || !anchor) return false;
-  // Tower cast uses tower collision, not the three-storey wall shove.
+  // 锚入期 / 锚出准备期：重演体是刚体，人偶挡不住它们的轨迹，只会被撞开。
+  if (!replayBodiesSolid(seal.phase, walker?.building?.kind === 'anchor')) return false;
   if (isTowerDoll(currentDoll) || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)) {
-    return false;
+    return pushDollFromTowerReplay();
   }
+  if (!anchor) return false;
   const feet = walker.pos;
   const floor = Math.max(0, Math.min(2, Math.floor((feet.y + 0.05) / FLOOR_H)));
   anchor.root.updateWorldMatrix(true, true);
@@ -7570,6 +7612,26 @@ function pushDollFromReplay() {
     }
   }
   return feet.x !== beforeX || feet.z !== beforeZ;
+}
+
+/** Tower: closed replay doors are solids; shove the player off their leaf / ring. */
+function pushDollFromTowerReplay() {
+  const doors = towerAnchorComplex?.doors;
+  if (!doors?.length) return false;
+  const beforeX = walker.pos.x;
+  const beforeZ = walker.pos.z;
+  const shoved = shoveFromTowerDoors(walker.pos.x, walker.pos.z, walker.pos.y, doors, BODY_R);
+  walker.pos.x = shoved.x;
+  walker.pos.z = shoved.z;
+  // Replay doll / carried echoes that happen to sit in tower space also shove.
+  for (const body of replaySolidCircles()) {
+    if (!verticalHit(body.y, body.r, walker.pos.y)) continue;
+    if (!pointInTower(body.x, body.z, body.y)) continue;
+    const next = shoveFromCircle(walker.pos.x, walker.pos.z, body.x, body.z, body.r + BODY_R);
+    walker.pos.x = next.x;
+    walker.pos.z = next.z;
+  }
+  return walker.pos.x !== beforeX || walker.pos.z !== beforeZ;
 }
 
 function packSolids() {
@@ -8186,9 +8248,9 @@ function updateSealHud() {
     const noticed = seal.notice && performance.now() < seal.noticeUntil;
     let text = '绿：烙锚定并开始记录；红：随时可烙（本身无效果）；触发回归才进锚入准备；灰：擦绿印并作废记录。';
     if (noticed) text = seal.notice;
-    else if (seal.phase === 'prep-in') text = '锚入准备期：锚定世界持续重演现实（含触发之后），影像不可交互。';
-    else if (seal.phase === 'in') text = '锚入期：继续重演现实至锚出；锚定世界不可改。可再烙红印，但不能触发。';
-    else if (seal.phase === 'prep-out') text = '锚出准备期：看得到现实；人偶仍在锚定世界。回到现实才会销毁这个锚定世界。';
+    else if (seal.phase === 'prep-in') text = '锚入准备期：人偶仍在现实，看得到锚定世界影像（不可交互）。';
+    else if (seal.phase === 'in') text = '锚入期：重演人偶/门是刚体，会撞开现实人偶；不可阻挡它们，也不能改锚定世界。';
+    else if (seal.phase === 'prep-out') text = '锚出准备期：人偶仍在锚定世界，看得到现实影像，但一切交互仍不可发生。';
     else if (seal.returnMarked && !seal.branded) text = '已有红印。先烙绿印开始记录，再触发回归。';
     else if (seal.returnMarked) text = '回归印记已烙下（尚未触发）。触发后才进入锚入准备期。';
     else if (seal.branded && seal.nextBrandAt && !(seal.phase || seal.live)) text = '已锚出：旧世界已删。当前绿印正在记录；可烙/触发回归，或灰色擦除印记。';

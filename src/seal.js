@@ -164,7 +164,11 @@ export function reduceSealState(snapshot, events, localT) {
   };
 }
 
-// Images while preparing to enter. Solid once the doll is inside the anchor world.
+/**
+ * Replay bodies are ghost images in prep-in (still in reality).
+ * Once inside the anchor world (锚入期 / 锚出准备期) they are rigid solids
+ * that shove the player; the player cannot block their paths.
+ */
 export function replayBodiesSolid(phase, inAnchor) {
   return !!inAnchor && (phase === 'in' || phase === 'prep-out');
 }
