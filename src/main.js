@@ -10,8 +10,8 @@ import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
-  createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower, towerFloorNoAt,
-  towerStairState, stepAlongStair, towerAnnulusRadii, towerSupportY,
+  createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower, stairYawAt,
+  stepAlongStair, towerAnnulusRadii, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -7737,8 +7737,9 @@ function syncWalkerCamera() {
         .addScaledVector(inward, -0.35)
         .add(new THREE.Vector3(0, 0.5, 0));
     } else {
+      // Stair corridor: body stays tangent to the outer wall, facing travel.
       const ascending = walker.stairMode !== 'down';
-      yaw = ascending ? state.yawUp : state.yawDown;
+      yaw = stairYawAt(state.ang, ascending);
       pitch = ascending ? -0.14 : 0.18;
       walker.yaw = yaw;
       walker.pitch = pitch;
@@ -8482,6 +8483,8 @@ function stepWalker(dt) {
     if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
       walker.stairMode = null;
     } else {
+      const prevX = walker.pos.x;
+      const prevZ = walker.pos.z;
       const step = stepAlongStair(
         walker.pos.x, walker.pos.z, walker.pos.y,
         ascending, 1.55 * dt, hatchOpen,
@@ -8494,8 +8497,11 @@ function stepWalker(dt) {
       walker.pos.x = moved.x;
       walker.pos.z = moved.z;
       walker.pos.y = step.y;
-      const faceAng = step.ang ?? stairState.ang;
-      walker.yaw = ascending ? faceAng : faceAng + Math.PI;
+      // Always face the travel direction (outer-wall tangent; reversed when going down).
+      const ang = step.ang ?? stairState.ang;
+      walker.yaw = step.yaw ?? yawFromStep(
+        walker.pos.x - prevX, walker.pos.z - prevZ, stairYawAt(ang, ascending),
+      );
       walker.pitch = ascending ? -0.14 : 0.2;
       if (step.atHatch && !hatchOpen) {
         setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
@@ -8526,6 +8532,8 @@ function stepWalker(dt) {
     const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (inTower) {
       // Always collide with tower rings/walls (doors open to pass); wire mode still blocks.
+      const prevX = p.x;
+      const prevZ = p.z;
       const moved = slideTower(p.x, p.z, dx, dz, towerDoors, BODY_R, p.y);
       // Floor 1: block stepping off the landing into the void under the upper helix
       // (that angle's ribbon is near floor 2 — not a downward stair from floor 1).
@@ -8533,6 +8541,15 @@ function stepWalker(dt) {
       if (support != null && support <= p.y + 1.25) {
         p.x = moved.x;
         p.z = moved.z;
+      }
+      // In the stair corridor, keep the body tangent to the outer wall along travel.
+      if (stairState?.onStairs) {
+        const stepDx = p.x - prevX;
+        const stepDz = p.z - prevZ;
+        if (stepDx * stepDx + stepDz * stepDz > 1e-8) {
+          const ccwDot = stepDx * -Math.sin(stairState.ang) + stepDz * Math.cos(stairState.ang);
+          walker.yaw = stairYawAt(stairState.ang, ccwDot >= 0);
+        }
       }
     } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));

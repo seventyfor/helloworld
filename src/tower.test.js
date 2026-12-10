@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
-  pointInTower, setTowerDoorOpen, slideTower, stepAlongStair, toCylinderTheta, towerFloorNoAt,
-  towerSupportY,
+  pointInTower, setTowerDoorOpen, slideTower, stairYawAt, stepAlongStair, toCylinderTheta,
+  towerFloorNoAt, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -183,4 +183,22 @@ test('pointInTower covers the cylinder and rejects the outside', () => {
   assert.equal(pointInTower(TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_BASE_Y + 1), true);
   assert.equal(pointInTower(TOWER_CENTER_X + TOWER_RADIUS - 0.1, TOWER_CENTER_Z, 0), true);
   assert.equal(pointInTower(TOWER_CENTER_X + TOWER_RADIUS + 1, TOWER_CENTER_Z, 0), false);
+});
+
+test('stair facing stays tangent to the outer wall and reverses downhill', () => {
+  const ang = Math.PI / 4;
+  const up = stairYawAt(ang, true);
+  const down = stairYawAt(ang, false);
+  // lookLocal forward at yaw: (-sin yaw, cos yaw)
+  const fx = (yaw) => -Math.sin(yaw);
+  const fz = (yaw) => Math.cos(yaw);
+  const ccx = -Math.sin(ang);
+  const ccz = Math.cos(ang);
+  assert.ok(Math.abs(fx(up) * ccx + fz(up) * ccz - 1) < 1e-9);
+  assert.ok(Math.abs(fx(down) * -ccx + fz(down) * -ccz - 1) < 1e-9);
+  // Down is the reverse of up.
+  assert.ok(Math.abs(fx(up) * fx(down) + fz(up) * fz(down) + 1) < 1e-9);
+  // yawFromStep follows the chord of travel.
+  assert.ok(Math.abs(yawFromStep(ccx, ccz) - up) < 1e-9);
+  assert.ok(Math.abs(yawFromStep(-ccx, -ccz) - down) < 1e-9);
 });

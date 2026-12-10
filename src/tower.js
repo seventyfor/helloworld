@@ -518,9 +518,21 @@ export function rampParam(ang) {
   return Math.max(0, Math.min(1, u / span));
 }
 
-/** Yaw that faces along the helix (CCW = up, CW = down). */
+/**
+ * Body yaw while on the stair annulus: tangent to the outer wall, facing travel.
+ * Up = CCW along the cylinder; down reverses that tangent.
+ * Matches lookLocal: forward = (-sin yaw, cos yaw).
+ */
 export function stairYawAt(ang, ascending) {
-  return ascending ? ang : normalizeAngle(ang + Math.PI);
+  const tx = ascending ? -Math.sin(ang) : Math.sin(ang);
+  const tz = ascending ? Math.cos(ang) : -Math.cos(ang);
+  return Math.atan2(-tx, tz);
+}
+
+/** Yaw from a horizontal step so the doll always faces the way it moves. */
+export function yawFromStep(dx, dz, fallbackYaw = 0) {
+  if (dx * dx + dz * dz < 1e-10) return fallbackYaw;
+  return Math.atan2(-dx, dz);
 }
 
 export function towerAnnulusRadii() {
@@ -874,7 +886,10 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
   if (t == null) {
     const land = pointOn(cx, cz, rMid, SOUTH);
     const support = towerSupportY(land.x, land.z, y, hatchOpen);
-    return { x: land.x, z: land.z, y: support ?? y, landed: true, ang: SOUTH };
+    return {
+      x: land.x, z: land.z, y: support ?? y, landed: true, ang: SOUTH,
+      yaw: stairYawAt(SOUTH, ascending),
+    };
   }
 
   const band = rampBandForHeight(y, t, hatchOpen);
@@ -882,7 +897,10 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
   // Floor 1 has no downward stair past the well-floor landing — only up to 2.
   if (!ascending && band.y0 <= TOWER_BASE_Y + 1e-6 && (band.t < 0.05 || y <= TOWER_BASE_Y + 0.4)) {
     const land = pointOn(cx, cz, rMid, SOUTH);
-    return { x: land.x, z: land.z, y: TOWER_BASE_Y, landed: true, ang: SOUTH };
+    return {
+      x: land.x, z: land.z, y: TOWER_BASE_Y, landed: true, ang: SOUTH,
+      yaw: stairYawAt(SOUTH, false),
+    };
   }
 
   // Closed hatch: stop under the ceiling.
@@ -895,6 +913,7 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
       y: band.y0 + 0.82 * (band.y1 - band.y0),
       landed: false,
       ang: stopAng,
+      yaw: stairYawAt(stopAng, ascending),
       atHatch: true,
     };
   }
@@ -909,6 +928,7 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
     y: newY,
     landed: false,
     ang: newAng,
+    yaw: stairYawAt(newAng, ascending),
     atHatch: band.toRoof && band.t > 0.75,
   };
 }
