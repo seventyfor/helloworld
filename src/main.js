@@ -3365,6 +3365,48 @@ function towerInnerSpawn(floorNo) {
   };
 }
 
+/** Default flat-view spawns when entering each scene. */
+function hutDefaultSpawn() {
+  return jailerHutSpawn();
+}
+
+function towerDefaultSpawn() {
+  return towerInnerSpawn(1);
+}
+
+function buildingDefaultSpawn() {
+  // Room 2-4 (Bolchi) — stand beside the sleep pod on floor 2.
+  const def = POD_DEFS.find((item) => item.room === '2-4') || POD_DEFS[0];
+  const side = -0.62;
+  return {
+    x: def.x + Math.sin(def.yaw) * side,
+    y: FLOOR_H,
+    z: def.z + Math.cos(def.yaw) * side,
+    yaw: def.yaw,
+  };
+}
+
+function applyDefaultSpawn(spawn) {
+  if (!walker || !spawn) return;
+  walker.pos.set(spawn.x, spawn.y, spawn.z);
+  walker.yaw = spawn.yaw;
+  walker.orbitYaw = spawn.yaw;
+  walker.pitch = 0.12;
+  walker.pose = 'stand';
+  walker.eye = EYE_HEIGHT;
+  walker.podIndex = -1;
+  walker.wakeUntil = performance.now() + 900;
+  clearTowerStairLock();
+}
+
+function syncWalkPlaceForScene(viewName) {
+  const el = document.getElementById('walkPlace');
+  if (!el) return;
+  if (viewName === 'persp' || (viewName !== 'hut' && viewName !== 'tower')) {
+    if (!isFloor2Explore()) el.value = '2-4';
+  }
+}
+
 function currentBodyKg() {
   const look = dollById(currentDoll);
   return look.bodyKg ?? BODY_KG;
@@ -3419,7 +3461,8 @@ function setView(name, { doll, quiet = false } = {}) {
     applyWalkerOutfit();
     refreshCharMenu();
     syncTowerSealPadVisibility();
-    if (!quiet) setStatus('小屋视角：已切至小屋透视图，平视默认「新狱卒」');
+    if (walker) applyDefaultSpawn(hutDefaultSpawn());
+    if (!quiet) setStatus('小屋视角：平视出生在小屋门外，默认「新狱卒」');
     return;
   }
 
@@ -3430,10 +3473,11 @@ function setView(name, { doll, quiet = false } = {}) {
     refreshCharMenu();
     syncTowerSealPadVisibility();
     moveSealToTowerFloor1();
+    if (walker) applyDefaultSpawn(towerDefaultSpawn());
     if (!quiet) {
       setStatus(chosen === 'tower1'
-        ? '高塔视角：默认「1号」；印章在 1 层内圈，内圈白点可烙印'
-        : `高塔视角：已切换到「${dollById(chosen).name}」`);
+        ? '高塔视角：平视出生在 1 层内圈，默认「1号」'
+        : `高塔视角：已切换到「${dollById(chosen).name}」，平视出生在 1 层内圈`);
     }
     return;
   }
@@ -3444,11 +3488,13 @@ function setView(name, { doll, quiet = false } = {}) {
   applyWalkerOutfit();
   refreshCharMenu();
   syncTowerSealPadVisibility();
+  syncWalkPlaceForScene(next);
   if (wasTower && !walker) moveSealToHome();
+  if (walker) applyDefaultSpawn(buildingDefaultSpawn());
   if (!quiet && next === 'persp') {
     setStatus(chosen === 'bolchi'
-      ? '三层建筑视角：默认「Bolchi」'
-      : `三层建筑视角：已切换到「${dollById(chosen).name}」`);
+      ? '三层建筑视角：平视出生在 2-4，默认「Bolchi」'
+      : `三层建筑视角：已切换到「${dollById(chosen).name}」，平视出生在 2-4`);
   }
 }
 
@@ -9329,66 +9375,53 @@ function switchDoll(id) {
 
   if (!walker) {
     if (chosen.cast === 'tower') {
-      setStatus(`已选定 ${chosen.name}（${chosen.bodyJin} 斤）：高塔场景。平视出现在 ${chosen.towerFloor} 层内圈`);
+      setStatus(`已选定 ${chosen.name}（${chosen.bodyJin} 斤）：高塔场景。平视出生在 1 层内圈`);
     } else if (isOutdoorDoll(chosen.id)) {
       setStatus(`已选定 ${chosen.name}（${chosen.bodyJin} 斤）：小屋场景。平视出生在小屋门外`);
     } else if (nextExplore) {
       setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。二层探索模式出生在 2-1`);
     } else {
-      setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。进入平视后在休眠仓醒来`);
+      syncWalkPlaceForScene('persp');
+      setStatus(`已选定 ${chosen.name}（${chosen.room}）：三层建筑。平视出生在 2-4`);
     }
     return;
   }
 
   if (walker.podIndex >= 0) exitSleepPod(null);
   if (chosen.cast === 'tower') {
-    const spawn = towerInnerSpawn(chosen.towerFloor);
-    walker.pos.set(spawn.x, spawn.y, spawn.z);
-    walker.yaw = spawn.yaw;
-    walker.pitch = 0.15;
-    walker.pose = 'stand';
-    walker.eye = EYE_HEIGHT;
-    walker.podIndex = -1;
-    walker.wakeUntil = performance.now() + 900;
-    clearTowerStairLock();
+    applyDefaultSpawn(towerDefaultSpawn());
     setWalkerView('first');
     syncHealthBar();
-    setStatus(`${chosen.name} 出现在高塔 ${chosen.towerFloor} 层内圈（${chosen.bodyJin} 斤）`);
+    setStatus(`${chosen.name} 出现在高塔 1 层内圈（${chosen.bodyJin} 斤）`);
     return;
   }
   if (isOutdoorDoll(chosen.id)) {
-    const spawn = jailerHutSpawn();
-    walker.pos.set(spawn.x, spawn.y, spawn.z);
-    walker.yaw = spawn.yaw;
-    walker.pitch = 0.1;
-    walker.pose = 'stand';
-    walker.eye = EYE_HEIGHT;
-    walker.podIndex = -1;
-    walker.wakeUntil = performance.now() + 900;
-    clearTowerStairLock();
+    applyDefaultSpawn(hutDefaultSpawn());
     setWalkerView('first');
     syncHealthBar();
     setStatus(`${chosen.name} 已站在小屋门外（${chosen.bodyJin} 斤）`);
     return;
   }
-  const def = POD_DEFS.find((item) => item.room === chosen.room) || POD_DEFS[0];
-  const side = chosen.room === '2-2' || chosen.room === '2-1' ? 0.62 : -0.62;
-  walker.pos.set(
-    def.x + Math.sin(def.yaw) * side,
-    5,
-    def.z + Math.cos(def.yaw) * side,
-  );
-  walker.yaw = def.yaw;
-  walker.pitch = 0.25;
-  walker.pose = 'stand';
-  walker.eye = EYE_HEIGHT;
-  walker.podIndex = -1;
+  if (nextExplore) {
+    const def = POD_DEFS.find((item) => item.room === '2-1') || POD_DEFS[0];
+    const side = 0.62;
+    applyDefaultSpawn({
+      x: def.x + Math.sin(def.yaw) * side,
+      y: FLOOR_H,
+      z: def.z + Math.cos(def.yaw) * side,
+      yaw: def.yaw,
+    });
+    walker.wakeUntil = performance.now() + 1400;
+    setWalkerView('first');
+    syncHealthBar();
+    setStatus(`${chosen.name} 在 2-1 休眠仓醒来。二层探索模式：印章在 2-1`);
+    return;
+  }
+  applyDefaultSpawn(buildingDefaultSpawn());
   walker.wakeUntil = performance.now() + 1400;
   setWalkerView('first');
   syncHealthBar();
-  setStatus(nextExplore
-    ? `${chosen.name} 在 ${chosen.room} 休眠仓醒来。二层探索模式：印章在 2-1`
-    : `${chosen.name} 在 ${chosen.room} 休眠仓醒来。世界没有改变`);
+  setStatus(`${chosen.name} 已站在 2-4（初始位置）`);
 }
 
 function enterWalker() {
@@ -9417,16 +9450,21 @@ function enterWalker() {
   let spot = null;
   let spawn = null;
   if (outdoorCast) {
-    spawn = jailerHutSpawn();
+    spawn = hutDefaultSpawn();
   } else if (towerCast) {
-    const look = dollById(currentDoll);
-    spawn = towerInnerSpawn(look.towerFloor || 1);
+    spawn = towerDefaultSpawn();
+  } else if (isFloor2Explore()) {
+    spot = placeSpots().find((item) => item.value === '2-1');
   } else {
-    spot = placeSpots().find((item) => item.value === document.getElementById('walkPlace').value);
-    if (!spot) {
-      setStatus('请选择一个房间或走廊标签');
-      return;
-    }
+    // Default building entry: room 2-4.
+    const walkPlaceEl = document.getElementById('walkPlace');
+    if (walkPlaceEl) walkPlaceEl.value = '2-4';
+    spawn = buildingDefaultSpawn();
+    spot = placeSpots().find((item) => item.value === '2-4');
+  }
+  if (!spawn && !spot) {
+    setStatus('请选择一个房间或走廊标签');
+    return;
   }
   const floor = spot ? spot.floor - 1 : 0;
   if (!walker) {
@@ -9495,13 +9533,14 @@ function enterWalker() {
   if (towerCast) {
     const look = dollById(currentDoll);
     setStatus(realMode
-      ? `${look.name} 已站在高塔 ${look.towerFloor} 层内圈（${look.bodyJin} 斤）。右上角可切换 1号–9号。`
-      : `${look.name} 已站在高塔 ${look.towerFloor} 层内圈。可切换 1号–9号人偶。`);
+      ? `${look.name} 已站在高塔 1 层内圈（${look.bodyJin} 斤）。右上角可切换 1号–9号。`
+      : `${look.name} 已站在高塔 1 层内圈。可切换 1号–9号人偶。`);
     return;
   }
+  const placeLabel = spot?.value || '2-4';
   setStatus(realMode
-    ? `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value}。右上角从 08:00:00 计时。左上角打开背包可使用随身物品。`
-    : `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
+    ? `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${placeLabel}。右上角从 08:00:00 计时。左上角打开背包可使用随身物品。`
+    : `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${placeLabel}。拖拽可看向任意方向，点门可从内或外打开。`);
 }
 
 // God view derives the walk direction from orbitYaw and orbitPitch. Store the orbit
@@ -10933,7 +10972,7 @@ for (const spot of placeSpots()) {
   option.textContent = spot.value;
   walkPlace.appendChild(option);
 }
-walkPlace.value = '1-II';
+walkPlace.value = '2-4';
 document.getElementById('flashBtn').addEventListener('click', openFlashMap);
 document.getElementById('flashClose').addEventListener('click', closeFlashMap);
 document.getElementById('flashFloors').addEventListener('click', (event) => {
