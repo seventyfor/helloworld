@@ -1304,9 +1304,16 @@ body.walking #scalebar { bottom: 210px; }
 }
 
 .hud-icon-btn:hover,
-.hud-icon-btn.is-open {
+.hud-icon-btn.is-open,
+.hud-icon-btn.active {
   border-color: rgba(57, 255, 100, 0.7);
   box-shadow: 0 0 12px rgba(57, 255, 100, 0.25);
+}
+
+#corridorLightBtn.active {
+  border-color: rgba(255, 210, 90, 0.85);
+  box-shadow: 0 0 14px rgba(255, 190, 70, 0.35);
+  color: #fff4c8;
 }
 
 .hud-glyph {

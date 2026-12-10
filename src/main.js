@@ -30,7 +30,7 @@ import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
-  DEFAULT_OPEN, DOLLS, canToggleDoor, canToggleHatch, dollById, dollRooms,
+  DEFAULT_OPEN, DOOR_HOLD, DOLLS, canToggleDoor, canToggleHatch, dollById, dollRooms,
   forcedOpen, segmentHitsSphere,
 } from './rules.js';
 import {
@@ -129,6 +129,11 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.35);
 sun.position.set(12, 28, 6);
 scene.add(sun);
+
+const exploreLightState = {
+  corridorOn: false,
+  corridorOnAt: null,
+};
 
 const lineMaterials = [];
 function makeLineMat(color, dashed, width) {
@@ -1267,6 +1272,7 @@ function applyExploreMode() {
   } else {
     visibleFloors.clear();
     visibleFloors.add(0).add(1).add(2);
+    if (exploreLightState.corridorOn) setCorridorLight(false, { silent: true });
   }
   document.querySelectorAll('[data-floor]').forEach((btn) => {
     const floor = btn.dataset.floor;
@@ -1293,6 +1299,8 @@ function applyExploreMode() {
     if (upBtn) upBtn.hidden = explore;
     if (lockBtn) lockBtn.hidden = explore;
   }
+  const corridorBtn = document.getElementById('corridorLightBtn');
+  if (corridorBtn) corridorBtn.hidden = !explore;
   syncExploreArrows();
   moveSealToHome();
   const walkPlaceEl = document.getElementById('walkPlace');
@@ -1302,6 +1310,155 @@ function applyExploreMode() {
   }
   applyFloorVisibility();
   refreshStateButtons();
+  syncExploreLighting();
+}
+
+function sceneHemiIntensity() {
+  if (isFloor2Explore()) return realMode ? 0.26 : 0.2;
+  return realMode ? 1.55 : 1.15;
+}
+
+function sceneSunIntensity() {
+  if (isFloor2Explore()) return realMode ? 0.12 : 0.08;
+  return realMode ? 1.85 : 1.35;
+}
+
+function createExploreRig(building) {
+  const floorY = FLOOR_H;
+  const group = new THREE.Group();
+  group.name = `${building.kind}-explore-lights`;
+  const roomFills = [];
+  // Soft fill for every floor-2 room except 2-5 (stays dark).
+  for (const room of ROOMS) {
+    if (room.room === 5) continue;
+    const light = new THREE.PointLight(0xd8e6f4, 1.05, 7.5, 1.6);
+    light.position.set(
+      (mx(room.x0) + mx(room.x1)) / 2,
+      floorY + 2.35,
+      (room.z0 + room.z1) / 2,
+    );
+    light.castShadow = false;
+    group.add(light);
+    roomFills.push(light);
+  }
+  const corridor = [];
+  for (const part of CORRIDORS) {
+    const light = new THREE.PointLight(0xfff2d0, 0, 8.5, 1.4);
+    light.position.set(
+      (mx(part.x0) + mx(part.x1)) / 2,
+      floorY + 2.55,
+      (part.z0 + part.z1) / 2,
+    );
+    light.castShadow = false;
+    group.add(light);
+    corridor.push(light);
+  }
+  const bulb = new THREE.Group();
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.09, 16, 12),
+    new THREE.MeshLambertMaterial({
+      color: 0xf0e6c8,
+      emissive: 0x221800,
+      emissiveIntensity: 0.2,
+    }),
+  );
+  shell.raycast = () => {};
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.03, 0.04, 0.06, 10),
+    new THREE.MeshLambertMaterial({ color: 0x555555 }),
+  );
+  base.position.y = 0.08;
+  base.raycast = () => {};
+  bulb.add(shell, base);
+  // Corridor II/III junction, ceiling switch for the whole hall.
+  bulb.position.set(10, floorY + 4.55, 7.5);
+  const pick = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), pickMat);
+  pick.userData = { type: 'corridor-bulb', building };
+  markVisual(pick);
+  bulb.add(pick);
+  if (building.kind === 'real') pickList.push(pick);
+  group.add(bulb);
+  building.floorGroups[1].add(group);
+  building.exploreRig = { group, roomFills, corridor, bulb, bulbShell: shell, pick };
+  return building.exploreRig;
+}
+
+function ensureExploreLightRigs() {
+  for (const building of buildings) {
+    if (!building.exploreRig) createExploreRig(building);
+  }
+}
+
+function paintCorridorBulb(on) {
+  for (const building of buildings) {
+    const shell = building.exploreRig?.bulbShell;
+    if (!shell?.material) continue;
+    shell.material.emissive.setHex(on ? 0xffcc66 : 0x221800);
+    shell.material.emissiveIntensity = on ? 1.4 : 0.2;
+    shell.material.color.setHex(on ? 0xfff4c8 : 0xf0e6c8);
+  }
+  const btn = document.getElementById('corridorLightBtn');
+  if (btn) {
+    btn.classList.toggle('active', !!on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const label = btn.querySelector('.hud-label');
+    if (label) label.textContent = on ? '廊灯开' : '廊灯';
+  }
+}
+
+function setCorridorLight(on, { silent = false } = {}) {
+  exploreLightState.corridorOn = !!on;
+  exploreLightState.corridorOnAt = on ? sealNowSeconds() : null;
+  ensureExploreLightRigs();
+  for (const building of buildings) {
+    for (const light of building.exploreRig?.corridor || []) {
+      light.intensity = on ? 1.55 : 0;
+    }
+  }
+  paintCorridorBulb(on);
+  if (!silent) {
+    setStatus(on
+      ? '走廊灯已打开，十分钟后自动关闭'
+      : '走廊灯已关闭');
+  }
+}
+
+function toggleCorridorLight() {
+  if (!isFloor2Explore()) {
+    setStatus('走廊灯只在 André 二层探索模式可用');
+    return;
+  }
+  setCorridorLight(!exploreLightState.corridorOn);
+}
+
+function tickCorridorLight() {
+  if (!isFloor2Explore() || !exploreLightState.corridorOn) return;
+  const start = exploreLightState.corridorOnAt;
+  if (start == null) return;
+  if (sealNowSeconds() - start >= DOOR_HOLD) {
+    setCorridorLight(false, { silent: true });
+    setStatus('走廊灯已到十分钟，自动关闭');
+  }
+}
+
+function syncExploreLighting() {
+  const explore = isFloor2Explore();
+  hemi.intensity = sceneHemiIntensity();
+  sun.intensity = sceneSunIntensity();
+  ensureExploreLightRigs();
+  for (const building of buildings) {
+    const rig = building.exploreRig;
+    if (!rig) continue;
+    rig.group.visible = explore;
+    for (const light of rig.roomFills) light.visible = explore;
+    for (const light of rig.corridor) {
+      light.visible = explore;
+      light.intensity = explore && exploreLightState.corridorOn ? 1.55 : 0;
+    }
+    if (rig.bulb) rig.bulb.visible = explore;
+  }
+  paintCorridorBulb(explore && exploreLightState.corridorOn);
+  tickCorridorLight();
 }
 
 function basisFrom(pos, dir, normal) {
@@ -1510,6 +1667,7 @@ function makeAnchor(source = 'copy') {
   refreshStateButtons();
   refreshMasterConsole();
   syncAnchorHudTools();
+  syncExploreLighting();
   setStatus(anchorSource === 'seal'
     ? '回归印记已生成锚定世界'
     : '已复制锚定建筑，每扇门的开关都与现实建筑一致。锚定建筑固定不动，现实建筑会转到两边 1-2 箭头完全贴合的位置');
@@ -2530,6 +2688,10 @@ function activatePick(result) {
       syncLampLight();
       setStatus('蓝色小夜灯已放入背包（1 千克）。提在手上时会发出蓝光');
       setPackOpen(true);
+      return;
+    }
+    if (type === 'corridor-bulb') {
+      toggleCorridorLight();
       return;
     }
     if (type === 'pod-lid' || type === 'pod') {
@@ -6993,6 +7155,7 @@ function updateSealHud() {
   updateRadiationMark();
   syncHandItems();
   applyDoorPolicy();
+  tickCorridorLight();
   placeReplayItems();
   applyAnnihilation();
   updateNukeBroadcast();
@@ -7986,6 +8149,11 @@ renderer.domElement.addEventListener('pointermove', (event) => {
     }
     else if (type === 'pot') setStatus(potItem.carried ? '透析壶已在背包里' : '透析壶，点击放入背包');
     else if (type === 'lamp') setStatus(lampItem.carried ? '小夜灯已在背包里，提在手上会发蓝光' : '蓝色小夜灯（1 千克），点击放入背包');
+    else if (type === 'corridor-bulb') {
+      setStatus(exploreLightState.corridorOn
+        ? '走廊灯已亮，点击关闭（否则十分钟后自动关）'
+        : '走廊灯泡，点击开灯（十分钟后自动关）。走廊与 2-5 默认无光');
+    }
     else if (type === 'terminal') {
       const term = terminalRecords.find((item) => item.pick === chosen.object) || null;
       const onAnchor = term?.building?.kind === 'anchor'
@@ -8293,8 +8461,7 @@ function setRealMode(on) {
   btn.classList.toggle('active', on);
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   grid.visible = !on;
-  hemi.intensity = on ? 1.55 : 1.15;
-  sun.intensity = on ? 1.85 : 1.35;
+  syncExploreLighting();
   applyFloorVisibility();
   refreshStateButtons();
   updateSealHud();
@@ -8303,6 +8470,7 @@ function setRealMode(on) {
     : '已回到透明线框');
 }
 document.getElementById('realModeBtn').addEventListener('click', () => setRealMode(!realMode));
+document.getElementById('corridorLightBtn')?.addEventListener('click', () => toggleCorridorLight());
 document.getElementById('walkEnter').addEventListener('click', enterWalker);
 document.getElementById('walkExit').addEventListener('click', () => exitWalker());
 document.getElementById('sealBtn').addEventListener('click', () => {
@@ -8410,10 +8578,14 @@ document.getElementById('clockSet').addEventListener('submit', (event) => {
 });
 function applyClockSkip(mins) {
   const beforeHp = walker && realMode ? vitalsOf().health : null;
+  const corridorWasOn = exploreLightState.corridorOn;
   skipSealMinutes(mins);
+  tickCorridorLight();
+  const corridorAutoOff = corridorWasOn && !exploreLightState.corridorOn;
   const now = formatClock(sealNowSeconds());
+  const corridorNote = corridorAutoOff ? '；走廊灯已到时自动关闭' : '';
   if (beforeHp == null || !walker) {
-    setStatus(`时间已快进 ${mins} 分钟，现在 ${now}`);
+    setStatus(`时间已快进 ${mins} 分钟，现在 ${now}${corridorNote}`);
     return;
   }
   const vitals = vitalsOf();
@@ -8421,14 +8593,14 @@ function applyClockSkip(mins) {
   const radiating = meteorRadiating();
   const zone = radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
   if (sealed) {
-    setStatus(`时间已快进 ${mins} 分钟（当前隔绝辐射），血量 ${healthPercentLabel(vitals)} · ${now}`);
+    setStatus(`时间已快进 ${mins} 分钟（当前隔绝辐射），血量 ${healthPercentLabel(vitals)} · ${now}${corridorNote}`);
   } else if (!zone) {
-    setStatus(`时间已快进 ${mins} 分钟（当前位置无辐射），血量 ${healthPercentLabel(vitals)} · ${now}`);
+    setStatus(`时间已快进 ${mins} 分钟（当前位置无辐射），血量 ${healthPercentLabel(vitals)} · ${now}${corridorNote}`);
   } else {
     const dropped = beforeHp - vitals.health;
     setStatus(dropped > 1e-6
-      ? `时间已快进 ${mins} 分钟，${zone === 'strong' ? '强' : '弱'}辐射使血量 ${healthPercentLabel({ health: beforeHp })} → ${healthPercentLabel(vitals)} · ${now}`
-      : `时间已快进 ${mins} 分钟，血量 ${healthPercentLabel(vitals)} · ${now}`);
+      ? `时间已快进 ${mins} 分钟，${zone === 'strong' ? '强' : '弱'}辐射使血量 ${healthPercentLabel({ health: beforeHp })} → ${healthPercentLabel(vitals)} · ${now}${corridorNote}`
+      : `时间已快进 ${mins} 分钟，血量 ${healthPercentLabel(vitals)} · ${now}${corridorNote}`);
   }
   syncHealthBar();
 }
