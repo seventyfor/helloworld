@@ -149,9 +149,9 @@ export function annihilationAllowed(targetFrom, cutterFrom) {
   return targetFrom === 'real' && cutterFrom === 'anchor';
 }
 
-export function canCarry(carried, id) {
+export function canCarry(carried, id, bodyKg = BODY_KG) {
   const weight = ITEM_KG[id];
   if (weight == null) return false;
   const total = carried.reduce((sum, key) => sum + (ITEM_KG[key] || 0), 0);
-  return total + weight <= BODY_KG + 1e-9;
+  return total + weight <= bodyKg + 1e-9;
 }

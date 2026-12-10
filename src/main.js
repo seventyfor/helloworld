@@ -8,14 +8,15 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
 import {
-  TOWER_CENTER_X, TOWER_CENTER_Z,
+  TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
+  TOWER_RADIUS, INNER_RING_R,
   createTowerComplex,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
 import { TEX_SIZE, texturePixels } from './textures.js';
-import { BODY_R, blockersForFloor, dropTowardFloor, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
+import { BODY_R, blockersForFloor, dropTowardFloor, dropTowardLevels, resolveLanding, shoveFromCircle, shoveFromSegments, slide, slideRadius, stepIntoRegion, yawWithClearance } from './collide.js';
 import {
   CLOCK_START, anchorMoment, clockSeconds, formatClock, nextSealPhase, reduceSealState, replayBodiesSolid, replayLocalT,
   sealPhaseAction, sealPhaseLabel,
@@ -34,7 +35,8 @@ import {
   geometryVolume, keySolidGeometry, packGeometry, samePlace, subtractGeometry, unpackGeometry,
 } from './solid.js';
 import {
-  DEFAULT_OPEN, DOOR_HOLD, DOLLS, canToggleDoor, canToggleHatch, dollById, dollRooms,
+  DEFAULT_OPEN, DOOR_HOLD, DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, dollById, dollsForCast,
+  isTowerDoll, dollRooms,
   forcedOpen, segmentHitsSphere,
 } from './rules.js';
 import {
@@ -2453,14 +2455,66 @@ const VIEWS = {
   tower: { pos: [TOWER_CENTER_X + 42, 28, TOWER_CENTER_Z + 28], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
 };
 
+let orbitView = 'persp';
+
+function isTowerViewMode() {
+  return orbitView === 'tower';
+}
+
+function isTowerCastActive() {
+  return isTowerViewMode() || isTowerDoll(currentDoll);
+}
+
+function towerFloorY(floorNo) {
+  const n = Math.max(1, Math.min(TOWER_FLOORS, floorNo | 0));
+  return TOWER_BASE_Y + (n - 1) * TOWER_FLOOR_H;
+}
+
+function towerDeckLevels() {
+  return Array.from({ length: TOWER_FLOORS + 1 }, (_, i) => TOWER_BASE_Y + i * TOWER_FLOOR_H);
+}
+
+function towerInnerSpawn(floorNo) {
+  // Stand inside the Ø3 m inner ring, facing the south outer door.
+  const inset = INNER_RING_R * 0.35;
+  return {
+    x: TOWER_CENTER_X,
+    y: towerFloorY(floorNo),
+    z: TOWER_CENTER_Z - inset,
+    yaw: Math.PI, // lookLocal: yaw π faces -Z (south)
+  };
+}
+
+function currentBodyKg() {
+  const look = dollById(currentDoll);
+  return look.bodyKg ?? BODY_KG;
+}
+
 function setView(name) {
-  const v = VIEWS[name] || VIEWS.persp;
+  const next = VIEWS[name] ? name : 'persp';
+  const wasTower = isTowerViewMode();
+  orbitView = next;
+  const v = VIEWS[next];
   camera.position.set(v.pos[0], v.pos[1], v.pos[2]);
   controls.target.set(v.target[0], v.target[1], v.target[2]);
   controls.update();
   document.querySelectorAll('[data-view]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === name);
+    btn.classList.toggle('active', btn.dataset.view === next);
   });
+  if (next === 'tower' && !wasTower) {
+    if (!isTowerDoll(currentDoll)) currentDoll = 'tower1';
+    applyWalkerOutfit();
+    refreshCharMenu();
+    setStatus('高塔视角：平视将使用 1号–9号人偶，不能切换三层楼里的人偶');
+  } else if (next !== 'tower' && wasTower) {
+    if (isTowerDoll(currentDoll) && !walker) {
+      currentDoll = 'bolchi';
+      applyWalkerOutfit();
+    }
+    refreshCharMenu();
+  } else {
+    refreshCharMenu();
+  }
 }
 
 const cursorNdc = new THREE.Vector2();
@@ -2736,7 +2790,7 @@ function activatePick(result) {
       if (!canPack('key')) {
         setStatus(packCount() >= BACKPACK_SLOTS
           ? '背包已满（最多 6 格）'
-          : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+          : overweightMessage());
         return;
       }
       if (!addToBackpack({ type: 'key' })) return;
@@ -2755,7 +2809,7 @@ function activatePick(result) {
       if (!canPack('pot')) {
         setStatus(packCount() >= BACKPACK_SLOTS
           ? '背包已满（最多 6 格）'
-          : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+          : overweightMessage());
         return;
       }
       if (!addToBackpack({ type: 'pot' })) return;
@@ -2774,7 +2828,7 @@ function activatePick(result) {
       if (!canPack('lamp')) {
         setStatus(packCount() >= BACKPACK_SLOTS
           ? '背包已满（最多 6 格）'
-          : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+          : overweightMessage());
         return;
       }
       if (!addToBackpack({ type: 'lamp' })) return;
@@ -2930,6 +2984,18 @@ function flatTex(color) {
   });
 }
 
+function stripeUniformTex() {
+  return canvasTex((ctx) => {
+    const w = 64;
+    const h = 64;
+    const stripe = 8;
+    for (let x = 0; x < w; x += stripe) {
+      ctx.fillStyle = (x / stripe) % 2 === 0 ? '#111111' : '#f4f4f4';
+      ctx.fillRect(x, 0, stripe, h);
+    }
+  });
+}
+
 function armNamePlate(name) {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
@@ -2965,6 +3031,22 @@ function paintArmName(mesh, name) {
   mesh.userData.texture.needsUpdate = true;
 }
 
+function paintBackFloorTag(mesh, text) {
+  if (!mesh?.userData?.canvas) return;
+  const canvas = mesh.userData.canvas;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(12, 14, 18, 0.9)';
+  ctx.fillRect(8, 24, canvas.width - 16, canvas.height - 48);
+  ctx.fillStyle = '#f4f7fb';
+  ctx.font = '700 56px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text || '', canvas.width / 2, canvas.height / 2);
+  mesh.userData.texture.needsUpdate = true;
+  mesh.visible = !!text;
+}
+
 function makeWalkerFigure(look = dollById(currentDoll)) {
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xe0b48a });
   const hairMat = new THREE.MeshLambertMaterial({
@@ -2973,9 +3055,17 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const shirtMat = new THREE.MeshLambertMaterial({ color: look.shirt });
-  const shirtBackMat = new THREE.MeshLambertMaterial({ color: look.coat });
-  const pantsMat = new THREE.MeshLambertMaterial({ color: look.pants });
+  const striped = !!look.striped;
+  const stripeMap = striped ? stripeUniformTex() : null;
+  const shirtMat = new THREE.MeshLambertMaterial(
+    striped ? { map: stripeMap } : { color: look.shirt },
+  );
+  const shirtBackMat = new THREE.MeshLambertMaterial(
+    striped ? { map: stripeMap } : { color: look.coat },
+  );
+  const pantsMat = new THREE.MeshLambertMaterial(
+    striped ? { map: stripeMap } : { color: look.pants },
+  );
   const faceMap = canvasTex((ctx) => {
     ctx.fillStyle = '#e0b48a';
     ctx.fillRect(0, 0, 64, 64);
@@ -3033,11 +3123,11 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   }
   for (const lock of longLocks) lock.visible = !!look.hairLong;
   if (nape) nape.visible = !look.hairLong;
-  // Model -X is the character's right when facing +Z in this scene; +X is the left arm.
+  // Model +X is the left arm. Tower inmates wear their number on the left-arm rear.
   const armName = armNamePlate(look.name);
   armName.position.set(0, -0.2, -0.075);
   armName.rotation.y = Math.PI;
-  armR.add(armName);
+  (look.cast === 'tower' ? armL : armR).add(armName);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), faceMat);
   face.position.set(0, 0.88, 0.11);
   face.raycast = () => {};
@@ -3056,6 +3146,28 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   tagMesh.userData.role = 'tag';
   tagMesh.raycast = () => {};
   group.add(tagMesh);
+  // Permanent back plate for tower floor id (e.g. "1层").
+  const backCanvas = document.createElement('canvas');
+  backCanvas.width = 256;
+  backCanvas.height = 128;
+  const backTexture = new THREE.CanvasTexture(backCanvas);
+  backTexture.colorSpace = THREE.SRGBColorSpace;
+  const backFloorMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.2, 0.1),
+    new THREE.MeshBasicMaterial({ map: backTexture, transparent: true, depthWrite: false }),
+  );
+  backFloorMesh.position.set(0, 0.72, -0.07);
+  backFloorMesh.rotation.y = Math.PI;
+  backFloorMesh.userData.role = 'back-floor';
+  backFloorMesh.userData.canvas = backCanvas;
+  backFloorMesh.userData.texture = backTexture;
+  backFloorMesh.raycast = () => {};
+  backFloorMesh.visible = false;
+  group.add(backFloorMesh);
+  paintBackFloorTag(
+    backFloorMesh,
+    look.towerFloor ? `${look.towerFloor}层` : '',
+  );
   group.userData.tag = {
     canvas: tagCanvas,
     ctx: tagCanvas.getContext('2d'),
@@ -3104,7 +3216,18 @@ function makeWalkerFigure(look = dollById(currentDoll)) {
   group.userData.healthDrawn = -1;
   group.userData.pivots = { legL, legR, armL, armR };
   group.userData.clothes = {
-    shirt: shirtMat, shirtBack: shirtBackMat, pants: pantsMat, hair: hairMat, nape, longLocks, armName, tagMesh,
+    shirt: shirtMat,
+    shirtBack: shirtBackMat,
+    pants: pantsMat,
+    hair: hairMat,
+    nape,
+    longLocks,
+    armName,
+    tagMesh,
+    backFloorMesh,
+    armL,
+    armR,
+    striped,
   };
   group.userData.dollId = look.id;
   group.visible = false;
@@ -3122,14 +3245,41 @@ function showHeadWarning(text) {
 function applyFigureLook(group, look, showHair = true) {
   const clothes = group?.userData?.clothes;
   if (!clothes || !look) return;
-  clothes.shirt.color.set(look.shirt);
-  clothes.shirtBack.color.set(look.coat);
-  clothes.pants.color.set(look.pants);
+  const wantStripe = !!look.striped;
+  if (wantStripe) {
+    const map = stripeUniformTex();
+    for (const mat of [clothes.shirt, clothes.shirtBack, clothes.pants]) {
+      if (!mat) continue;
+      mat.map = map;
+      mat.color.set(0xffffff);
+      mat.needsUpdate = true;
+    }
+    clothes.striped = true;
+  } else {
+    for (const mat of [clothes.shirt, clothes.shirtBack, clothes.pants]) {
+      if (!mat) continue;
+      mat.map = null;
+      mat.needsUpdate = true;
+    }
+    clothes.shirt.color.set(look.shirt);
+    clothes.shirtBack.color.set(look.coat);
+    clothes.pants.color.set(look.pants);
+    clothes.striped = false;
+  }
   clothes.hair?.color.set(look.hair);
   if (clothes.nape) clothes.nape.visible = showHair && !look.hairLong;
   for (const lock of clothes.longLocks || []) lock.visible = showHair && !!look.hairLong;
   paintArmName(clothes.armName, look.name);
+  // Keep the plate on the left arm for tower cast, right arm otherwise.
+  if (clothes.armName && clothes.armL && clothes.armR) {
+    const host = look.cast === 'tower' ? clothes.armL : clothes.armR;
+    if (clothes.armName.parent !== host) host.add(clothes.armName);
+  }
   if (clothes.tagMesh) clothes.tagMesh.position.z = look.hairLong ? -0.21 : -0.09;
+  paintBackFloorTag(
+    clothes.backFloorMesh,
+    look.towerFloor ? `${look.towerFloor}层` : '',
+  );
   group.userData.dollId = look.id;
 }
 
@@ -3279,7 +3429,14 @@ function packCount() {
 
 function canPack(type) {
   if (packCount() >= BACKPACK_SLOTS) return false;
-  return canCarry(carriedIds(), type);
+  return canCarry(carriedIds(), type, currentBodyKg());
+}
+
+function overweightMessage() {
+  const kg = currentBodyKg();
+  const look = dollById(currentDoll);
+  const jin = look.bodyJin != null ? `（${look.bodyJin} 斤）` : '';
+  return `拿不动了，携带物品不能超过体重 ${kg} 千克${jin}`;
 }
 
 function findPackSlot(type, barrier = null) {
@@ -3888,7 +4045,7 @@ function takeSeal() {
   if (!canPack('seal')) {
     setSealNotice(packCount() >= BACKPACK_SLOTS
       ? '背包已满（最多 6 格）'
-      : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`, true);
+      : overweightMessage(), true);
     return;
   }
   if (!addToBackpack({ type: 'seal' })) return;
@@ -5618,7 +5775,7 @@ function takeBarrier(barrier, hitPoint = null) {
   if (!canPack('barrier')) {
     setStatus(packCount() >= BACKPACK_SLOTS
       ? '背包已满（最多 6 格）'
-      : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+      : overweightMessage());
     return;
   }
   if (barrier.form === 'film') {
@@ -5689,7 +5846,7 @@ function takeShell() {
   if (!canPack('shell')) {
     setStatus(packCount() >= BACKPACK_SLOTS
       ? '背包已满（最多 6 格）'
-      : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+      : overweightMessage());
     return;
   }
   if (!addToBackpack({ type: 'shell' })) return;
@@ -6917,7 +7074,7 @@ function takeNuke() {
   if (!canPack('nuke')) {
     setStatus(packCount() >= BACKPACK_SLOTS
       ? '背包已满（最多 6 格）'
-      : `拿不动了，携带物品不能超过体重 ${BODY_KG} 千克`);
+      : overweightMessage());
     return;
   }
   if (!addToBackpack({ type: 'nuke' })) return;
@@ -7508,6 +7665,22 @@ function transferAlignSealPaint(prevExplore, nextExplore) {
 
 function switchDoll(id) {
   const look = dollById(id);
+  if (isTowerViewMode() && look.cast !== 'tower') {
+    setStatus('高塔视角下只能切换 1号–9号人偶，不能使用三层楼的人偶');
+    return;
+  }
+  if (!isTowerViewMode() && look.cast === 'tower' && !walker) {
+    setStatus('请先切到「高塔」视角，再选择塔内人偶');
+    return;
+  }
+  if (walker && isTowerDoll(currentDoll) && look.cast !== 'tower') {
+    setStatus('塔内平视只能切换 1号–9号人偶');
+    return;
+  }
+  if (walker && !isTowerDoll(currentDoll) && look.cast === 'tower') {
+    setStatus('三层楼平视不能切换高塔人偶，请先退出平视并切到高塔视角');
+    return;
+  }
   const prevExplore = isFloor2Explore();
   currentDoll = look.id;
   const nextExplore = isFloor2Explore();
@@ -7517,12 +7690,28 @@ function switchDoll(id) {
   applyExploreMode();
   if (anchor) alignReality();
   if (!walker) {
-    setStatus(nextExplore
-      ? `已选定 ${look.name}（${look.room}）。二层探索模式：出生在 2-1，印章也在 2-1`
-      : `已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
+    setStatus(look.cast === 'tower'
+      ? `已选定 ${look.name}（${look.room}，${look.bodyJin} 斤）。高塔平视会在该层内圈出现`
+      : nextExplore
+        ? `已选定 ${look.name}（${look.room}）。二层探索模式：出生在 2-1，印章也在 2-1`
+        : `已选定 ${look.name}（${look.room}）。进入平视后，切换人偶会在休眠仓醒来`);
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
+  if (look.cast === 'tower') {
+    const spawn = towerInnerSpawn(look.towerFloor);
+    walker.pos.set(spawn.x, spawn.y, spawn.z);
+    walker.yaw = spawn.yaw;
+    walker.pitch = 0.15;
+    walker.pose = 'stand';
+    walker.eye = EYE_HEIGHT;
+    walker.podIndex = -1;
+    walker.wakeUntil = performance.now() + 900;
+    setWalkerView('first');
+    syncHealthBar();
+    setStatus(`${look.name} 出现在高塔 ${look.towerFloor} 层内圈（${look.bodyJin} 斤）`);
+    return;
+  }
   const def = POD_DEFS.find((item) => item.room === look.room) || POD_DEFS[0];
   const side = look.room === '2-2' || look.room === '2-1' ? 0.62 : -0.62;
   walker.pos.set(
@@ -7544,6 +7733,13 @@ function switchDoll(id) {
 }
 
 function enterWalker() {
+  const towerCast = isTowerViewMode();
+  if (towerCast) {
+    if (!isTowerDoll(currentDoll)) currentDoll = 'tower1';
+  } else if (isTowerDoll(currentDoll)) {
+    currentDoll = 'bolchi';
+  }
+
   const kind = document.getElementById('walkBuilding').value;
   const building = kind === 'anchor' ? anchor : reality;
   if (!building) {
@@ -7555,19 +7751,27 @@ function enterWalker() {
     if (walkPlaceEl) walkPlaceEl.value = '2-1';
     moveSealToHome();
   }
-  const spot = placeSpots().find((item) => item.value === document.getElementById('walkPlace').value);
-  if (!spot) {
-    setStatus('请选择一个房间或走廊标签');
-    return;
+
+  let spot = null;
+  let spawn = null;
+  if (towerCast) {
+    const look = dollById(currentDoll);
+    spawn = towerInnerSpawn(look.towerFloor || 1);
+  } else {
+    spot = placeSpots().find((item) => item.value === document.getElementById('walkPlace').value);
+    if (!spot) {
+      setStatus('请选择一个房间或走廊标签');
+      return;
+    }
   }
-  const floor = spot.floor - 1;
+  const floor = spot ? spot.floor - 1 : 0;
   if (!walker) {
     walker = {
       group: makeWalkerFigure(),
       pos: new THREE.Vector3(),
-      yaw: spot.yaw,
+      yaw: spawn ? spawn.yaw : spot.yaw,
       pitch: 0,
-      orbitYaw: spot.yaw,
+      orbitYaw: spawn ? spawn.yaw : spot.yaw,
       orbitPitch: -0.28,
       eye: EYE_HEIGHT,
       pose: 'stand',
@@ -7587,12 +7791,13 @@ function enterWalker() {
   }
   walker.building = building;
   walker.view = 'first';
-  walker.yaw = spot.yaw;
-  walker.orbitYaw = spot.yaw;
+  walker.yaw = spawn ? spawn.yaw : spot.yaw;
+  walker.orbitYaw = walker.yaw;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
-  walker.pos.set(mx(spot.x), floor * FLOOR_H, spot.z);
+  if (spawn) walker.pos.set(spawn.x, spawn.y, spawn.z);
+  else walker.pos.set(mx(spot.x), floor * FLOOR_H, spot.z);
   if (!savedCamera) {
     savedCamera = {
       pos: camera.position.clone(),
@@ -7617,6 +7822,14 @@ function enterWalker() {
   updateSealHud();
   setPackOpen(false);
   syncBackpackUi();
+  refreshCharMenu();
+  if (towerCast) {
+    const look = dollById(currentDoll);
+    setStatus(realMode
+      ? `${look.name} 已站在高塔 ${look.towerFloor} 层内圈（${look.bodyJin} 斤）。右上角可切换 1号–9号。`
+      : `${look.name} 已站在高塔 ${look.towerFloor} 层内圈。可切换 1号–9号人偶。`);
+    return;
+  }
   setStatus(realMode
     ? `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value}。右上角从 08:00:00 计时。左上角打开背包可使用随身物品。`
     : `人偶已站在${kind === 'anchor' ? '锚定' : '现实'} ${spot.value} 的地板中心。拖拽可看向任意方向，点门可从内或外打开。`);
@@ -7902,8 +8115,10 @@ function exitWalker(silent) {
     seal.clockOn = false;
     seal.clockOffset = 0;
   }
+  if (isTowerDoll(currentDoll) && !isTowerViewMode()) currentDoll = 'bolchi';
   updateSealHud();
   refreshStateButtons();
+  refreshCharMenu();
   if (!silent) setStatus('已退出平视，回到原来的视角');
 }
 
@@ -8042,6 +8257,7 @@ function stepWalker(dt) {
     axisX /= mag;
     axisY /= mag;
   }
+  const inTower = isTowerDoll(currentDoll);
   if (mag > 0.12 && !inPod) {
     const forward = lookLocal(walker.yaw, 0).normalize();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
@@ -8049,7 +8265,18 @@ function stepWalker(dt) {
     const p = walker.pos;
     const dx = (right.x * axisX - forward.x * axisY) * speed;
     const dz = (right.z * axisX - forward.z * axisY) * speed;
-    if (realMode) {
+    if (inTower) {
+      p.x += dx;
+      p.z += dz;
+      const ox = p.x - TOWER_CENTER_X;
+      const oz = p.z - TOWER_CENTER_Z;
+      const rad = Math.hypot(ox, oz);
+      const maxR = TOWER_RADIUS - BODY_R - 0.08;
+      if (rad > maxR && rad > 1e-6) {
+        p.x = TOWER_CENTER_X + (ox / rad) * maxR;
+        p.z = TOWER_CENTER_Z + (oz / rad) * maxR;
+      }
+    } else if (realMode) {
       const floor = Math.max(0, Math.min(2, Math.floor((p.y + 0.05) / FLOOR_H)));
       // Carrying the 1.2 m shell (even in the backpack) cannot pass openings under 1.2 m.
       let moved;
@@ -8076,6 +8303,8 @@ function stepWalker(dt) {
   const feet = walker.pos;
   if (inPod) {
     lockWalkerInPod();
+  } else if (inTower) {
+    feet.y = dropTowardLevels(feet.y, towerDeckLevels(), dt, 12, TOWER_BASE_Y - 5);
   } else {
     const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
     feet.y = dropTowardFloor(feet.y, inside, dt);
@@ -8454,6 +8683,18 @@ document.getElementById('observerMode').addEventListener('click', () => {
     exitWalker();
     return;
   }
+  if (isTowerViewMode()) {
+    if (!reality) {
+      setStatus('请先复制锚定建筑');
+      return;
+    }
+    const walkBuilding = document.getElementById('walkBuilding');
+    if (walkBuilding) walkBuilding.value = 'reality';
+    currentDoll = 'tower1';
+    refreshCharMenu();
+    enterWalker();
+    return;
+  }
   observer = true;
   document.getElementById('observerMode').classList.add('active');
   document.body.classList.add('observer');
@@ -8725,7 +8966,8 @@ function toggleHudMenu(menuId, btnId) {
 }
 
 function dollMenuIcon(doll) {
-  // Cecilia / Echo / Fina use a female glyph; the others stay masculine.
+  // Cecilia / Echo / Fina / tower 1–4 use a female glyph; the others stay masculine.
+  if (doll.female) return '👩';
   if (doll.id === 'cecilia' || doll.id === 'echo' || doll.id === 'fina') return '👩';
   return '🧍';
 }
@@ -8734,12 +8976,15 @@ function refreshCharMenu() {
   const list = document.getElementById('charMenuList');
   if (!list) return;
   list.replaceChildren();
-  for (const doll of DOLLS) {
+  // While walking, menu follows the active cast; otherwise follow the orbit view.
+  const towerMode = walker ? isTowerDoll(currentDoll) : isTowerViewMode();
+  for (const doll of dollsForCast(towerMode)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.doll = doll.id;
     btn.classList.toggle('active', doll.id === currentDoll);
-    btn.innerHTML = `<span class="hud-item-icon">${dollMenuIcon(doll)}</span>${doll.name}　${doll.room}`;
+    const weight = doll.bodyJin != null ? `　${doll.bodyJin}斤` : '';
+    btn.innerHTML = `<span class="hud-item-icon">${dollMenuIcon(doll)}</span>${doll.name}　${doll.room}${weight}`;
     list.appendChild(btn);
   }
 }

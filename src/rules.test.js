@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DOLLS, canToggleDoor, canToggleHatch, door13Open, forcedOpen, lastSignalAt, segmentHitsSphere,
+  DOLLS, TOWER_DOLLS, canToggleDoor, canToggleHatch, dollById, dollsForCast, door13Open,
+  forcedOpen, isTowerDoll, lastSignalAt, segmentHitsSphere,
 } from './rules.js';
 
 test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
@@ -63,6 +64,27 @@ test('men and Fina have short hair, Cecilia and Echo have long hair', () => {
     assert.equal(doll.hairLong, long, doll.name);
   }
   assert.ok(DOLLS.some((doll) => doll.id === 'andre' && doll.room === '2-1'));
+});
+
+test('tower cast has nine striped short-hair dolls with rising weight', () => {
+  assert.equal(TOWER_DOLLS.length, 9);
+  assert.equal(dollsForCast(true).length, 9);
+  assert.equal(dollsForCast(false).length, DOLLS.length);
+  TOWER_DOLLS.forEach((doll, i) => {
+    const n = i + 1;
+    assert.equal(doll.id, `tower${n}`);
+    assert.equal(doll.name, `${n}号`);
+    assert.equal(doll.towerFloor, n);
+    assert.equal(doll.bodyJin, 130 + i * 5);
+    assert.equal(doll.bodyKg, doll.bodyJin * 0.5);
+    assert.equal(doll.female, n <= 4);
+    assert.equal(doll.hairLong, false);
+    assert.equal(doll.striped, true);
+    assert.equal(doll.cast, 'tower');
+    assert.equal(isTowerDoll(doll.id), true);
+    assert.equal(dollById(doll.id).id, doll.id);
+  });
+  assert.equal(isTowerDoll('bolchi'), false);
 });
 
 test('a barrier film blocks a sight line that crosses it', () => {

@@ -112,6 +112,18 @@ export function dropTowardFloor(y, inside, dt, gravity = 12) {
   return Math.max(support, fall);
 }
 
+/** Snap / fall onto one of the given absolute floor elevations (e.g. tower decks). */
+export function dropTowardLevels(y, levels, dt, gravity = 12, minY = -80) {
+  const fall = y - gravity * dt;
+  let support = null;
+  for (const level of levels) {
+    if (level <= y + 0.08 && (support === null || level > support)) support = level;
+  }
+  if (support == null) return Math.max(minY, fall);
+  if (y <= support + 0.04) return support;
+  return Math.max(support, fall);
+}
+
 // If the feet land in a wall, walk them toward the center of that same region only.
 // Prefer a spot with room to take a step, not one that is only just clear of the wall.
 export function stepIntoRegion(x, z, floor, doors, bounds) {

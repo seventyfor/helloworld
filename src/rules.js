@@ -11,6 +11,29 @@ export const DOLLS = [
   { id: 'fina', name: 'Fina', room: '2-7', hair: 0x6b4423, coat: 0x141414, shirt: 0xf4f4f4, pants: 0x141414, hairLong: false },
 ];
 
+// Tower cast: 1号–9号. Weight starts at 130 斤 (=65 kg) and rises 5 斤 each.
+// 1–4 female, 5–9 male; all short hair, striped black/white uniforms.
+export const TOWER_DOLLS = Array.from({ length: 9 }, (_, i) => {
+  const n = i + 1;
+  const jin = 130 + i * 5;
+  return {
+    id: `tower${n}`,
+    name: `${n}号`,
+    room: `塔${n}`,
+    towerFloor: n,
+    hair: 0x1a1a1a,
+    coat: 0xf5f5f5,
+    shirt: 0x111111,
+    pants: 0xf5f5f5,
+    hairLong: false,
+    female: n <= 4,
+    striped: true,
+    bodyJin: jin,
+    bodyKg: jin * 0.5,
+    cast: 'tower',
+  };
+});
+
 // Default open at spawn; players may freely open/close (not forced every tick).
 export const DEFAULT_OPEN = new Set(['1-1', '1-4', '1-7']);
 const ALWAYS_LOCKED = new Set(['2-3', '3-1', '3-3', '3-4', '3-5', '3-6', '3-7']);
@@ -55,7 +78,17 @@ export function door13Open(seconds) {
 }
 
 export function dollById(id) {
-  return DOLLS.find((doll) => doll.id === id) || DOLLS[0];
+  return DOLLS.find((doll) => doll.id === id)
+    || TOWER_DOLLS.find((doll) => doll.id === id)
+    || DOLLS[0];
+}
+
+export function isTowerDoll(id) {
+  return TOWER_DOLLS.some((doll) => doll.id === id);
+}
+
+export function dollsForCast(towerMode) {
+  return towerMode ? TOWER_DOLLS : DOLLS;
 }
 
 // Tick: what open state the door should be forced to. null means leave it.
