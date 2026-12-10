@@ -2991,7 +2991,8 @@ function buildOutdoorEnvironment() {
 
 function tryJailerHutDoor(door = jailerHut?.door) {
   if (!door) return false;
-  if (!isOutdoorExploreActive() || !isOutdoorDoll(currentDoll)) {
+  // Only the outdoor jailer (新狱卒) may toggle this door.
+  if (!walker || !isOutdoorDoll(currentDoll)) {
     setStatus('只有新狱卒可以开关这座小屋的门');
     return true;
   }

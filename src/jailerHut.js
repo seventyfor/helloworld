@@ -72,8 +72,8 @@ export function jailerHutWallSegments(doorOpen = false) {
 
 export function slideJailerHut(x, z, dx, dz, doorOpen, bodyR = 0.18) {
   const segs = jailerHutWallSegments(doorOpen);
-  let nx = x + dx;
-  let nz = z + dz;
+  // Inflate by half wall thickness so the thin segment acts like a solid wall.
+  const hitR = bodyR + HUT_WALL_T * 0.5;
   const hits = (px, pz) => {
     for (const [ax, az, bx, bz] of segs) {
       const abx = bx - ax;
@@ -81,14 +81,36 @@ export function slideJailerHut(x, z, dx, dz, doorOpen, bodyR = 0.18) {
       const len2 = abx * abx + abz * abz || 1;
       let t = ((px - ax) * abx + (pz - az) * abz) / len2;
       t = Math.max(0, Math.min(1, t));
-      if (Math.hypot(px - (ax + abx * t), pz - (az + abz * t)) < bodyR) return true;
+      if (Math.hypot(px - (ax + abx * t), pz - (az + abz * t)) < hitR) return true;
     }
     return false;
   };
-  if (!hits(nx, nz)) return { x: nx, z: nz };
-  if (!hits(nx, z)) return { x: nx, z };
-  if (!hits(x, nz)) return { x, z: nz };
-  return { x, z };
+  // Step along the move so large outdoor strides cannot tunnel through walls.
+  const dist = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(dist / Math.max(0.08, hitR * 0.6)));
+  let cx = x;
+  let cz = z;
+  const sx = dx / steps;
+  const sz = dz / steps;
+  for (let i = 0; i < steps; i += 1) {
+    const nx = cx + sx;
+    const nz = cz + sz;
+    if (!hits(nx, nz)) {
+      cx = nx;
+      cz = nz;
+      continue;
+    }
+    if (!hits(nx, cz)) {
+      cx = nx;
+      continue;
+    }
+    if (!hits(cx, nz)) {
+      cz = nz;
+      continue;
+    }
+    break;
+  }
+  return { x: cx, z: cz };
 }
 
 function boxMesh(w, h, d, color, x, y, z, markSolid, group) {
