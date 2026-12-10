@@ -20,6 +20,15 @@ test('non-strong indoor spots are weak when the meteor radiates', () => {
   assert.equal(radiationZone(2.5, 2.5, 0.5, false), null);
 });
 
+test('the high tower volume has no radiation', () => {
+  // Tower world center X=55 → layout X = 20 - 55 = -35.
+  assert.equal(radiationZone(-35, 7.5, -40, true), null);
+  assert.equal(radiationZone(-35, 7.5, 0, true), null);
+  assert.equal(radiationZone(-35, 7.5, 30, true), null);
+  // Just outside the tower cylinder still uses the normal outdoor rule.
+  assert.equal(radiationZone(-35, 7.5 + 8, 0, true), 'weak');
+});
+
 test('weak exposure empties health and reaches dying at 600 minutes', () => {
   let vitals = freshVitals();
   vitals = tickRadiationExposure(vitals, 'weak', WEAK_LETHAL_SEC, false);

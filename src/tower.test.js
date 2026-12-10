@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
-  setTowerDoorOpen, slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
+  pointInTower, setTowerDoorOpen, slideTower, toCylinderTheta, towerFloorNoAt, towerSupportY,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -148,4 +148,10 @@ test('opening a tower door flips its pivot flag', () => {
 test('gravity settles onto tower support', () => {
   const y = dropTowardTower(TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_BASE_Y + 2, 0.5);
   assert.equal(y, TOWER_BASE_Y);
+});
+
+test('pointInTower covers the cylinder and rejects the outside', () => {
+  assert.equal(pointInTower(TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_BASE_Y + 1), true);
+  assert.equal(pointInTower(TOWER_CENTER_X + TOWER_RADIUS - 0.1, TOWER_CENTER_Z, 0), true);
+  assert.equal(pointInTower(TOWER_CENTER_X + TOWER_RADIUS + 1, TOWER_CENTER_Z, 0), false);
 });

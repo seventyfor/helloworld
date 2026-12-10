@@ -10,7 +10,7 @@ import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
-  createTowerComplex, dropTowardTower, setTowerDoorOpen, slideTower, towerFloorNoAt,
+  createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower, towerFloorNoAt,
   towerStairState, stepAlongStair, towerAnnulusRadii,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
@@ -4981,10 +4981,21 @@ function syncHealthBar() {
   const texture = data?.healthTexture;
   const mesh = data?.healthMesh;
   if (!canvas || !texture || !mesh) return;
+  const healthRoot = data.healthRoot;
+  // Tower has no radiation / vitals UI — hide the floating health bar.
+  if (isTowerDoll(currentDoll) || (walker && pointInTower(walker.pos.x, walker.pos.z, walker.pos.y))) {
+    mesh.visible = false;
+    if (healthRoot) healthRoot.visible = false;
+    return;
+  }
+  if (healthRoot) healthRoot.visible = true;
   const vitals = vitalsOf();
   const health = vitals.dying ? 0 : Math.max(0, Math.min(1, vitals.health));
   const key = `${vitals.dying ? 1 : 0}:${health.toFixed(4)}`;
-  if (data.healthDrawn === key) return;
+  if (data.healthDrawn === key) {
+    mesh.visible = true;
+    return;
+  }
   data.healthDrawn = key;
   const ctx = canvas.getContext('2d');
   const w = canvas.width;
@@ -5010,12 +5021,18 @@ function updateVitalsAndRadiation(dtWorld) {
   if (!walker || !realMode) {
     const badge = document.getElementById('radBadge');
     if (badge) badge.hidden = true;
+    syncHealthBar();
     return;
   }
   const vitals = vitalsOf();
   const sealed = podSealedForWalker() || playerShielded();
   const radiating = meteorRadiating();
-  const zone = radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
+  const inTower = isTowerDoll(currentDoll)
+    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y + 0.5);
+  // High tower is radiation-free: no exposure, no rad HUD, no health bar.
+  const zone = inTower
+    ? null
+    : radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
   const beforeDying = vitals.dying;
   Object.assign(vitals, tickRadiationExposure(vitals, zone, sealed ? 0 : dtWorld, sealed));
   if (!beforeDying && vitals.dying) deliverDyingToOwnPod();
@@ -7602,13 +7619,21 @@ function placeWalkerGroup() {
   walker.group.position.copy(planted).applyMatrix4(root.matrixWorld);
   const showBody = walker.view === 'god';
   walker.group.visible = true;
+  const hideTowerVitals = isTowerDoll(currentDoll)
+    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y);
   walker.group.traverse((obj) => {
     if (!obj.isMesh) return;
-    if (obj.userData.handItem || obj.userData.healthBar) obj.visible = true;
+    if (obj.userData.healthBar) obj.visible = !hideTowerVitals;
+    else if (obj.userData.handItem) obj.visible = true;
     else obj.visible = showBody;
   });
   const healthRoot = walker.group.userData.healthRoot;
-  if (healthRoot) healthRoot.quaternion.identity();
+  if (healthRoot) {
+    healthRoot.quaternion.identity();
+    healthRoot.visible = !hideTowerVitals;
+  }
+  const radMark = walker.group.userData.rad;
+  if (radMark && hideTowerVitals) radMark.visible = false;
   const lines = headAreaLines();
   paintHeadTag(walker.group.userData.tag, lines.top, lines.bottom, lines.inAnchor);
   applyWalkerOutfit();
@@ -9163,8 +9188,14 @@ function applyClockSkip(mins) {
   const vitals = vitalsOf();
   const sealed = podSealedForWalker() || playerShielded();
   const radiating = meteorRadiating();
-  const zone = radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
-  if (sealed) {
+  const inTower = isTowerDoll(currentDoll)
+    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y + 0.5);
+  const zone = inTower
+    ? null
+    : radiationZone(mx(walker.pos.x), walker.pos.z, walker.pos.y + 0.5, radiating);
+  if (inTower) {
+    setStatus(`时间已快进 ${mins} 分钟（高塔内无辐射）· ${now}${corridorNote}`);
+  } else if (sealed) {
     setStatus(`时间已快进 ${mins} 分钟（当前隔绝辐射），血量 ${healthPercentLabel(vitals)} · ${now}${corridorNote}`);
   } else if (!zone) {
     setStatus(`时间已快进 ${mins} 分钟（当前位置无辐射），血量 ${healthPercentLabel(vitals)} · ${now}${corridorNote}`);

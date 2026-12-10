@@ -95,6 +95,13 @@ export function radiusOf(x, z, cx = TOWER_CENTER_X, cz = TOWER_CENTER_Z) {
   return Math.hypot(x - cx, z - cz);
 }
 
+/** True inside the tower cylinder (plan + elevation), where radiation does not apply. */
+export function pointInTower(x, z, y = TOWER_BASE_Y + 1) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(y)) return false;
+  if (y < TOWER_BASE_Y - 2 || y > TOWER_TOP_Y + 5) return false;
+  return radiusOf(x, z) <= TOWER_RADIUS + 0.35;
+}
+
 function makeLine(pos, mat, markWire) {
   if (pos.length < 6) return null;
   const geo = new LineSegmentsGeometry();

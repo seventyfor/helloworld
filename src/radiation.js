@@ -1,4 +1,5 @@
 import { areaLabel } from './layout.js';
+import { pointInTower } from './tower.js';
 import { strongRadiation } from './worldprops.js';
 
 export const WEAK_LETHAL_SEC = 600 * 60;
@@ -7,12 +8,18 @@ export const NUKE_RAD_BLAST_SEC = 60;
 export const POD_HEAL_SEC = 8 * 3600;
 export const POD_KG = 500;
 
+// Layout X is mirrored against the 20 m building length (same as main.js mx).
+const LAYOUT_MIRROR = 20;
+
 // Continuous health drain: weak empties a full bar across the same 600 minutes.
 export const WEAK_HEALTH_PER_SEC = 1 / WEAK_LETHAL_SEC;
 export const STRONG_HEALTH_PER_SEC = WEAK_HEALTH_PER_SEC * 10;
 
 export function radiationZone(layoutX, layoutZ, y, radiating) {
   if (!radiating) return null;
+  // Tower volume is radiation-free (layout X → world X via the building mirror).
+  const worldX = LAYOUT_MIRROR - layoutX;
+  if (pointInTower(worldX, layoutZ, y)) return null;
   if (strongRadiation(layoutX, layoutZ, y)) return 'strong';
   const label = areaLabel(layoutX, layoutZ, y);
   if (!label) return 'weak';
