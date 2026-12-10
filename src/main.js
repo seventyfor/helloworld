@@ -2047,6 +2047,46 @@ function inBuildingGameplay() {
   return y >= -0.2 && y < FLOORS * FLOOR_H + 1.5;
 }
 
+/** Physically in tower shell, on drawbridge, in well, or on rope ladder. */
+function inTowerYardPlaySpace() {
+  if (!walker) return false;
+  if (walker.ladderLock) return true;
+  const { x, y, z } = walker.pos;
+  if (pointOnDrawbridge(x, z, BODY_R, y)) return true;
+  if (pointInsideTowerShell(x, z, y) || pointInTower(x, z, y)) return true;
+  if (pointInWell(x, z, BODY_R) && !pointInBuildingFootprint(x, z)) return true;
+  return false;
+}
+
+/**
+ * Tower stairs / doors / hatch / O·P / rope ladder — 1–9, 新狱卒, and
+ * building dolls while they are in tower/well/bridge play space.
+ */
+function canUseTowerControls() {
+  if (!walker) return false;
+  if (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) return true;
+  if (inBuildingGameplay()) return false;
+  return inTowerYardPlaySpace();
+}
+
+/** Same body scale as tower 1–9 / 新狱卒. */
+const TOWER_DOLL_SCALE = 0.58;
+
+/** Shrink to 1–9 scale inside tower play space (building dolls included). */
+function wantsTowerBodyScale() {
+  if (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) return true;
+  if (!walker) return false;
+  return inTowerYardPlaySpace() && !inBuildingGameplay();
+}
+
+function syncWalkerTowerScale() {
+  if (!walker?.group) return;
+  const want = wantsTowerBodyScale() ? TOWER_DOLL_SCALE : 1;
+  if (Math.abs((walker.group.scale?.x || 1) - want) > 1e-4) {
+    walker.group.scale.setScalar(want);
+  }
+}
+
 /**
  * 现实/锚定 外内锁开：平视且脚在三层楼占地内时显示（含 1–9 / 新狱卒）。
  * 高塔内 / 楼外 / 小屋院子一律隐藏。
@@ -3237,11 +3277,7 @@ function tryOpenTowerWestGateFromBridge() {
     setStatus('人偶仍在锚定世界里，不能交互');
     return;
   }
-  if (!pointOnDrawbridge(walker.pos.x, walker.pos.z) && !isOutdoorExploreActive()) {
-    setStatus('请站在吊桥上，再点击六层高塔大门');
-    return;
-  }
-  if (!pointOnDrawbridge(walker.pos.x, walker.pos.z)) {
+  if (!pointOnDrawbridge(walker.pos.x, walker.pos.z, BODY_R, walker.pos.y)) {
     setStatus('请站在吊桥上，再点击六层高塔大门');
     return;
   }
@@ -3315,12 +3351,17 @@ function isTowerViewMode() {
 }
 
 function isTowerCastActive() {
-  // Orbit tower view, or 1–9 / 新狱卒 eligible to use tower floor brands.
-  // Do not call inTowerGameplay() here: tower boot runs before later helpers settle,
-  // and region matching already uses inTowerGameplay() at brand / 锚入 time.
+  // Orbit tower view, or cast/location eligible to use tower floor brands.
+  // Avoid calling heavy helpers during module boot before outdoorExplore settles:
+  // building-doll-in-tower is checked only when walker already exists (post-boot).
   if (isTowerViewMode()) return true;
   if (isOutdoorDoll(currentDoll) && outdoorExplore) return true;
-  return isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !outdoorExplore;
+  if (isTowerDoll(currentDoll) && !isOutdoorDoll(currentDoll) && !outdoorExplore) return true;
+  // 三层六人偶站在高塔内时也可烙塔内地面印记（walker 已提前声明，无 TDZ）。
+  if (walker && isBuildingCastDoll(currentDoll) && !inBuildingGameplay() && inTowerYardPlaySpace()) {
+    return true;
+  }
+  return false;
 }
 
 function towerFloorY(floorNo) {
@@ -4310,8 +4351,6 @@ function showHeadWarning(text, { kind = 'warn', ms = 1500 } = {}) {
   walker.warnUntil = performance.now() + ms;
 }
 
-const TOWER_DOLL_SCALE = 0.58;
-
 function applyFigureLook(group, look, showHair = true, floorOverride = null) {
   const clothes = group?.userData?.clothes;
   if (!clothes || !look) return;
@@ -4357,7 +4396,7 @@ function applyFigureLook(group, look, showHair = true, floorOverride = null) {
       floorNo ? `${floorNo}层` : '',
     );
   }
-  // Jailer matches tower 1–9 body/reminder scale.
+  // Default scale by cast; building dolls override via syncWalkerTowerScale when in tower.
   group.scale.setScalar(
     look.cast === 'tower' || look.cast === 'jailer' ? TOWER_DOLL_SCALE : 1,
   );
@@ -4367,8 +4406,11 @@ function applyFigureLook(group, look, showHair = true, floorOverride = null) {
 function applyWalkerOutfit() {
   if (!walker?.group) return;
   const look = dollById(currentDoll);
-  const floorNo = look.cast === 'tower' ? towerFloorNoAt(walker.pos.y) : null;
+  const floorNo = (look.cast === 'tower' || inTowerGameplay())
+    ? towerFloorNoAt(walker.pos.y)
+    : null;
   applyFigureLook(walker.group, look, walker.view !== 'first', floorNo);
+  syncWalkerTowerScale();
 }
 
 function syncTowerBackFloorTag() {
@@ -8854,7 +8896,7 @@ function placeWalkerGroup() {
     // Tower corridor: final yaw comes from travel direction (down = reverse of up).
     let faceYaw = walker.yaw;
     if (
-      isTowerDoll(currentDoll)
+      canUseTowerControls()
       && walker.stairLock
       && !isOnRoofDeck(walker.pos.y)
     ) {
@@ -8899,8 +8941,8 @@ function inTowerGameplay() {
     pointInsideTowerShell(walker.pos.x, walker.pos.z, walker.pos.y)
     || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)
   );
-  // 新狱卒：只有人在高塔内才按高塔规则（楼外仍用户外，不强制高塔匹配）。
-  if (isOutdoorDoll(currentDoll)) return inTowerSpace;
+  // 新狱卒 / 三层六人偶：人在高塔内才按高塔规则匹配。
+  if (isOutdoorDoll(currentDoll) || isBuildingCastDoll(currentDoll)) return inTowerSpace;
   return !!(isTowerDoll(currentDoll) || inTowerSpace);
 }
 
@@ -9041,7 +9083,7 @@ function toggleTowerCorridorFacing() {
 
 /** Keep tower-corridor facing on the live outer-ring tangent (rotates with the helix). */
 function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
-  if (!walker || !stairState || !isTowerDoll(currentDoll)) return false;
+  if (!walker || !stairState || !canUseTowerControls()) return false;
   // Roof terrace restores free look / free facing — no corridor lock.
   if (stairState.onRoof || isOnRoofDeck(walker.pos.y)) return false;
   // Stairs and outer-door platforms share the same corridor tangent facing.
@@ -9078,7 +9120,15 @@ function nearTowerOuterDoorInside() {
  * While mounted, W/↑ climbs up and S/↓ climbs down.
  */
 function tryRopeLadderPass() {
-  if (!walker || !(isOutdoorExploreActive() || isOutdoorDoll(currentDoll) || isTowerDoll(currentDoll))) {
+  // Any walker near the ladder may climb (1–9 / 新狱卒 / 三层六人偶).
+  if (!walker) return false;
+  if (!(
+    isOutdoorExploreActive()
+    || isOutdoorDoll(currentDoll)
+    || isTowerDoll(currentDoll)
+    || isBuildingCastDoll(currentDoll)
+    || canUseTowerControls()
+  )) {
     return false;
   }
   if (!nearRopeLadder(walker.pos.x, walker.pos.z, walker.pos.y)) return false;
@@ -9128,7 +9178,7 @@ function tryRopeLadderPass() {
  * Stair camera is locked so the overhead leaf is hard to click; keyboard is the primary path.
  */
 function tryTowerRoofHatchPass() {
-  if (!walker || !isTowerDoll(currentDoll)) return false;
+  if (!walker || !canUseTowerControls()) return false;
   if (inSealAnchorPresence() || sealBlocksWorldInteraction(false)) {
     setStatus('人偶仍在锚定世界里，不能交互');
     return true;
@@ -9151,7 +9201,7 @@ function tryTowerRoofHatchPass() {
  * - Inside near the outer door → exit onto the platform label circle.
  */
 function tryTowerOuterDoorPass() {
-  if (!walker || !(isTowerDoll(currentDoll) || isOutdoorExploreActive()) || isOnRoofDeck(walker.pos.y)) return false;
+  if (!walker || !canUseTowerControls() || isOnRoofDeck(walker.pos.y)) return false;
   const hatch = towerHatchOpen();
   const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
   const floorNo = towerFloorNoAt(walker.pos.y);
@@ -9200,7 +9250,7 @@ function tryTowerOuterDoorPass() {
 
   if (walker.stairLock && state.onLanding) {
     setStatus('请站到楼层标签的圈内，再按 P 进门');
-  } else if (isTowerDoll(currentDoll)) {
+  } else if (canUseTowerControls()) {
     setStatus('靠近外门或站在平台楼层标签圈内，再按 P 进出门');
   }
   return false;
@@ -9215,8 +9265,9 @@ function syncWalkerCamera() {
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
-  const hatch = isTowerDoll(currentDoll) ? towerHatchOpen() : false;
-  const stairState = (!inPod && isTowerDoll(currentDoll))
+  const towerCam = canUseTowerControls();
+  const hatch = towerCam ? towerHatchOpen() : false;
+  const stairState = (!inPod && towerCam)
     ? towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch)
     : null;
   // Finalize corridor facing BEFORE planting the doll so the mesh rotates with the stair.
@@ -9227,7 +9278,7 @@ function syncWalkerCamera() {
   const podPose = inPod ? podWorldPose(pod) : null;
 
   // Stair / outer-platform lock: same corridor chase cam (landing only adds the floor tip).
-  if (walker.stairLock && isTowerDoll(currentDoll) && !inPod) {
+  if (walker.stairLock && canUseTowerControls() && !inPod) {
     const { rMid } = towerAnnulusRadii();
     const inward = new THREE.Vector3(
       TOWER_CENTER_X - walker.pos.x,
@@ -9264,11 +9315,11 @@ function syncWalkerCamera() {
     const orbitYaw = walker.orbitYaw || 0;
     const orbitPitch = walker.orbitPitch ?? -0.28;
     const dir = lookLocal(orbitYaw, orbitPitch);
-    const towerGod = isTowerDoll(currentDoll);
+    const towerGod = wantsTowerBodyScale();
     const focus = (podPose
       ? new THREE.Vector3(podPose.x, podPose.mattressY + 0.12, podPose.z)
       : walker.pos.clone().add(new THREE.Vector3(0, towerGod ? 0.32 : 0.48, 0)));
-    // Tower inmates are smaller — keep god view closer so the doll fills the frame.
+    // Tower-scale dolls are smaller — keep god view closer so the doll fills the frame.
     const godDist = inPod ? -1.45 : (towerGod ? -1.05 : -1.65);
     const camLocal = focus.clone().addScaledVector(dir, godDist);
     camera.position.copy(camLocal).applyMatrix4(root.matrixWorld);
@@ -9553,14 +9604,14 @@ function setPose(pose) {
   syncWalkerCamera();
 }
 
-/** True when flash / 闪现 should list three-storey rooms (incl. 1–9 / 新狱卒 inside). */
+/** True when flash / 闪现 should list three-storey rooms. */
 function useBuildingFlashTargets() {
   if (!walker) return isBuildingCastDoll(currentDoll);
   // Feet inside the three-storey footprint → building rooms.
   if (inBuildingGameplay()) return true;
-  // 新狱卒在楼外 / 高塔内：不用三层闪现。
+  // In tower (incl. 三层六人偶 / 1–9 / 新狱卒) → tower zones.
+  if (inTowerGameplay()) return false;
   if (isOutdoorDoll(currentDoll)) return false;
-  // Tower cast still in tower / yard / well → tower zones.
   if (isTowerDoll(currentDoll)) return false;
   return true;
 }
@@ -9576,13 +9627,17 @@ function teleportWalker(value) {
     return;
   }
   if (walker.podIndex >= 0) exitSleepPod(null);
-  // 1–9 inside the three-storey (or any building room click) → building flash.
-  if (inBuildingGameplay() || isBuildingPlaceValue(value)) {
+  // Location decides the target set: building footprint vs tower zones.
+  if (inBuildingGameplay()) {
     teleportWalkerBuilding(value);
     return;
   }
   if (inTowerGameplay() || parseTowerRegionLabel(value)) {
     teleportWalkerTower(value);
+    return;
+  }
+  if (isBuildingPlaceValue(value)) {
+    teleportWalkerBuilding(value);
     return;
   }
   teleportWalkerBuilding(value);
@@ -10017,7 +10072,7 @@ function toggleTowerRoofHatch(door) {
   }
   const opening = !door.open;
   applyTowerDoorOpen(door, opening);
-  if (walker && isTowerDoll(currentDoll)) {
+  if (walker && canUseTowerControls()) {
     if (opening) {
       const spot = roofTerracePoint();
       walker.pos.set(spot.x, spot.y, spot.z);
@@ -10149,7 +10204,7 @@ function walkTowerFacingForward(distance, hatchOpen) {
 }
 
 function updateTowerStairMode() {
-  if (!walker || !(isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
+  if (!walker || !canUseTowerControls()) {
     if (walker) {
       walker.stairLock = false;
       walker.stairMode = null;
@@ -10345,20 +10400,20 @@ function stepWalker(dt) {
   const outsideBuilding = !!(walker && !pointInBuildingFootprint(walker.pos.x, walker.pos.z));
   // 新狱卒 outdoorExplore：仅在楼外院子用户外移动；进三层楼 / 高塔后改用对应规则。
   const outdoorNow = isOutdoorExploreActive() && outsideBuilding && outsideShell;
-  // Tower dolls on bridge / well / dirt use yard physics — never while inside the 3F building.
+  // Bridge / well / dirt near tower — 1–9, 新狱卒, and building dolls outside the 3F.
   const towerOnOutdoorPad = !!(
-    isTowerDoll(currentDoll)
-    && walker
+    walker
     && !onLadder
     && !walker.stairLock
     && walker.pos.y > -0.5
     && outsideShell
     && outsideBuilding
+    && (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll) || isBuildingCastDoll(currentDoll))
   );
   const yardMove = outdoorNow || onBridgeDeck || inWellVolume || towerOnOutdoorPad
     || (outsideBuilding && !isTowerDoll(currentDoll) && !onLadder);
-  // Outdoor / bridge / well-annulus must NOT flip into tower physics.
-  const inTower = isTowerDoll(currentDoll)
+  // Tower shell physics for 1–9 / 新狱卒 / building dolls who entered the tower.
+  const inTower = canUseTowerControls()
     && !onLadder
     && !onBridgeDeck
     && !inWellVolume
@@ -10546,6 +10601,7 @@ function stepWalker(dt) {
     const inside = pointInBuildingFootprint(feet.x, feet.z);
     feet.y = dropTowardFloor(feet.y, inside, dt);
   }
+  syncWalkerTowerScale();
   const pivots = walker.group.userData.pivots;
   if (pivots) {
     if (inPod) {
@@ -10654,19 +10710,23 @@ window.addEventListener('keydown', (event) => {
   const tag = event.target && event.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   // Platform / stair corridor: Space flips facing without moving.
-  if (event.code === 'Space' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive()) && walker.stairLock) {
+  if (event.code === 'Space' && walker && canUseTowerControls() && walker.stairLock) {
     if (!event.repeat) toggleTowerCorridorFacing();
     event.preventDefault();
     return;
   }
   // O: 6F west gate exit code while on the outer landing.
-  if (event.code === 'KeyO' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
+  if (event.code === 'KeyO' && walker && canUseTowerControls()) {
     if (!event.repeat) tryExitTowerWestGateWithCode();
     event.preventDefault();
     return;
   }
-  // P: rope ladder (outdoor) → roof hatch → outer-door pass.
-  if (event.code === 'KeyP' && walker && (isTowerDoll(currentDoll) || isOutdoorExploreActive())) {
+  // P: rope ladder → roof hatch → outer-door pass.
+  if (event.code === 'KeyP' && walker && (
+    canUseTowerControls()
+    || isBuildingCastDoll(currentDoll)
+    || isOutdoorExploreActive()
+  )) {
     if (!event.repeat) {
       if (!tryRopeLadderPass() && !tryTowerRoofHatchPass()) tryTowerOuterDoorPass();
     }
