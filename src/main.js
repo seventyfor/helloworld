@@ -8371,11 +8371,14 @@ function toggleTowerRoofHatch(door) {
   }
 }
 
-function keyboardAxes() {
+function keyboardAxes({ allowStrafe = true } = {}) {
   let x = 0;
   let y = 0;
-  if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) x += 1;
-  if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) x -= 1;
+  // Left/Right: only when allowed (outer-door platform → enter door by facing).
+  if (allowStrafe) {
+    if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) x += 1;
+    if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) x -= 1;
+  }
   // Corridor lock: Up/Down (and W/S) only steer the stair run — no free forward/back.
   const stairLock = walker?.stairLock;
   if (!stairLock) {
@@ -8606,8 +8609,11 @@ function stepWalker(dt) {
   } else if (walker.view === 'god' && !inPod && !onCorridor) {
     walker.yaw = godViewYaw();
   }
-  const keys = keyboardAxes();
-  let axisX = immobile ? 0 : joy.x + keys.x;
+  // Stairs: no left/right. Platform: left/right strafe into the outer door (depends on facing).
+  const onLandingPad = !!(stairState && stairState.onLanding);
+  const allowStrafe = !inTower || !walker.stairLock || onLandingPad;
+  const keys = keyboardAxes({ allowStrafe });
+  let axisX = immobile ? 0 : (allowStrafe ? joy.x : 0) + keys.x;
   let axisY = immobile ? 0 : joy.y + keys.y;
   const mag = Math.hypot(axisX, axisY);
   if (mag > 1) {
@@ -8615,6 +8621,7 @@ function stepWalker(dt) {
     axisY /= mag;
   }
   // While stair-locked auto-run is active, ignore free WASD so the path stays on the helix.
+  // On the platform with no Up/Down held, left/right still strafe (door entry).
   const freeMove = !(walker.stairLock && walker.stairMode);
   if (mag > 0.12 && !inPod && freeMove) {
     const forward = lookLocal(walker.yaw, 0).normalize();

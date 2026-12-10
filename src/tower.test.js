@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
-  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
-  approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower, roofTerracePoint, setTowerDoorOpen,
-  slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, toCylinderTheta, towerFloorNoAt,
-  towerSupportY, yawFromStep,
+  TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
+  landingHalfAngle, approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower, roofTerracePoint,
+  setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair, toCylinderTheta,
+  towerFloorNoAt, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -238,6 +238,18 @@ test('stair facing stays tangent to the outer wall and reverses downhill', () =>
   let stepTurn = Math.abs(downStep.yaw - upStep.yaw);
   if (stepTurn > Math.PI) stepTurn = Math.PI * 2 - stepTurn;
   assert.ok(stepTurn > 2.5);
+});
+
+test('landing brands sit on each outer-door platform', () => {
+  const rMid = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  for (let f = 1; f <= 9; f += 1) {
+    const p = landingBrandPoint(f);
+    assert.equal(p.floor, f);
+    assert.ok(Math.abs(p.x - TOWER_CENTER_X) < 1e-9);
+    assert.ok(Math.abs(p.z - (TOWER_CENTER_Z - rMid)) < 1e-6);
+    assert.ok(Math.abs(p.y - (TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H + 0.045)) < 1e-9);
+    assert.equal(towerSupportY(p.x, p.z, p.y + 0.2), TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H);
+  }
 });
 
 test('stair facing rotates with plan angle around the outer ring', () => {

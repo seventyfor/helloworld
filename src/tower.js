@@ -230,6 +230,62 @@ function makeDoorStamp(text, width, height) {
   );
 }
 
+/** Floor-branded storey number (烙印) for an outer-door landing. */
+function makeLandingBrand(text, size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+  // Scorched disk — looks stamped into the platform.
+  const g = ctx.createRadialGradient(128, 128, 24, 128, 128, 118);
+  g.addColorStop(0, 'rgba(28, 16, 10, 0.95)');
+  g.addColorStop(0.55, 'rgba(48, 30, 18, 0.88)');
+  g.addColorStop(1, 'rgba(48, 30, 18, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(128, 128, 118, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(180, 140, 90, 0.55)';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(128, 128, 96, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#e8d2a8';
+  ctx.font = '800 140px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 138);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size),
+    new THREE.MeshLambertMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+}
+
+/** World pose of the floor brand at a given storey (1..9). */
+export function landingBrandPoint(floorNo) {
+  const { rMid } = towerAnnulusRadii();
+  const mid = pointOn(TOWER_CENTER_X, TOWER_CENTER_Z, rMid, SOUTH);
+  const f = Math.max(1, Math.min(TOWER_FLOORS, Math.floor(floorNo) || 1));
+  return {
+    x: mid.x,
+    y: TOWER_BASE_Y + (f - 1) * TOWER_FLOOR_H + 0.045,
+    z: mid.z,
+    floor: f,
+  };
+}
+
 /**
  * Zero-thickness arched frame flush with the ring (same radius as the door).
  * Side jambs + lintel are flat arc strips — no radial depth.
@@ -678,12 +734,27 @@ function addSpiralStairs({
   // Floors 1–9 landings + ramps 1→2 … 8→9, then 9→roof.
   for (let f = 0; f < TOWER_FLOORS; f += 1) {
     const y0 = TOWER_BASE_Y + f * TOWER_FLOOR_H;
+    const floorNo = f + 1;
     const landing = makeAnnulusSectorMesh(
       cx, cz, r0, r1,
       SOUTH - landHalf, SOUTH + landHalf,
       y0 + 0.03, material, markSolid, 20,
     );
     root.add(landing);
+    // Brand the storey number into the outer-door platform.
+    {
+      const brand = makeLandingBrand(String(floorNo), Math.min(0.72, (r1 - r0) * 0.85));
+      const pose = landingBrandPoint(floorNo);
+      brand.position.set(pose.x, pose.y, pose.z);
+      // Flat on the deck; number upright when looking from the floor toward the south door.
+      brand.rotation.x = -Math.PI / 2;
+      brand.rotation.z = Math.PI;
+      brand.userData.landingFloor = floorNo;
+      brand.userData.type = 'landing-brand';
+      markSolid(brand);
+      brand.raycast = () => {};
+      root.add(brand);
+    }
     wirePos.push(...circlePositions(cx, y0 + 0.03, cz, r0, 10, SOUTH - landHalf, SOUTH + landHalf));
     wirePos.push(...circlePositions(cx, y0 + 0.03, cz, r1, 10, SOUTH - landHalf, SOUTH + landHalf));
     const eastIn = pointOn(cx, cz, r0, SOUTH + landHalf);
