@@ -143,6 +143,27 @@ button.active {
 .door-btn.special { border-color: #8a4a32; }
 .door-btn.special.open { border-color: var(--special); color: #ffd7c8; }
 
+.master-bulk { margin-top: 8px; }
+.master-bulk-block { margin-top: 6px; }
+.master-list { margin-top: 8px; }
+.master-row {
+  display: grid;
+  grid-template-columns: 42px 1fr 1fr;
+  gap: 4px;
+  align-items: center;
+  margin-top: 4px;
+}
+.master-row .master-id {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.master-row button { font-size: 11px; padding: 4px 6px; }
+.master-row button.is-on {
+  border-color: #3d7f9e;
+  color: #d7f1ff;
+}
+
 .wheel-btn {
   width: 100%;
   margin-top: 8px;

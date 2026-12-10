@@ -85,6 +85,34 @@
         <div id="anchorDoorList"></div>
       </section>
 
+      <section id="masterConsoleSection">
+        <h2>主宰者控制台</h2>
+        <p class="hint">无条件控制现实与锚定的全部门、窗。打开覆盖后，门锁规则与锚定重演限制都暂停。</p>
+        <label class="check"><input type="checkbox" id="masterOverride" checked /> 主宰者覆盖（暂停门锁与重演限制）</label>
+        <div class="master-bulk">
+          <div class="master-bulk-block">
+            <span class="fl">现实</span>
+            <div class="row">
+              <button type="button" id="masterRealDoorsOpen">门全开</button>
+              <button type="button" id="masterRealDoorsClose">门全关</button>
+              <button type="button" id="masterRealHatchesOpen">窗全开</button>
+              <button type="button" id="masterRealHatchesClose">窗全关</button>
+            </div>
+          </div>
+          <div class="master-bulk-block">
+            <span class="fl">锚定</span>
+            <div class="row">
+              <button type="button" id="masterAnchorDoorsOpen">门全开</button>
+              <button type="button" id="masterAnchorDoorsClose">门全关</button>
+              <button type="button" id="masterAnchorHatchesOpen">窗全开</button>
+              <button type="button" id="masterAnchorHatchesClose">窗全关</button>
+            </div>
+          </div>
+        </div>
+        <div id="masterRealList" class="master-list"></div>
+        <div id="masterAnchorList" class="master-list"></div>
+      </section>
+
       <section>
         <h2>房间人偶</h2>
         <div class="color-line">

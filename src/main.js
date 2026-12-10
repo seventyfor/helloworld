@@ -860,17 +860,18 @@ function doorLeafGeometry(leafW, leafH, closedDirX) {
   return geom;
 }
 
-function setHatchOpen(door, open) {
-  if (anchorReplayLocked(door)) {
+function setHatchOpen(door, open, { force = false } = {}) {
+  if (!force && anchorReplayLocked(door)) {
     setStatus('锚定建筑正在重演过去，不能改变');
     return false;
   }
   const changed = door.hatchOpen !== open;
   door.hatchOpen = open;
   if (door.hatch) door.hatch.position.x = door.hatchBaseX + (open ? door.hatchSlide : 0);
-  if (changed && door.building?.kind === 'real' && !applyingReplay) {
+  if (changed && door.building?.kind === 'real' && !applyingReplay && !force) {
     recordSeal({ type: 'hatch', id: door.id, open });
   }
+  refreshMasterDoorRow(door);
   return true;
 }
 
@@ -1437,6 +1438,7 @@ function removeAnchor() {
   refreshStateButtons();
   applyShownBuildings();
   syncAnchorHudTools();
+  refreshMasterConsole();
   setStatus('已移除锚定建筑，现实建筑回到原位');
 }
 
@@ -1484,6 +1486,7 @@ function makeAnchor(source = 'copy') {
   document.getElementById('openAllAnchor').disabled = false;
   document.getElementById('closeAllAnchor').disabled = false;
   refreshStateButtons();
+  refreshMasterConsole();
   syncAnchorHudTools();
   setStatus(anchorSource === 'seal'
     ? '回归印记已生成锚定世界'
@@ -1494,8 +1497,8 @@ function anchorReplayLocked(door) {
   return !applyingReplay && !!seal.phase && door?.building?.kind === 'anchor';
 }
 
-function setDoorOpen(door, open) {
-  if (anchorReplayLocked(door)) {
+function setDoorOpen(door, open, { force = false } = {}) {
+  if (!force && anchorReplayLocked(door)) {
     setStatus('锚定建筑正在重演过去，不能改变');
     refreshStateButtons();
     return false;
@@ -1509,11 +1512,14 @@ function setDoorOpen(door, open) {
     btn.textContent = `${door.id} ${open ? '开' : '关'}`;
     btn.classList.toggle('open', open);
   }
-  if (changed && door.building?.kind === 'real' && !applyingReplay) recordSeal({ type: 'door', id: door.id, open });
+  if (changed && door.building?.kind === 'real' && !applyingReplay && !force) {
+    recordSeal({ type: 'door', id: door.id, open });
+  }
   if (door.special || (door.arrow && door === alignDoor(door.building))) {
     alignReality();
     refreshStateButtons();
   }
+  refreshMasterDoorRow(door);
   return true;
 }
 
@@ -1650,6 +1656,7 @@ function tryPlayerDoor(door) {
 
 function applyDoorPolicy() {
   if (!reality) return;
+  if (masterOverrideOn()) return;
   const seconds = sealNowSeconds();
   doorState.forcing = true;
   for (const door of reality.doors) {
@@ -1730,6 +1737,120 @@ function refreshStateButtons() {
 
 function buildingName(b) {
   return b?.kind === 'anchor' ? '锚定' : '现实';
+}
+
+function masterOverrideOn() {
+  return !!document.getElementById('masterOverride')?.checked;
+}
+
+function refreshMasterDoorRow(door) {
+  if (!door) return;
+  if (door.masterDoorBtn) {
+    door.masterDoorBtn.textContent = door.open ? '门开' : '门关';
+    door.masterDoorBtn.classList.toggle('is-on', !!door.open);
+  }
+  if (door.masterHatchBtn) {
+    door.masterHatchBtn.textContent = door.hatchOpen ? '窗开' : '窗关';
+    door.masterHatchBtn.classList.toggle('is-on', !!door.hatchOpen);
+  }
+}
+
+function masterSetDoor(door, open) {
+  if (!door) return false;
+  const ok = setDoorOpen(door, open, { force: true });
+  if (ok) {
+    setStatus(`主宰者：${buildingName(door.building)} ${door.id} 门已${open ? '打开' : '关闭'}`);
+  }
+  return ok;
+}
+
+function masterSetHatch(door, open) {
+  if (!door) return false;
+  const ok = setHatchOpen(door, open, { force: true });
+  if (ok) {
+    setStatus(`主宰者：${buildingName(door.building)} ${door.id} 窗已${open ? '拉开' : '关上'}`);
+  }
+  return ok;
+}
+
+function masterSetAll(building, { doors = null, hatches = null } = {}) {
+  if (!building) {
+    setStatus('还没有对应建筑');
+    return;
+  }
+  for (const door of building.doors) {
+    if (doors != null) setDoorOpen(door, doors, { force: true });
+    if (hatches != null) setHatchOpen(door, hatches, { force: true });
+  }
+  const who = buildingName(building);
+  if (doors != null && hatches != null) {
+    setStatus(`主宰者：${who} 全部门已${doors ? '打开' : '关闭'}，全部窗已${hatches ? '拉开' : '关上'}`);
+  } else if (doors != null) {
+    setStatus(`主宰者：${who} 全部门已${doors ? '打开' : '关闭'}`);
+  } else if (hatches != null) {
+    setStatus(`主宰者：${who} 全部窗已${hatches ? '拉开' : '关上'}`);
+  }
+}
+
+function mountMasterConsoleList(building, list, kindLabel) {
+  if (!list) return;
+  list.replaceChildren();
+  if (!building) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = kindLabel === 'anchor' ? '尚未复制锚定建筑' : '现实建筑未就绪';
+    list.appendChild(empty);
+    return;
+  }
+  const head = document.createElement('span');
+  head.className = 'fl';
+  head.textContent = building.kind === 'anchor' ? '锚定逐扇' : '现实逐扇';
+  list.appendChild(head);
+  for (let floor = 0; floor < FLOORS; floor += 1) {
+    const doors = building.doors.filter((door) => door.floor === floor);
+    if (!doors.length) continue;
+    const block = document.createElement('div');
+    block.className = 'floor-block';
+    const title = document.createElement('span');
+    title.className = 'fl';
+    title.textContent = `${floor + 1} 层`;
+    block.appendChild(title);
+    for (const door of doors) {
+      const row = document.createElement('div');
+      row.className = 'master-row';
+      const id = document.createElement('span');
+      id.className = 'master-id';
+      id.textContent = door.id;
+      const doorBtn = document.createElement('button');
+      doorBtn.type = 'button';
+      doorBtn.textContent = door.open ? '门开' : '门关';
+      doorBtn.classList.toggle('is-on', !!door.open);
+      doorBtn.addEventListener('click', () => masterSetDoor(door, !door.open));
+      const hatchBtn = document.createElement('button');
+      hatchBtn.type = 'button';
+      hatchBtn.textContent = door.hatchOpen ? '窗开' : '窗关';
+      hatchBtn.classList.toggle('is-on', !!door.hatchOpen);
+      hatchBtn.addEventListener('click', () => masterSetHatch(door, !door.hatchOpen));
+      door.masterDoorBtn = doorBtn;
+      door.masterHatchBtn = hatchBtn;
+      row.append(id, doorBtn, hatchBtn);
+      block.appendChild(row);
+    }
+    list.appendChild(block);
+  }
+}
+
+function refreshMasterConsole() {
+  mountMasterConsoleList(reality, document.getElementById('masterRealList'), 'real');
+  mountMasterConsoleList(anchor, document.getElementById('masterAnchorList'), 'anchor');
+  const hasAnchor = !!anchor;
+  for (const id of [
+    'masterAnchorDoorsOpen', 'masterAnchorDoorsClose',
+    'masterAnchorHatchesOpen', 'masterAnchorHatchesClose',
+  ]) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = !hasAnchor;
+  }
 }
 
 function mountDoorButtons(building, list) {
@@ -7916,6 +8037,36 @@ document.getElementById('closeAll').addEventListener('click', () => {
   for (const door of reality.doors) setDoorOpen(door, false);
   setStatus('现实建筑全部门已关闭');
 });
+document.getElementById('masterOverride')?.addEventListener('change', (event) => {
+  const on = !!event.target.checked;
+  setStatus(on
+    ? '主宰者覆盖已开启：门锁规则与锚定重演限制暂停'
+    : '主宰者覆盖已关闭：门锁规则恢复生效');
+});
+document.getElementById('masterRealDoorsOpen')?.addEventListener('click', () => {
+  masterSetAll(reality, { doors: true });
+});
+document.getElementById('masterRealDoorsClose')?.addEventListener('click', () => {
+  masterSetAll(reality, { doors: false });
+});
+document.getElementById('masterRealHatchesOpen')?.addEventListener('click', () => {
+  masterSetAll(reality, { hatches: true });
+});
+document.getElementById('masterRealHatchesClose')?.addEventListener('click', () => {
+  masterSetAll(reality, { hatches: false });
+});
+document.getElementById('masterAnchorDoorsOpen')?.addEventListener('click', () => {
+  masterSetAll(anchor, { doors: true });
+});
+document.getElementById('masterAnchorDoorsClose')?.addEventListener('click', () => {
+  masterSetAll(anchor, { doors: false });
+});
+document.getElementById('masterAnchorHatchesOpen')?.addEventListener('click', () => {
+  masterSetAll(anchor, { hatches: true });
+});
+document.getElementById('masterAnchorHatchesClose')?.addEventListener('click', () => {
+  masterSetAll(anchor, { hatches: false });
+});
 document.getElementById('openAllAnchor').addEventListener('click', () => {
   if (!anchor) {
     setStatus('请先复制锚定建筑');
@@ -9050,6 +9201,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 refreshStateButtons();
+refreshMasterConsole();
 refreshCharMenu();
 applyExploreMode();
 resize();
