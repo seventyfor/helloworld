@@ -26,7 +26,10 @@ export const GROUND_SOUTH_Z = WEST_GATE_Z - 75; // -67.5
 /** Dirt | grass split: 15 m west of the west gate. */
 export const GROUND_SPLIT_X = WEST_GATE_X + 15; // 35
 
-export const GRASS_HEIGHT = 1.0;
+/** Tall enough to screen first-person eye height when packed densely. */
+export const GRASS_HEIGHT = 1.35;
+/** Mean spacing (m) of grass clumps on the east lawn — dense enough to block sightlines. */
+export const GRASS_STEP = 0.22;
 
 export function outdoorExtents() {
   return {
@@ -135,29 +138,52 @@ function makeGroundWithWellHole(x0, x1, z0, z1, y, color, markSolid) {
   return mesh;
 }
 
-/** Instanced tall grass (east plot only). Kept modest for performance. */
+/**
+ * Dense instanced tall grass on the east lawn.
+ * Grid + jitter packing so first-person sightlines are blocked by foliage.
+ */
 function makeGrassField(root, markSolid) {
-  const blade = new THREE.ConeGeometry(0.035, GRASS_HEIGHT, 4);
+  const x0 = GROUND_EAST_X;
+  const x1 = GROUND_SPLIT_X;
+  const z0 = GROUND_SOUTH_Z;
+  const z1 = GROUND_NORTH_Z;
+  const step = GRASS_STEP;
+  const nx = Math.max(1, Math.ceil((x1 - x0) / step));
+  const nz = Math.max(1, Math.ceil((z1 - z0) / step));
+  // Two blades per cell (slight offset) → fuller clumps without a finer grid.
+  const perCell = 2;
+  const capacity = nx * nz * perCell;
+  const blade = new THREE.ConeGeometry(0.07, GRASS_HEIGHT, 5);
   blade.translate(0, GRASS_HEIGHT / 2, 0);
-  const mat = new THREE.MeshLambertMaterial({ color: 0x3f9e4a });
-  const count = 2200;
-  const mesh = new THREE.InstancedMesh(blade, mat, count);
+  const mat = new THREE.MeshLambertMaterial({
+    color: 0x3f9e4a,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.InstancedMesh(blade, mat, capacity);
   const dummy = new THREE.Object3D();
   let i = 0;
-  for (let n = 0; n < count * 4 && i < count; n += 1) {
-    const x = GROUND_EAST_X + Math.random() * (GROUND_SPLIT_X - GROUND_EAST_X);
-    const z = GROUND_SOUTH_Z + Math.random() * (GROUND_NORTH_Z - GROUND_SOUTH_Z);
-    const inBuilding = x >= BUILDING_EAST_X - 0.2 && x <= BUILDING_WEST_X + 0.2
-      && z >= BUILDING_SOUTH_Z - 0.2 && z <= BUILDING_NORTH_Z + 0.2;
-    if (inBuilding) continue;
-    if (!pointOutsideWell(x, z, 0.6)) continue;
-    dummy.position.set(x, 0, z);
-    dummy.rotation.y = Math.random() * Math.PI * 2;
-    const s = 0.75 + Math.random() * 0.55;
-    dummy.scale.set(s, s, s);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    i += 1;
+  for (let ix = 0; ix < nx; ix += 1) {
+    for (let iz = 0; iz < nz; iz += 1) {
+      const baseX = x0 + (ix + 0.5) * step + (Math.random() - 0.5) * step * 0.85;
+      const baseZ = z0 + (iz + 0.5) * step + (Math.random() - 0.5) * step * 0.85;
+      const inBuilding = baseX >= BUILDING_EAST_X - 0.35 && baseX <= BUILDING_WEST_X + 0.35
+        && baseZ >= BUILDING_SOUTH_Z - 0.35 && baseZ <= BUILDING_NORTH_Z + 0.35;
+      if (inBuilding) continue;
+      if (!pointOutsideWell(baseX, baseZ, 0.7)) continue;
+      for (let k = 0; k < perCell && i < capacity; k += 1) {
+        const x = baseX + (Math.random() - 0.5) * step * 0.45;
+        const z = baseZ + (Math.random() - 0.5) * step * 0.45;
+        dummy.position.set(x, 0, z);
+        dummy.rotation.y = Math.random() * Math.PI * 2;
+        dummy.rotation.x = (Math.random() - 0.5) * 0.18;
+        dummy.rotation.z = (Math.random() - 0.5) * 0.18;
+        const s = 0.85 + Math.random() * 0.55;
+        dummy.scale.set(0.75 + Math.random() * 0.5, s, 0.75 + Math.random() * 0.5);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        i += 1;
+      }
+    }
   }
   mesh.count = i;
   mesh.instanceMatrix.needsUpdate = true;

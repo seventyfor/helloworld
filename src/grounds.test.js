@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   GROUND_EAST_X, GROUND_WEST_X, GROUND_NORTH_Z, GROUND_SOUTH_Z, GROUND_SPLIT_X,
   WELL_EAST_X, WELL_WEST_X, WEST_GATE_X, WEST_GATE_Z, EAST_GATE_X,
+  GRASS_HEIGHT, GRASS_STEP,
   clampToOutdoor, outdoorWestGateSpawn, pointOnOutdoorGround, slideInWell,
 } from './grounds.js';
 import {
@@ -17,6 +18,11 @@ test('outdoor extents match the design distances', () => {
   assert.equal(GROUND_SOUTH_Z, WEST_GATE_Z - 75);
   assert.equal(GROUND_SPLIT_X, WEST_GATE_X + 15);
   assert.ok(WELL_EAST_X < WELL_WEST_X);
+});
+
+test('east lawn grass is tall and densely spaced enough to screen view', () => {
+  assert.ok(GRASS_HEIGHT >= 1.2);
+  assert.ok(GRASS_STEP <= 0.25);
 });
 
 test('west gate spawn sits just outside on the dirt side', () => {
