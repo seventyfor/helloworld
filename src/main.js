@@ -61,7 +61,7 @@ import {
   forcedOpen, segmentHitsSphere,
 } from './rules.js';
 import {
-  createOutdoorEnvironment, clampToOutdoor,
+  createOutdoorEnvironment, clampToOutdoor, outdoorGroundHeight,
   pointInWell, slideInWell, WELL_WEST_X,
 } from './grounds.js';
 import {
@@ -10678,7 +10678,8 @@ function stepWalker(dt) {
       feet.y = Math.max(TOWER_BASE_Y, fall);
       if (feet.y <= TOWER_BASE_Y + 0.4) feet.y = TOWER_BASE_Y;
     } else {
-      feet.y = 0;
+      // East yard follows uneven terrain; west dirt stays flat at 0.
+      feet.y = outdoorGroundHeight(feet.x, feet.z);
     }
   } else {
     const inside = pointInBuildingFootprint(feet.x, feet.z);
