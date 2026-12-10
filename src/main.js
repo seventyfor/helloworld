@@ -2028,19 +2028,30 @@ function isBuildingCastDoll(id = currentDoll) {
   return DOLLS.some((d) => d.id === id);
 }
 
+/** Feet inside the three-storey plan (reality/anchor local XZ). */
+function pointInBuildingFootprint(x, z) {
+  return x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W;
+}
+
+/** Tower dolls 1–9 who walked into the building use building rooms / dock. */
+function inBuildingGameplay() {
+  if (!walker) return false;
+  if (isOutdoorExploreActive() || isOutdoorDoll(currentDoll)) return false;
+  const { x, y, z } = walker.pos;
+  if (!pointInBuildingFootprint(x, z)) return false;
+  // Ground floor through roof slab; exclude well freefall under the yard.
+  return y >= -0.2 && y < FLOORS * FLOOR_H + 1.5;
+}
+
 /**
- * 现实/锚定 外内锁开：仅当平视人偶是三层建筑角色，并且脚在楼体占地内时显示。
- * 小屋 / 高塔 / 楼外一律隐藏。
+ * 现实/锚定 外内锁开：平视且脚在三层楼占地内时显示（含 1–9 走进楼内）。
+ * 小屋探索 / 高塔内 / 楼外一律隐藏。
  */
 function isBuildingStateDockVisible() {
   if (!walker) return false;
-  if (!isBuildingCastDoll()) return false;
-  if (outdoorExplore || isOutdoorDoll(currentDoll)) return false;
-  if (orbitView === 'hut' || orbitView === 'tower') return false;
-  if (isTowerDoll(currentDoll) && !isBuildingCastDoll(currentDoll)) return false;
-  const { x, z } = walker.pos;
-  // Strictly inside the three-storey footprint (not yard / hut / well).
-  return x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W;
+  if (isOutdoorExploreActive() || isOutdoorDoll(currentDoll)) return false;
+  if (!isBuildingCastDoll() && !isTowerDoll(currentDoll)) return false;
+  return inBuildingGameplay();
 }
 
 function syncStateDockVisibility() {
@@ -8873,8 +8884,11 @@ function placeWalkerGroup() {
 }
 
 function inTowerGameplay() {
-  return !!(walker && (isTowerDoll(currentDoll)
-    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)));
+  if (!walker) return false;
+  // Inside the three-storey building → room labels / 锚入 follow the building, not the tower.
+  if (inBuildingGameplay()) return false;
+  return !!(isTowerDoll(currentDoll)
+    || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y));
 }
 
 function walkerCellLabel() {
@@ -10249,7 +10263,7 @@ function stepWalker(dt) {
   const immobile = playerImmobile();
   const outdoorNow = isOutdoorExploreActive();
   const onLadder = !!(walker?.ladderLock);
-  // Bridge / well-floor are outdoor locomotion even for 1–9 (after west-gate exit).
+  // Bridge / well are outdoor locomotion even for 1–9 (after west-gate exit).
   const inWellShaft = !!(walker && pointInWell(walker.pos.x, walker.pos.z, BODY_R));
   const onBridgeDeck = !!(walker && pointOnDrawbridge(
     walker.pos.x, walker.pos.z, BODY_R, walker.pos.y,
@@ -10262,17 +10276,16 @@ function stepWalker(dt) {
   const insideShell = !!(walker && pointInsideTowerShell(
     walker.pos.x, walker.pos.z, walker.pos.y,
   ));
-  const onWellFloor = !!(
+  // Freefall + floor inside the well annulus (not only y < -1).
+  const inWellVolume = !!(
     walker
     && inWellShaft
-    && walker.pos.y < -1.0
     && outsideShell
+    && walker.pos.y < 0.35
   );
-  const outsideBuilding = !!(walker && (
-    walker.pos.x < 0 || walker.pos.x > BUILD_L
-    || walker.pos.z < 0 || walker.pos.z > BUILD_W
-  ));
-  // Tower dolls on bridge / well floor / dirt (after west-gate exit) use yard physics.
+  const onWellFloor = !!(inWellVolume && walker.pos.y < -1.0);
+  const outsideBuilding = !!(walker && !pointInBuildingFootprint(walker.pos.x, walker.pos.z));
+  // Tower dolls on bridge / well / dirt use yard physics — never while inside the 3F building.
   const towerOnOutdoorPad = !!(
     isTowerDoll(currentDoll)
     && walker
@@ -10280,14 +10293,15 @@ function stepWalker(dt) {
     && !walker.stairLock
     && walker.pos.y > -0.5
     && outsideShell
+    && outsideBuilding
   );
-  const yardMove = outdoorNow || onBridgeDeck || onWellFloor || towerOnOutdoorPad
+  const yardMove = outdoorNow || onBridgeDeck || inWellVolume || towerOnOutdoorPad
     || (outsideBuilding && !isTowerDoll(currentDoll) && !onLadder);
   // Outdoor / bridge / well-annulus must NOT flip into tower physics.
   const inTower = isTowerDoll(currentDoll)
     && !onLadder
     && !onBridgeDeck
-    && !onWellFloor
+    && !inWellVolume
     && !towerOnOutdoorPad
     && (insideShell || !!walker?.stairLock);
   const hatchOpen = inTower && towerHatchOpen();
@@ -10370,8 +10384,8 @@ function stepWalker(dt) {
             nz = step.z;
           }
         }
-      } else if ((pointInWell(nx, nz, -0.05) || inWellShaft) && p.y < -1.0) {
-        // Free roam on the well floor between tower shell and well wall.
+      } else if (inWellVolume || ((pointInWell(nx, nz, -0.05) || inWellShaft) && p.y < 0.35)) {
+        // Free roam / freefall in the well annulus — shell is solid from outside.
         const moved = slideInWell(p.x, p.z, nx - p.x, nz - p.z, BODY_R);
         nx = moved.x;
         nz = moved.z;
@@ -10451,9 +10465,11 @@ function stepWalker(dt) {
     if (pointOnDrawbridge(feet.x, feet.z, BODY_R, feet.y)) {
       // Stand on top of the planks so legs are not buried in the deck.
       feet.y = drawbridgeWalkBounds(BODY_R).deckY;
-    } else if (pointInWell(feet.x, feet.z, BODY_R * 0.35)
-      && !pointInsideTowerShell(feet.x, feet.z, feet.y)) {
-      // Well shaft has a solid floor at the bottom — never snap up onto the bridge.
+    } else if (inWellVolume
+      || (pointInWell(feet.x, feet.z, BODY_R * 0.35)
+        && !pointInsideTowerShell(feet.x, feet.z, feet.y)
+        && feet.y < 0.35)) {
+      // Well shaft has a solid floor at the bottom — never snap up onto the building.
       const fall = feet.y - 16 * dt;
       feet.y = Math.max(TOWER_BASE_Y, fall);
       if (feet.y <= TOWER_BASE_Y + 0.4) feet.y = TOWER_BASE_Y;
@@ -10461,7 +10477,7 @@ function stepWalker(dt) {
       feet.y = 0;
     }
   } else {
-    const inside = feet.x >= 0 && feet.x <= BUILD_L && feet.z >= 0 && feet.z <= BUILD_W;
+    const inside = pointInBuildingFootprint(feet.x, feet.z);
     feet.y = dropTowardFloor(feet.y, inside, dt);
   }
   const pivots = walker.group.userData.pivots;

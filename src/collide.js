@@ -118,7 +118,8 @@ export function blockersForFloor(floor, doors, options = {}) {
 const FLOOR_LEVELS = [0, 5, 10, 15];
 
 export function dropTowardFloor(y, inside, dt, gravity = 12) {
-  const fall = Math.max(0, y - gravity * dt);
+  const fall = y - gravity * dt;
+  // Outside the building: keep falling (do not snap negative Y up to 0).
   if (!inside) return Math.max(-30, fall);
   let support = null;
   for (const level of FLOOR_LEVELS) {

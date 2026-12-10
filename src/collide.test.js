@@ -102,6 +102,14 @@ test('gravity drops onto the floor underfoot and through empty space', () => {
   assert.ok(dropTowardFloor(2, false, 0.5) < 2);
 });
 
+test('outside gravity does not snap a falling body up to y=0', () => {
+  const mid = dropTowardFloor(-10, false, 0.1);
+  assert.ok(mid < -10, `expected to keep falling, got ${mid}`);
+  assert.ok(mid > -30);
+  // Deep fall bottoms out at the outdoor clamp, not floor 0.
+  assert.equal(dropTowardFloor(-40, false, 1), -30);
+});
+
 test('a landing keeps the exact spot, even when it sits in a wall', () => {
   const open = resolveLanding(10, 2.5, 6.2);
   assert.equal(open.ok, true);
