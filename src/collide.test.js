@@ -121,6 +121,7 @@ test('the middle of a room is not inside a wall', () => {
 });
 
 test('closed side gates block the east/west openings; open gates allow transit', () => {
+  // World X: 0 = east, 20 = west.
   const closed = blockersForFloor(0, [], { sideGates: { west: false, east: false } });
   assert.equal(circleHits(0.05, SIDE_GATE_Z, closed), true);
   assert.equal(circleHits(19.95, SIDE_GATE_Z, closed), true);
@@ -137,5 +138,5 @@ test('closed side gates block the east/west openings; open gates allow transit',
     x = next.x;
     z = next.z;
   }
-  assert.ok(x > 0.5, `expected to walk in through the open west gate, still at x=${x}`);
+  assert.ok(x > 0.5, `expected to walk in through the open east gate, still at x=${x}`);
 });

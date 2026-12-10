@@ -196,6 +196,20 @@ export function createJailerHut({ markSolid, markWire, markVisual } = {}) {
     leafWire.position.copy(leaf.position);
     markWire(leafWire);
     pivot.add(leafWire);
+    // Brown fill so the hut door is obvious in 透视图.
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(leafW * 0.95, leafH * 0.95),
+      new THREE.MeshBasicMaterial({
+        color: 0x8b5a2b,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    fill.position.copy(leaf.position);
+    markWire(fill);
+    pivot.add(fill);
   }
   // Studs (real-mode detail only).
   for (let r = 0; r < 4; r += 1) {
@@ -209,8 +223,43 @@ export function createJailerHut({ markSolid, markWire, markVisual } = {}) {
       markSolid?.(stud);
     }
   }
+  // 「小屋门」label on both faces (wire + solid).
+  {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(32, 24, 18, 0.92)';
+    ctx.fillRect(8, 20, 240, 88);
+    ctx.fillStyle = '#f7f2e8';
+    ctx.font = '700 64px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('小屋门', 128, 66);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    for (const face of [1, -1]) {
+      for (const asWire of [true, false]) {
+        const plate = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.7, 0.28),
+          new THREE.MeshBasicMaterial({
+            map,
+            transparent: true,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }),
+        );
+        plate.position.set(leafW / 2, 0.25, face * 0.05);
+        plate.rotation.y = face > 0 ? 0 : Math.PI;
+        plate.raycast = () => {};
+        if (asWire) markWire?.(plate);
+        else markSolid?.(plate);
+        pivot.add(plate);
+      }
+    }
+  }
   const doorPick = new THREE.Mesh(
-    new THREE.BoxGeometry(leafW + 0.1, leafH + 0.1, 0.35),
+    new THREE.BoxGeometry(leafW + 0.15, leafH + 0.1, 0.45),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
   doorPick.position.set(leafW / 2, 0, 0);

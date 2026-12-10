@@ -84,9 +84,9 @@ export function blockersForFloor(floor, doors, options = {}) {
   const segs = [];
   pushSeg(segs, 0, 0, 20, 0);
   pushSeg(segs, 0, 15, 20, 15);
-  // East / west walls: ground floor has a gate opening the jailer can unlock.
-  pushSideWall(segs, 0, floor, !!sideGates.west);
-  pushSideWall(segs, BUILD_L, floor, !!sideGates.east);
+  // World X: 0 = east, BUILD_L = west (mirrored building). Jailer can unlock these.
+  pushSideWall(segs, 0, floor, !!sideGates.east);
+  pushSideWall(segs, BUILD_L, floor, !!sideGates.west);
 
   for (const z of [5, 10]) {
     const holes = mine.filter((door) => Math.abs(door.hingeZ - z) < 0.2 && wide(door)).map(doorSpan);

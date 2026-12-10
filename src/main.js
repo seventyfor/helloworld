@@ -889,6 +889,51 @@ function makeStamp(text, width, height) {
   return mesh;
 }
 
+/** Stamp visible in 透视图 (wire) and 真实模式 (solid). */
+function makeDualStamp(text, width, height) {
+  const map = stampTexture(text);
+  const mk = (asWire) => {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({
+        map,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      }),
+    );
+    mesh.raycast = () => {};
+    if (asWire) markWire(mesh);
+    else markSolid(mesh);
+    return mesh;
+  };
+  return { wire: mk(true), solid: mk(false) };
+}
+
+/** Translucent door fill so gates/doors read clearly in wire mode. */
+function makeDoorFill(width, height, color, asWire = true) {
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: asWire ? 0.42 : 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  );
+  mesh.raycast = () => {};
+  if (asWire) markWire(mesh);
+  else markSolid(mesh);
+  return mesh;
+}
+
 function placeFacing(mesh, faceZ) {
   mesh.rotation.y = faceZ > 0 ? 0 : Math.PI;
 }
@@ -2268,8 +2313,11 @@ function addGate(x, floor) {
   const y0 = floor * FLOOR_H;
   const leafW = GATE_W - 0.04;
   const leafH = GATE_H - 0.04;
-  const side = x < BUILD_L / 2 ? 'west' : 'east';
+  // World X after mx(): 0 = east, BUILD_L = west.
+  const side = x < BUILD_L / 2 ? 'east' : 'west';
   const id = side === 'west' ? 'gate-west' : 'gate-east';
+  const label = side === 'west' ? '西大门' : '东大门';
+  // Swing inward: west wall (+X outside) → −X; east wall (−X outside) → +X.
   const openAngle = side === 'west' ? -Math.PI / 2 : Math.PI / 2;
   // Hinge on the south jamb; leaf fills +Z along the wall when closed.
   const hingeZ = 7.5 - leafW / 2;
@@ -2285,6 +2333,14 @@ function addGate(x, floor) {
   markWire(solid);
   markWire(dash);
   leaf.add(solid, dash);
+
+  // Gold fill so the gate reads clearly in 透视图 (not just thin edges).
+  const fillWire = makeDoorFill(leafW * 0.96, leafH * 0.96, COLOR.gate, true);
+  fillWire.rotation.y = Math.PI / 2;
+  leaf.add(fillWire);
+  const fillSolid = makeDoorFill(leafW * 0.96, leafH * 0.96, 0xc9952e, false);
+  fillSolid.rotation.y = Math.PI / 2;
+  leaf.add(fillSolid);
 
   const rail = new LineSegmentsGeometry();
   rail.setPositions([
@@ -2322,8 +2378,19 @@ function addGate(x, floor) {
   markSolid(gateMesh);
   leaf.add(gateMesh);
 
+  // Labels on both faces (透视 + 真实).
+  const outSign = outsidePositive ? 1 : -1;
+  for (const face of [outSign, -outSign]) {
+    const dual = makeDualStamp(label, 1.1, 0.36);
+    for (const plate of [dual.wire, dual.solid]) {
+      plate.position.set(face * (GATE_T / 2 + 0.02), 0.15, 0);
+      plate.rotation.y = face > 0 ? Math.PI / 2 : -Math.PI / 2;
+      leaf.add(plate);
+    }
+  }
+
   const pick = new THREE.Mesh(
-    new THREE.BoxGeometry(GATE_T + 0.2, leafH + 0.1, leafW + 0.1),
+    new THREE.BoxGeometry(Math.max(0.45, GATE_T + 0.25), leafH + 0.1, leafW + 0.1),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
   markVisual(pick);
@@ -2346,8 +2413,10 @@ function addGate(x, floor) {
   };
   pick.userData = { type: 'building-gate', door: record, gate: record };
   gateMesh.userData = { type: 'building-gate', door: record, gate: record };
+  fillWire.userData = { type: 'building-gate', door: record, gate: record };
   pickList.push(pick);
   pickList.push(gateMesh);
+  pickList.push(fillWire);
   active.gates.push(record);
   active.floorGroups[floor].add(pivot);
 }
