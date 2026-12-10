@@ -8430,42 +8430,45 @@ function walkTowerFacingForward(distance, hatchOpen) {
       walker.pos.x, walker.pos.z, walker.pos.y,
       facingUp, true, distance,
     );
+    const canLeaveUp = step.leaveUp && facingUp;
+    const canLeaveDown = step.leaveDown && !facingUp && !onFloor1Deck;
+
+    // At the matching stair edge: go onto the helix directly (do not keep the
+    // clamped pad pose — that oscillates with isLandingAngle slop and feels stuck).
+    if (canLeaveUp || canLeaveDown) {
+      const leave = stepAlongStair(
+        walker.pos.x, walker.pos.z, walker.pos.y,
+        facingUp, distance, hatchOpen,
+      );
+      const moved = slideTower(
+        walker.pos.x, walker.pos.z,
+        leave.x - walker.pos.x, leave.z - walker.pos.z,
+        towerDoors, BODY_R, walker.pos.y,
+      );
+      walker.pos.x = moved.x;
+      walker.pos.z = moved.z;
+      walker.pos.y = leave.y;
+      applyTowerCorridorFacing(facingUp);
+      if (leave.atHatch && !hatchOpen) {
+        setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
+      }
+      return distance;
+    }
+
+    if (step.leaveDown && !facingUp && onFloor1Deck) {
+      const now = performance.now();
+      if (!walker._floor1DownTipUntil || now > walker._floor1DownTipUntil) {
+        walker._floor1DownTipUntil = now + 1800;
+        setStatus('一层没有向下的楼梯');
+      }
+    }
+
     const dx = step.x - walker.pos.x;
     const dz = step.z - walker.pos.z;
     walker.pos.x = step.x;
     walker.pos.z = step.z;
     walker.pos.y = step.y;
     applyTowerCorridorFacing(facingUp);
-
-    // Reaching the stair-edge while facing that way → step onto the helix.
-    if (step.atEdge) {
-      const canLeaveUp = step.leaveUp && facingUp;
-      const canLeaveDown = step.leaveDown && !facingUp && !onFloor1Deck;
-      if (canLeaveUp || canLeaveDown) {
-        const leave = stepAlongStair(
-          walker.pos.x, walker.pos.z, walker.pos.y,
-          facingUp, distance, hatchOpen,
-        );
-        const moved = slideTower(
-          walker.pos.x, walker.pos.z,
-          leave.x - walker.pos.x, leave.z - walker.pos.z,
-          towerDoors, BODY_R, walker.pos.y,
-        );
-        walker.pos.x = moved.x;
-        walker.pos.z = moved.z;
-        walker.pos.y = leave.y;
-        applyTowerCorridorFacing(facingUp);
-        if (leave.atHatch && !hatchOpen) {
-          setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
-        }
-      } else if (step.leaveDown && !facingUp && onFloor1Deck) {
-        const now = performance.now();
-        if (!walker._floor1DownTipUntil || now > walker._floor1DownTipUntil) {
-          walker._floor1DownTipUntil = now + 1800;
-          setStatus('一层没有向下的楼梯');
-        }
-      }
-    }
     return Math.hypot(dx, dz) > 1e-5 ? distance : (step.atEdge ? distance : 0);
   }
 

@@ -655,8 +655,13 @@ export function stairAngleSpan() {
   return { landHalf, aStart, aEnd, span: aEnd - aStart };
 }
 
+/** Extra plan-angle pad counted as still "on the landing" (must stay < stairExitPad). */
+export const LANDING_ANGLE_SLOP = 0.03;
+/** How far past aStart/aEnd a leave-from-landing step places the feet (must clear slop). */
+export const STAIR_EXIT_PAD = 0.1;
+
 export function isLandingAngle(ang) {
-  return Math.abs(normalizeAngle(ang - SOUTH)) <= landingHalfAngle() + 0.03;
+  return Math.abs(normalizeAngle(ang - SOUTH)) <= landingHalfAngle() + LANDING_ANGLE_SLOP;
 }
 
 /** 0..1 along the ascending helix, or null when standing in the landing sector. */
@@ -1067,7 +1072,8 @@ export function stepAlongStair(x, z, y, ascending, distance, hatchOpen = false) 
   const dAng = (distance / Math.max(0.2, rMid)) * (ascending ? 1 : -1);
 
   if (state.onLanding || state.onRoof) {
-    ang = ascending ? aStart + 0.03 : aStart + span - 0.03;
+    // Must clear LANDING_ANGLE_SLOP so the next frame is onStairs, not clamped back.
+    ang = ascending ? aStart + STAIR_EXIT_PAD : aStart + span - STAIR_EXIT_PAD;
   } else {
     ang += dAng;
   }

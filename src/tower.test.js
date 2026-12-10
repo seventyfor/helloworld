@@ -5,7 +5,7 @@ import {
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingBrandPoint,
   landingCenterPoint, landingHalfAngle, approachYaw, hatchCorridorPoint, isOnRoofDeck, pointInTower,
   roofTerracePoint, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint, stepAlongStair,
-  stepOnLanding, toCylinderTheta, towerFloorNoAt, towerSupportY, yawFromStep,
+  stepOnLanding, toCylinderTheta, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -274,6 +274,33 @@ test('stepAlongStair from a landing leaves toward the matching stair end', () =>
   assert.equal(down.landed, false);
   assert.ok(up.y > spot.y);
   assert.ok(down.y < spot.y);
+});
+
+test('leaving a landing onto the up stair clears the landing sector', () => {
+  const spot = landingCenterPoint(1);
+  let x = spot.x;
+  let z = spot.z;
+  let y = spot.y;
+  let leftLanding = false;
+  for (let i = 0; i < 50; i += 1) {
+    const pad = stepOnLanding(x, z, y, true, true, 0.2);
+    if (pad.leaveUp) {
+      const leave = stepAlongStair(x, z, y, true, 0.2, false);
+      x = leave.x;
+      z = leave.z;
+      y = leave.y;
+      const st = towerStairState(x, z, y, false);
+      assert.equal(st.onLanding, false);
+      assert.equal(st.onStairs, true);
+      assert.ok(y > spot.y);
+      leftLanding = true;
+      break;
+    }
+    x = pad.x;
+    z = pad.z;
+    y = pad.y;
+  }
+  assert.equal(leftLanding, true);
 });
 
 test('stepOnLanding walks forward/back and reports stair edges', () => {
