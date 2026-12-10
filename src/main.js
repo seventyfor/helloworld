@@ -2785,17 +2785,33 @@ function removeTowerAnchor() {
   if (!towerAnchorMount && !towerAnchorComplex) return;
   clearTowerPadPicks(towerSeal.anchorPads);
   towerSeal.anchorPads = [];
+  // Drop any ray picks that still hang under the doomed mount (doors / leaves).
+  const doomedRoot = towerAnchorMount || towerAnchorComplex?.root;
+  if (doomedRoot) {
+    for (let i = pickList.length - 1; i >= 0; i -= 1) {
+      let node = pickList[i];
+      while (node) {
+        if (node === doomedRoot) {
+          pickList.splice(i, 1);
+          break;
+        }
+        node = node.parent;
+      }
+    }
+  }
   if (towerAnchorMount) {
     scene.remove(towerAnchorMount);
     towerAnchorMount = null;
   }
   towerAnchorComplex = null;
+  // Reality tower may have been rotated to match seals — park it back at origin.
   if (towerRealityMount) {
     towerRealityMount.position.set(0, 0, 0);
     towerRealityMount.quaternion.identity();
     towerRealityMount.scale.set(1, 1, 1);
     towerRealityMount.updateMatrixWorld(true);
   }
+  syncTowerVisual();
 }
 
 function makeTowerAnchor() {
@@ -4994,6 +5010,11 @@ function advanceSealPhase() {
     seal.echo = null;
     seal.lastSample = null;
     removeAnchor();
+    // Seal also spawned a tower+well copy; delete it with the building world.
+    removeTowerAnchor();
+    showReal = true;
+    showAnchor = false;
+    applyShownBuildings();
     refreshEnterButton();
     setStatus('已锚出回到现实，这个锚定世界已删除。锚定印记还在，下一个回归印记用的是触发时记下的新起点');
   }
