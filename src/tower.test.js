@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   FEED_WIN, INNER_RING_R, NORTH, OUTER_RING_R, SOUTH, TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z,
   TOWER_FLOOR_H, TOWER_RADIUS, TOWER_TOP_Y, doorHalfAngle, dropTowardTower, landingHalfAngle,
-  pointInTower, setTowerDoorOpen, slideTower, stairYawAt, stepAlongStair, toCylinderTheta,
-  towerFloorNoAt, towerSupportY, yawFromStep,
+  approachYaw, pointInTower, setTowerDoorOpen, slideTower, stairYawAt, stairYawAtPoint,
+  stepAlongStair, toCylinderTheta, towerFloorNoAt, towerSupportY, yawFromStep,
 } from './tower.js';
 
 test('tower rings block crossing unless the matching door is open', () => {
@@ -201,4 +201,25 @@ test('stair facing stays tangent to the outer wall and reverses downhill', () =>
   // yawFromStep follows the chord of travel.
   assert.ok(Math.abs(yawFromStep(ccx, ccz) - up) < 1e-9);
   assert.ok(Math.abs(yawFromStep(-ccx, -ccz) - down) < 1e-9);
+});
+
+test('stair facing rotates with plan angle around the outer ring', () => {
+  const r = (OUTER_RING_R + TOWER_RADIUS) / 2;
+  const yaws = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((ang) => {
+    const x = TOWER_CENTER_X + Math.cos(ang) * r;
+    const z = TOWER_CENTER_Z + Math.sin(ang) * r;
+    return stairYawAtPoint(x, z, true);
+  });
+  // Consecutive samples differ — facing is not a fixed world yaw.
+  for (let i = 1; i < yaws.length; i += 1) {
+    let d = Math.abs(yaws[i] - yaws[i - 1]);
+    if (d > Math.PI) d = Math.PI * 2 - d;
+    assert.ok(d > 1);
+  }
+  // approachYaw fine-tunes toward the next tangent without jumping the long way.
+  const turned = approachYaw(yaws[0], yaws[1], 0.2);
+  let step = yaws[1] - yaws[0];
+  while (step > Math.PI) step -= Math.PI * 2;
+  while (step < -Math.PI) step += Math.PI * 2;
+  assert.ok(Math.abs(turned - (yaws[0] + Math.sign(step) * 0.2)) < 1e-9);
 });

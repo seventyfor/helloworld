@@ -10,8 +10,9 @@ import { applyVisualVisibility } from './visibility.js';
 import {
   TOWER_BASE_Y, TOWER_CENTER_X, TOWER_CENTER_Z, TOWER_FLOOR_H, TOWER_FLOORS,
   TOWER_TOP_Y, TOWER_RADIUS, INNER_RING_R, OUTER_RING_R,
-  createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower, stairYawAt,
-  stepAlongStair, towerAnnulusRadii, towerFloorNoAt, towerStairState, towerSupportY, yawFromStep,
+  approachYaw, createTowerComplex, dropTowardTower, pointInTower, setTowerDoorOpen, slideTower,
+  stairYawAt, stairYawAtPoint, stepAlongStair, towerAnnulusRadii, towerFloorNoAt, towerStairState,
+  towerSupportY, yawFromStep,
 } from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
@@ -7698,21 +7699,46 @@ function godViewYaw() {
   return Math.atan2(-dir.x, dir.z);
 }
 
+/** Keep tower-corridor facing on the live outer-ring tangent (rotates with the helix). */
+function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
+  if (!walker || !stairState || !isTowerDoll(currentDoll)) return false;
+  // Outer-door platform without travel mode faces the door; elsewhere on the
+  // annulus track the outer-ring tangent as the body moves around the stair.
+  if (stairState.onLanding && !walker.stairMode) return false;
+  if (!(stairState.onStairs || stairState.inAnnulus || stairState.onRoof)) return false;
+  const ascending = walker.stairMode === 'down'
+    ? false
+    : walker.stairMode === 'up'
+      ? true
+      : (walker.stairAscending ?? true);
+  walker.stairAscending = ascending;
+  const target = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
+  // Fine-tune toward the current tangent so facing visibly turns with the spiral.
+  const maxStep = Math.max(0.25, Math.min(3.2, (dt || 1 / 60) * 12));
+  walker.yaw = approachYaw(walker.yaw, target, maxStep);
+  walker.pitch = ascending ? -0.14 : 0.18;
+  return true;
+}
+
 function syncWalkerCamera() {
   if (nuke.cinematic || !walker) return;
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
-  // In a pod the doll stays fixed; only the free camera may orbit / look around.
-  if (walker.view === 'god' && !inPod) walker.yaw = godViewYaw();
+  const hatch = isTowerDoll(currentDoll) ? towerHatchOpen() : false;
+  const stairState = (!inPod && isTowerDoll(currentDoll))
+    ? towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch)
+    : null;
+  // Finalize corridor facing BEFORE planting the doll so the mesh rotates with the stair.
+  const corridorFacing = syncTowerCorridorFacing(stairState, walker._stairDt || 1 / 60);
+  if (walker.view === 'god' && !inPod && !corridorFacing) walker.yaw = godViewYaw();
   placeWalkerGroup();
   const pod = inPod ? podRecords[walker.podIndex] : null;
   const podPose = inPod ? podWorldPose(pod) : null;
 
   // Stair / outer-platform lock: chase cam with a clear view of the run or door.
   if (walker.stairLock && isTowerDoll(currentDoll) && !inPod) {
-    const hatch = towerHatchOpen();
-    const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
+    const state = stairState || towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
     const { rMid } = towerAnnulusRadii();
     const inward = new THREE.Vector3(
       TOWER_CENTER_X - walker.pos.x,
@@ -7731,18 +7757,21 @@ function syncWalkerCamera() {
       pitch = -0.08;
       walker.yaw = yaw;
       walker.pitch = pitch;
+      placeWalkerGroup();
       const forward = lookLocal(yaw, 0).normalize();
       camLocal = focus.clone()
         .addScaledVector(forward, -1.2)
         .addScaledVector(inward, -0.35)
         .add(new THREE.Vector3(0, 0.5, 0));
     } else {
-      // Stair corridor: body stays tangent to the outer wall, facing travel.
+      // Snap to the live outer-ring tangent at this stair angle (keeps turning).
       const ascending = walker.stairMode !== 'down';
-      yaw = stairYawAt(state.ang, ascending);
+      yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
       pitch = ascending ? -0.14 : 0.18;
       walker.yaw = yaw;
       walker.pitch = pitch;
+      walker.stairAscending = ascending;
+      placeWalkerGroup();
       const forward = lookLocal(yaw, 0).normalize();
       camLocal = focus.clone()
         .addScaledVector(forward, -1.35)
@@ -8322,13 +8351,16 @@ function updateTowerStairMode() {
   const state = towerStairState(walker.pos.x, walker.pos.z, walker.pos.y, hatch);
   if (state.onStairs || state.onLanding || (state.onRoof && walker.stairMode)) {
     const onFloor1Deck = walker.pos.y <= TOWER_BASE_Y + 0.45;
-    if (moveKeys.has('ArrowUp')) walker.stairMode = 'up';
-    else if (moveKeys.has('ArrowDown')) {
+    if (moveKeys.has('ArrowUp')) {
+      walker.stairMode = 'up';
+      walker.stairAscending = true;
+    } else if (moveKeys.has('ArrowDown')) {
       // Floor-1 outer door is the well floor: no further downward stair.
       if (onFloor1Deck && state.onLanding) {
         if (walker.stairMode === 'down') walker.stairMode = null;
       } else {
         walker.stairMode = 'down';
+        walker.stairAscending = false;
       }
     }
   }
@@ -8469,22 +8501,22 @@ function stepWalker(dt) {
     walker.warnUntil = 0;
   }
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
-  if (walker.view === 'god' && !inPod) walker.yaw = godViewYaw();
+  walker._stairDt = dt;
   if (inPod) lockWalkerInPod();
   const immobile = playerImmobile();
   const inTower = isTowerDoll(currentDoll);
   const hatchOpen = inTower && towerHatchOpen();
   const stairState = inTower ? updateTowerStairMode() : null;
+  const onCorridor = !!(stairState && (stairState.onStairs || (stairState.inAnnulus && walker.stairMode)));
   // Auto-walk along stairs when ArrowUp/Down mode is active.
   if (inTower && !inPod && !immobile && walker.stairMode && stairState
     && (stairState.onStairs || stairState.onLanding || stairState.onRoof || walker.stairLock)) {
     const ascending = walker.stairMode === 'up';
+    walker.stairAscending = ascending;
     // Floor-1 outer door is floor level — down mode ends on that landing (no stairs below).
     if (!ascending && walker.pos.y <= TOWER_BASE_Y + 0.35 && stairState.onLanding) {
       walker.stairMode = null;
     } else {
-      const prevX = walker.pos.x;
-      const prevZ = walker.pos.z;
       const step = stepAlongStair(
         walker.pos.x, walker.pos.z, walker.pos.y,
         ascending, 1.55 * dt, hatchOpen,
@@ -8497,11 +8529,8 @@ function stepWalker(dt) {
       walker.pos.x = moved.x;
       walker.pos.z = moved.z;
       walker.pos.y = step.y;
-      // Always face the travel direction (outer-wall tangent; reversed when going down).
-      const ang = step.ang ?? stairState.ang;
-      walker.yaw = step.yaw ?? yawFromStep(
-        walker.pos.x - prevX, walker.pos.z - prevZ, stairYawAt(ang, ascending),
-      );
+      // Live outer-ring tangent at the new position (turns continuously around the helix).
+      walker.yaw = stairYawAtPoint(walker.pos.x, walker.pos.z, ascending);
       walker.pitch = ascending ? -0.14 : 0.2;
       if (step.atHatch && !hatchOpen) {
         setStatus('已到九层天花板下的天台门，点击向上打开后可继续上天台');
@@ -8512,6 +8541,8 @@ function stepWalker(dt) {
         if (!ascending && step.y <= TOWER_BASE_Y + 0.2) walker.stairMode = null;
       }
     }
+  } else if (walker.view === 'god' && !inPod && !onCorridor) {
+    walker.yaw = godViewYaw();
   }
   const keys = keyboardAxes();
   let axisX = immobile ? 0 : joy.x + keys.x;
@@ -8542,13 +8573,15 @@ function stepWalker(dt) {
         p.x = moved.x;
         p.z = moved.z;
       }
-      // In the stair corridor, keep the body tangent to the outer wall along travel.
-      if (stairState?.onStairs) {
+      // Stair corridor: after moving, retarget facing to the live outer-ring tangent.
+      if (stairState?.onStairs || stairState?.inAnnulus) {
         const stepDx = p.x - prevX;
         const stepDz = p.z - prevZ;
         if (stepDx * stepDx + stepDz * stepDz > 1e-8) {
-          const ccwDot = stepDx * -Math.sin(stairState.ang) + stepDz * Math.cos(stairState.ang);
-          walker.yaw = stairYawAt(stairState.ang, ccwDot >= 0);
+          const live = towerStairState(p.x, p.z, p.y, hatchOpen);
+          const ccwDot = stepDx * -Math.sin(live.ang) + stepDz * Math.cos(live.ang);
+          walker.stairAscending = ccwDot >= 0;
+          walker.yaw = stairYawAtPoint(p.x, p.z, walker.stairAscending);
         }
       }
     } else if (realMode) {

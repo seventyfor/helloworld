@@ -522,6 +522,8 @@ export function rampParam(ang) {
  * Body yaw while on the stair annulus: tangent to the outer wall, facing travel.
  * Up = CCW along the cylinder; down reverses that tangent.
  * Matches lookLocal: forward = (-sin yaw, cos yaw).
+ * Recompute from the live plan angle every frame so facing rotates around the helix
+ * instead of staying fixed in world space.
  */
 export function stairYawAt(ang, ascending) {
   const tx = ascending ? -Math.sin(ang) : Math.sin(ang);
@@ -529,10 +531,24 @@ export function stairYawAt(ang, ascending) {
   return Math.atan2(-tx, tz);
 }
 
+/** Outer-ring tangent yaw at a world XZ point on the stair corridor. */
+export function stairYawAtPoint(x, z, ascending) {
+  return stairYawAt(angleOf(x, z), ascending);
+}
+
 /** Yaw from a horizontal step so the doll always faces the way it moves. */
 export function yawFromStep(dx, dz, fallbackYaw = 0) {
   if (dx * dx + dz * dz < 1e-10) return fallbackYaw;
   return Math.atan2(-dx, dz);
+}
+
+/** Shortest-path step toward a target yaw (for continuous helix fine-tuning). */
+export function approachYaw(current, target, maxStep) {
+  let d = normalizeAngle(target - current);
+  const lim = Math.max(0, maxStep);
+  if (d > lim) d = lim;
+  if (d < -lim) d = -lim;
+  return current + d;
 }
 
 export function towerAnnulusRadii() {
