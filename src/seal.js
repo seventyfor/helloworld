@@ -67,8 +67,15 @@ export function facingArrow(eye, look, arrow, insideNormal, maxDist = 3.6, minDo
 }
 
 // events must be in time order. localT is seconds after the brand.
+function towerDoorKey(door) {
+  return `${door.floor}|${door.ring || (door.isHatch ? 'roof' : '')}|${door.isHatch ? 1 : 0}`;
+}
+
 export function reduceSealState(snapshot, events, localT) {
   const doors = new Map(snapshot.doors.map((door) => [door.id, { ...door }]));
+  const towerDoorMap = new Map(
+    (snapshot.towerDoors || []).map((door) => [towerDoorKey(door), { ...door }]),
+  );
   let walker = snapshot.walker ? { visible: true, ...snapshot.walker } : null;
   const items = {};
   if (snapshot.items) {
@@ -91,6 +98,16 @@ export function reduceSealState(snapshot, events, localT) {
     } else if (event.type === 'hatch') {
       const door = doors.get(event.id);
       if (door) door.hatchOpen = !!event.open;
+    } else if (event.type === 'tower-door') {
+      const key = towerDoorKey(event);
+      const door = towerDoorMap.get(key) || {
+        floor: event.floor,
+        ring: event.ring || (event.isHatch ? 'roof' : ''),
+        isHatch: !!event.isHatch,
+        open: false,
+      };
+      door.open = !!event.open;
+      towerDoorMap.set(key, door);
     } else if (event.type === 'walker') {
       walker = {
         x: event.x, y: event.y, z: event.z, yaw: event.yaw, pitch: event.pitch, visible: true,
@@ -124,7 +141,15 @@ export function reduceSealState(snapshot, events, localT) {
       else pods.push(pose);
     }
   }
-  return { doors: [...doors.values()], walker, items, shell, barriers, pods };
+  return {
+    doors: [...doors.values()],
+    towerDoors: [...towerDoorMap.values()],
+    walker,
+    items,
+    shell,
+    barriers,
+    pods,
+  };
 }
 
 // Images while preparing to enter. Solid once the doll is inside the anchor world.

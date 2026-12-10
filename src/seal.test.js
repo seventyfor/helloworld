@@ -93,6 +93,29 @@ test('the anchor replays the branded state and then the later events', () => {
   assert.equal(snapshot.doors[0].seal, 'green');
 });
 
+test('tower door open/close events replay onto the sealed tower snapshot', () => {
+  const snapshot = {
+    doors: [],
+    towerDoors: [
+      { floor: 1, ring: 'inner', isHatch: false, open: false },
+      { floor: 1, ring: 'outer', isHatch: false, open: true },
+    ],
+  };
+  const events = [
+    { t: 5, type: 'tower-door', floor: 1, ring: 'inner', isHatch: false, open: true },
+    { t: 12, type: 'tower-door', floor: 1, ring: 'outer', isHatch: false, open: false },
+  ];
+  const start = reduceSealState(snapshot, events, 0);
+  assert.equal(start.towerDoors.find((d) => d.ring === 'inner').open, false);
+  assert.equal(start.towerDoors.find((d) => d.ring === 'outer').open, true);
+  const mid = reduceSealState(snapshot, events, 6);
+  assert.equal(mid.towerDoors.find((d) => d.ring === 'inner').open, true);
+  assert.equal(mid.towerDoors.find((d) => d.ring === 'outer').open, true);
+  const later = reduceSealState(snapshot, events, 20);
+  assert.equal(later.towerDoors.find((d) => d.ring === 'inner').open, true);
+  assert.equal(later.towerDoors.find((d) => d.ring === 'outer').open, false);
+});
+
 test('the replay doll vanishes in the anchor and returns at the exit spot', () => {
   const snapshot = {
     doors: [],

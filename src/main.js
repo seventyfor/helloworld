@@ -2806,12 +2806,18 @@ function makeTowerAnchor() {
     markWire,
     markSolid,
   });
-  // Match door open states from reality tower.
-  for (const src of towerDoors) {
-    const dst = (towerAnchorComplex.doors || []).find(
-      (d) => d.floor === src.floor && d.ring === src.ring && !!d.isHatch === !!src.isHatch,
-    );
-    if (dst) setTowerDoorOpen(dst, !!src.open);
+  // Seed door states from the sealed snapshot when available, else current reality.
+  const snapDoors = seal.live?.snapshot?.towerDoors;
+  if (snapDoors?.length) {
+    for (const src of snapDoors) {
+      const dst = findTowerDoorRecord(towerAnchorComplex.doors, src);
+      if (dst) setTowerDoorOpen(dst, !!src.open);
+    }
+  } else {
+    for (const src of towerDoors) {
+      const dst = findTowerDoorRecord(towerAnchorComplex.doors, src);
+      if (dst) setTowerDoorOpen(dst, !!src.open);
+    }
   }
   buildTowerSealPads(towerAnchorComplex, { reality: false });
   refreshAllTowerPadVisuals();
@@ -3097,7 +3103,7 @@ function pickPointer(event) {
     const filmHit = hits.find((h) => h.object.userData.type === 'barrier-film');
     if (filmHit) {
       const barrier = filmHit.object.userData.barrier;
-      if (barrier?.film && barrier.form === 'film') {
+      if (barrier?.film && barrier.form === 'film' && walker.building?.root) {
         const center = new THREE.Vector3();
         barrier.film.getWorldPosition(center);
         const hand = new THREE.Vector3(
@@ -3347,10 +3353,14 @@ function activatePick(result) {
     if (type === 'tower-door') {
       const door = chosen.object.userData.door;
       if (!door) return;
+      if (seal.phase && isAnchorTowerDoor(door)) {
+        setStatus('锚定高塔正在重演过去，不能改变门');
+        return;
+      }
       if (door.isHatch) {
         toggleTowerRoofHatch(door);
       } else {
-        setTowerDoorOpen(door, !door.open);
+        applyTowerDoorOpen(door, !door.open);
         const where = door.ring === 'inner' ? '内圈' : '外圈';
         setStatus(`高塔 ${door.floor} 层${where}门已${door.open ? '打开' : '关闭'}`);
       }
@@ -4142,7 +4152,7 @@ function beginBarrierAim(barrier, slotIndex) {
 }
 
 function visibleBarrierTargets() {
-  if (!walker) return [];
+  if (!walker?.building?.root) return [];
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   const eye = new THREE.Vector3(
@@ -4472,19 +4482,45 @@ function ensureEcho() {
   if (seal.echo.userData.dollId !== look.id) applyFigureLook(seal.echo, look, true);
 }
 
+function findTowerDoorRecord(doors, spec) {
+  if (!doors?.length || !spec) return null;
+  return doors.find((d) => (
+    d.floor === spec.floor
+    && !!d.isHatch === !!spec.isHatch
+    && (spec.isHatch || d.ring === spec.ring)
+  )) || null;
+}
+
+function writeReplayTowerDoor(door, item) {
+  if (!door || !item) return false;
+  if (!!door.open === !!item.open) return false;
+  setTowerDoorOpen(door, !!item.open);
+  return true;
+}
+
 function tickSealReplay() {
   const world = seal.live;
   if (!seal.phase || !anchor || !world) return;
   const state = reduceSealState(world.snapshot, world.events, replayLocalT(sealNowSeconds(), world.brandAt, world.triggerAt));
   applyingReplay = true;
-  let changed = false;
+  let buildingChanged = false;
+  let towerChanged = false;
   for (const item of state.doors) {
     const door = anchor.doors.find((entry) => entry.id === item.id);
-    if (door && writeReplayDoor(door, item)) changed = true;
+    if (door && writeReplayDoor(door, item)) buildingChanged = true;
+  }
+  // Replay tower ring/hatch doors onto the seal-anchor tower copy.
+  if (towerAnchorComplex?.doors?.length) {
+    for (const item of state.towerDoors || []) {
+      const door = findTowerDoorRecord(towerAnchorComplex.doors, item);
+      if (door && writeReplayTowerDoor(door, item)) towerChanged = true;
+    }
   }
   applyingReplay = false;
-  if (changed) {
+  if (buildingChanged) {
     alignReality();
+    refreshStateButtons();
+  } else if (towerChanged) {
     refreshStateButtons();
   }
   ensureEcho();
@@ -4497,6 +4533,52 @@ function tickSealReplay() {
       seal.echo.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(body.yaw || 0));
     }
   }
+}
+
+/** Doors used for tower collision / hatch support during seal replay. */
+function collisionTowerDoors() {
+  if (
+    replayBodiesSolid(seal.phase, walker?.building?.kind === 'anchor')
+    && towerAnchorComplex?.doors?.length
+  ) {
+    return towerAnchorComplex.doors;
+  }
+  return towerDoors;
+}
+
+function isAnchorTowerDoor(door) {
+  return !!(door && towerAnchorComplex?.doors?.includes(door));
+}
+
+/** Open/close a reality tower door and record the change for seal replay. */
+function applyTowerDoorOpen(door, open, { force = false } = {}) {
+  if (!door) return false;
+  if (!force && seal.phase && isAnchorTowerDoor(door)) {
+    setStatus('锚定高塔正在重演过去，不能改变门');
+    return false;
+  }
+  if (!force && seal.phase && !isAnchorTowerDoor(door) && walker?.building?.kind === 'anchor') {
+    setStatus('在锚定高塔里不能改变现实门');
+    return false;
+  }
+  const next = !!open;
+  if (!!door.open === next) return false;
+  setTowerDoorOpen(door, next);
+  if (
+    !applyingReplay
+    && !force
+    && !isAnchorTowerDoor(door)
+    && (seal.branded || seal.live)
+  ) {
+    recordSeal({
+      type: 'tower-door',
+      floor: door.floor,
+      ring: door.ring || (door.isHatch ? 'roof' : ''),
+      isHatch: !!door.isHatch,
+      open: next,
+    });
+  }
+  return true;
 }
 
 function closeSealMenu() {
@@ -4879,6 +4961,13 @@ function advanceSealPhase() {
     showReal = true;
     showAnchor = true;
     applyShownBuildings();
+    // Keep the doll parented to a live building root (prep-out still stands in the anchor world).
+    if (walker && !walker.building?.root) {
+      walker.building = anchor || reality;
+    }
+    if (walker && walker.building?.kind !== 'anchor' && anchor) {
+      walker.building = anchor;
+    }
     seal.phase = 'prep-out';
     setStatus('已进入锚出准备期。看得到现实建筑，人偶仍在锚定建筑里');
   } else if (next === 'reality') {
@@ -7419,6 +7508,10 @@ function replaySolidCircles() {
 
 function pushDollFromReplay() {
   if (!replayBodiesSolid(seal.phase, walker?.building?.kind === 'anchor') || !anchor) return false;
+  // Tower cast uses tower collision, not the three-storey wall shove.
+  if (isTowerDoll(currentDoll) || pointInTower(walker.pos.x, walker.pos.z, walker.pos.y)) {
+    return false;
+  }
   const feet = walker.pos;
   const floor = Math.max(0, Math.min(2, Math.floor((feet.y + 0.05) / FLOOR_H)));
   anchor.root.updateWorldMatrix(true, true);
@@ -8096,6 +8189,10 @@ function lookUpLocal(yaw, pitch) {
 }
 
 function placeWalkerGroup() {
+  if (!walker?.building?.root) {
+    if (walker && reality) walker.building = reality;
+    if (!walker?.building?.root) return;
+  }
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   const buildingQ = new THREE.Quaternion().setFromRotationMatrix(root.matrixWorld);
@@ -8260,7 +8357,7 @@ function syncTowerCorridorFacing(stairState, dt = 1 / 60) {
 }
 
 function towerOuterDoorAtFloor(floorNo) {
-  return towerDoors.find((d) => d.ring === 'outer' && d.floor === floorNo && !d.isHatch) || null;
+  return collisionTowerDoors().find((d) => d.ring === 'outer' && d.floor === floorNo && !d.isHatch) || null;
 }
 
 /** Near the south outer door on the interior floor disk. */
@@ -8337,6 +8434,10 @@ function tryTowerOuterDoorPass() {
 
 function syncWalkerCamera() {
   if (nuke.cinematic || !walker) return;
+  if (!walker.building?.root) {
+    walker.building = reality || walker.building;
+    if (!walker.building?.root) return;
+  }
   const root = walker.building.root;
   root.updateWorldMatrix(true, false);
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
@@ -9050,7 +9151,7 @@ function exitWalker(silent) {
 }
 
 function towerHatchOpen() {
-  return !!towerDoors.find((d) => d.isHatch && d.open);
+  return !!collisionTowerDoors().find((d) => d.isHatch && d.open);
 }
 
 function clearTowerStairLock() {
@@ -9067,8 +9168,12 @@ function clearTowerStairLock() {
 /** Open hatch → roof terrace; close hatch → back under the hatch in the corridor. */
 function toggleTowerRoofHatch(door) {
   if (!door?.isHatch) return;
+  if (seal.phase && isAnchorTowerDoor(door)) {
+    setStatus('锚定高塔正在重演过去，不能改变门');
+    return;
+  }
   const opening = !door.open;
-  setTowerDoorOpen(door, opening);
+  applyTowerDoorOpen(door, opening);
   if (walker && isTowerDoll(currentDoll)) {
     if (opening) {
       const spot = roofTerracePoint();
@@ -9139,7 +9244,7 @@ function walkTowerFacingForward(distance, hatchOpen) {
       const moved = slideTower(
         walker.pos.x, walker.pos.z,
         leave.x - walker.pos.x, leave.z - walker.pos.z,
-        towerDoors, BODY_R, walker.pos.y,
+        collisionTowerDoors(), BODY_R, walker.pos.y,
       );
       walker.pos.x = moved.x;
       walker.pos.z = moved.z;
@@ -9177,7 +9282,7 @@ function walkTowerFacingForward(distance, hatchOpen) {
   const moved = slideTower(
     walker.pos.x, walker.pos.z,
     step.x - walker.pos.x, step.z - walker.pos.z,
-    towerDoors, BODY_R, walker.pos.y,
+    collisionTowerDoors(), BODY_R, walker.pos.y,
   );
   const walked = Math.hypot(moved.x - walker.pos.x, moved.z - walker.pos.z);
   walker.pos.x = moved.x;
@@ -9417,7 +9522,7 @@ function stepWalker(dt) {
     const dz = (right.z * axisX - forward.z * axisY) * speed;
     if (inTower) {
       // Always collide with tower rings/walls (doors open to pass); wire mode still blocks.
-      const moved = slideTower(p.x, p.z, dx, dz, towerDoors, BODY_R, p.y);
+      const moved = slideTower(p.x, p.z, dx, dz, collisionTowerDoors(), BODY_R, p.y);
       // Floor 1: block stepping off the landing into the void under the upper helix.
       const support = towerSupportY(moved.x, moved.z, p.y, hatchOpen);
       if (support != null && support <= p.y + 1.25) {
@@ -10653,6 +10758,7 @@ let pairRows = [];
 let towerPairRows = [];
 
 function matrixKey() {
+  if (!reality?.root || !anchor?.root) return 'none';
   reality.root.updateWorldMatrix(true, false);
   anchor.root.updateWorldMatrix(true, false);
   return `${reality.root.matrixWorld.elements.join(',')}|${anchor.root.matrixWorld.elements.join(',')}`;
@@ -10719,7 +10825,8 @@ function updatePairs() {
       pairRows = [];
       renderPairTable(null);
     } else if (inTowerGameplay() && towerPairRows.length) {
-      pairKey = `tower:${matrixKey()}`;
+      // No main-building anchor: key only on tower mounts (matrixKey needs both roots).
+      pairKey = `tower-only:${towerRealityMount.matrixWorld.elements.join(',')}|${towerAnchorMount.matrixWorld.elements.join(',')}`;
       overlapRoomKeys = new Set();
       for (const row of towerPairRows) {
         overlapRoomKeys.add(row.keyReal);
@@ -10925,9 +11032,10 @@ function applyTheme(mode) {
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  // Apply seal replay (incl. tower doors) before walking so collision matches the lagged world.
+  tickSealReplay();
   if (walker) stepWalker(dt);
   else controls.update();
-  tickSealReplay();
   updateSealHud();
   if (walker && pushDollFromReplay()) syncWalkerCamera();
   if (realMode) {
