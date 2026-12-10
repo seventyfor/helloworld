@@ -6068,9 +6068,9 @@ function makeLampModel(forWorld = false) {
   const bulb = new THREE.Mesh(
     new THREE.SphereGeometry(0.045, 20, 14),
     new THREE.MeshLambertMaterial({
-      color: 0x7ec8ff,
-      emissive: 0x3a9fff,
-      emissiveIntensity: 1.35,
+      color: 0xa8dcff,
+      emissive: 0x4db0ff,
+      emissiveIntensity: 2.6,
     }),
   );
   bulb.position.y = 0.145;
@@ -6078,12 +6078,12 @@ function makeLampModel(forWorld = false) {
   const shade = new THREE.Mesh(
     new THREE.CylinderGeometry(0.02, 0.07, 0.05, 20, 1, true),
     new THREE.MeshLambertMaterial({
-      color: 0x9ad4ff,
-      emissive: 0x2266cc,
-      emissiveIntensity: 0.55,
+      color: 0xb8e2ff,
+      emissive: 0x3390ff,
+      emissiveIntensity: 1.4,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
     }),
   );
   shade.position.y = 0.155;
@@ -6102,12 +6102,18 @@ function makeLampModel(forWorld = false) {
   return group;
 }
 
+const LAMP_LIGHT_INTENSITY = 5.2;
+const LAMP_LIGHT_DISTANCE = 28;
+
 function makeBlueLampLight() {
-  const light = new THREE.PointLight(0x5eb0ff, 1.35, 9, 2);
+  // Brighter / longer reach so blue spill remains visible through open hatches.
+  const light = new THREE.PointLight(0x6ec4ff, LAMP_LIGHT_INTENSITY, LAMP_LIGHT_DISTANCE, 1.2);
   light.castShadow = true;
-  light.shadow.mapSize.set(512, 512);
+  light.shadow.mapSize.set(1024, 1024);
   light.shadow.bias = -0.01;
   light.shadow.normalBias = 0.04;
+  light.shadow.camera.near = 0.08;
+  light.shadow.camera.far = LAMP_LIGHT_DISTANCE;
   light.position.set(0, 0.15, 0);
   return light;
 }
@@ -6138,7 +6144,7 @@ function syncLampLight() {
   } else {
     if (light.parent !== host) host.add(light);
     light.position.set(0, 0.15, 0);
-    light.intensity = 1.35;
+    light.intensity = LAMP_LIGHT_INTENSITY;
   }
   if (seal.phase || seal.live) syncEchoLampLight();
   else syncAnchorLampEcho();
@@ -6150,7 +6156,8 @@ function syncEchoLampLight() {
   const light = ensureEchoLampLight(echo);
   // Anchor lamp keeps glowing whenever it is present in the scene.
   const on = !!echo.visible && !!echo.parent;
-  light.intensity = on ? 1.35 : 0;
+  light.intensity = on ? LAMP_LIGHT_INTENSITY : 0;
+  light.distance = LAMP_LIGHT_DISTANCE;
   light.visible = on;
 }
 
