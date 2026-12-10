@@ -1937,3 +1937,9 @@ body.day #joyBase {
 body.day .label-2 { color: #2d6a32; }
 body.day .label-3 { color: #8a5a12; }
 .anchor-label { border-style: dashed; }
+
+.tower-label {
+  color: #d7e8ff;
+  border-color: rgba(140, 190, 255, 0.4);
+  background: rgba(10, 18, 28, 0.72);
+}

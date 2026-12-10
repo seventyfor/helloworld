@@ -7,6 +7,10 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CORRIDORS, ROOMS, areaLabel, cells, doorPlacement, openingSpan, placeSpots, regionAt, wallMarkX } from './layout.js';
 import { applyVisualVisibility } from './visibility.js';
+import {
+  TOWER_CENTER_X, TOWER_CENTER_Z,
+  createTowerComplex,
+} from './tower.js';
 import { BUILDING_MAX, BUILDING_MIN, inwardPlanes, overlapGeometry } from './overlap.js';
 import { figureParts, hairParts, skullPart } from './figure.js';
 import { labelCounterparts, mapPairedPosition, overlappingRooms, placeName, spotInSpace, transferTarget } from './rooms.js';
@@ -86,7 +90,7 @@ const scene = new THREE.Scene();
 // and x = 20 is west. Facing north, +X then sits on the left, which is west.
 function mx(x) { return BUILD_L - x; }
 
-const camera = new THREE.PerspectiveCamera(ORBIT_FOV, 1, 0.08, 300);
+const camera = new THREE.PerspectiveCamera(ORBIT_FOV, 1, 0.08, 600);
 scene.add(camera);
 camera.position.set(-8, 17, -12);
 
@@ -113,7 +117,7 @@ controls.target.set(10, 6, 7.5);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.minDistance = 4;
-controls.maxDistance = 90;
+controls.maxDistance = 220;
 controls.minPolarAngle = 0.02;
 controls.maxPolarAngle = Math.PI - 0.02;
 controls.zoomToCursor = true;
@@ -2306,8 +2310,8 @@ function clearMarkers() {
   setStatus('已擦除全部人偶');
 }
 
-const grid = new THREE.GridHelper(40, 40, 0x2c4154, 0x1b2a38);
-grid.position.set(10, -0.04, 7.5);
+const grid = new THREE.GridHelper(120, 120, 0x2c4154, 0x1b2a38);
+grid.position.set(30, -0.04, 7.5);
 grid.raycast = () => {};
 grid.frustumCulled = false;
 scene.add(grid);
@@ -2349,6 +2353,60 @@ rebuildWallLines();
 buildDoorsAndLabels(true);
 reality = active;
 
+let towerComplex = null;
+const towerLabels = [];
+function buildTowerComplex() {
+  const solidLineMat = makeLineMat(0xc4d2e0, false, 2.2);
+  const dashLineMat = makeLineMat(0xc4d2e0, true, 1.7);
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x8fa0b0,
+    roughness: 0.88,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  });
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: 0x6e7e8e,
+    roughness: 0.9,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+  });
+  const wellMat = new THREE.MeshStandardMaterial({
+    color: 0x3d4752,
+    roughness: 0.96,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  towerComplex = createTowerComplex({
+    solidLineMat,
+    dashLineMat,
+    wallMat,
+    floorMat,
+    wellMat,
+    markWire,
+    markSolid,
+  });
+  scene.add(towerComplex.root);
+  for (const spec of towerComplex.labelSpecs) {
+    const el = document.createElement('div');
+    el.className = 'room-label tower-label';
+    el.textContent = spec.text;
+    const obj = new CSS2DObject(el);
+    obj.position.copy(spec.position);
+    markVisual(obj);
+    towerComplex.root.add(obj);
+    towerLabels.push(obj);
+  }
+  syncTowerVisual();
+}
+
+function syncTowerVisual() {
+  if (!towerComplex) return;
+  applyVisualVisibility(towerComplex.root, true, realMode);
+  for (const obj of towerLabels) obj.visible = !realMode;
+}
+
+buildTowerComplex();
+
 let floorOcclusion = true;
 let occlusionOn = true;
 function applyFloorVisibility() {
@@ -2375,7 +2433,8 @@ const VIEWS = {
   south: { pos: [10, 8, -16], target: [10, 6, 7.5] },
   north: { pos: [10, 8, 31], target: [10, 6, 7.5] },
   east: { pos: [-16, 8, 7.5], target: [10, 6, 7.5] },
-  west: { pos: [36, 8, 7.5], target: [10, 6, 7.5] },
+  west: { pos: [78, 18, 7.5], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
+  tower: { pos: [TOWER_CENTER_X + 42, 28, TOWER_CENTER_Z + 28], target: [TOWER_CENTER_X, 0, TOWER_CENTER_Z] },
 };
 
 function setView(name) {
@@ -8483,6 +8542,7 @@ function setRealMode(on) {
   grid.visible = !on;
   syncExploreLighting();
   applyFloorVisibility();
+  syncTowerVisual();
   refreshStateButtons();
   updateSealHud();
   setStatus(on
@@ -9114,7 +9174,7 @@ function paintGrid(centerHex, otherHex) {
   const attr = grid.geometry.getAttribute('color');
   const center = new THREE.Color(centerHex);
   const other = new THREE.Color(otherHex);
-  const divisions = 40;
+  const divisions = 120;
   const mid = divisions / 2;
   for (let i = 0; i <= divisions; i += 1) {
     const color = i === mid ? center : other;
