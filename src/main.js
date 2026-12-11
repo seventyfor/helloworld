@@ -9809,6 +9809,7 @@ function enterWalker() {
   walker.view = 'first';
   walker.yaw = spawn ? spawn.yaw : spot.yaw;
   walker.orbitYaw = walker.yaw;
+  walker.orbitPitch = -0.28;
   walker.pitch = 0;
   walker.eye = EYE_HEIGHT;
   walker.pose = 'stand';
@@ -9827,12 +9828,16 @@ function enterWalker() {
   camera.updateProjectionMatrix();
   controls.enabled = false;
   document.body.classList.add('walking');
+  document.body.classList.remove('observer');
+  observer = false;
   document.getElementById('walkPanel').hidden = true;
   document.getElementById('joystick').hidden = false;
   document.getElementById('walkHud').hidden = false;
   document.getElementById('observerMode').textContent = '退出平视';
+  document.getElementById('observerMode').classList.add('active');
   setPose('stand');
   applyWalkerOutfit();
+  // Always land in first person when entering flat-view (ignore prior god toggle).
   setWalkerView('first');
   syncAnchorHudTools();
   refreshStateButtons();
@@ -10229,14 +10234,22 @@ function applyShownBuildings() {
 
 function setWalkerView(view) {
   if (!walker) return;
-  if (view === 'god') walker.orbitYaw = walker.yaw;
-  walker.view = view;
+  const next = view === 'god' ? 'god' : 'first';
+  if (next === 'god') walker.orbitYaw = walker.yaw;
+  walker.view = next;
   const toggle = document.getElementById('viewToggle');
   const label = document.getElementById('viewToggleLabel');
-  if (toggle) toggle.classList.toggle('is-god', view === 'god');
-  if (label) label.textContent = view === 'god' ? '上帝视角' : '第一人称';
+  if (toggle) toggle.classList.toggle('is-god', next === 'god');
+  if (label) label.textContent = next === 'god' ? '上帝视角' : '第一人称';
   applyWalkerOutfit();
   syncWalkerCamera();
+}
+
+function resetWalkerViewToggleUi() {
+  const toggle = document.getElementById('viewToggle');
+  const label = document.getElementById('viewToggleLabel');
+  if (toggle) toggle.classList.remove('is-god');
+  if (label) label.textContent = '第一人称';
 }
 
 function closeFlashMap() {
@@ -10378,6 +10391,7 @@ function exitWalker(silent) {
     button.textContent = '平视';
   }
   observer = false;
+  resetWalkerViewToggleUi();
   if (!seal.branded) {
     seal.clockOn = false;
     seal.clockOffset = 0;
@@ -11365,36 +11379,19 @@ document.getElementById('observerMode').addEventListener('click', () => {
     exitWalker();
     return;
   }
-  if (outdoorExplore) {
-    if (!reality) {
-      setStatus('请先生成现实建筑');
-      return;
-    }
-    const walkBuilding = document.getElementById('walkBuilding');
-    if (walkBuilding) walkBuilding.value = 'real';
-    currentDoll = 'jailer';
-    refreshCharMenu();
-    enterWalker();
+  if (!reality) {
+    setStatus(outdoorExplore ? '请先生成现实建筑' : '请先复制锚定建筑');
     return;
   }
-  if (isTowerViewMode()) {
-    if (!reality) {
-      setStatus('请先复制锚定建筑');
-      return;
-    }
-    const walkBuilding = document.getElementById('walkBuilding');
-    if (walkBuilding) walkBuilding.value = 'real';
-    currentDoll = 'tower1';
-    refreshCharMenu();
-    enterWalker();
-    return;
+  const walkBuilding = document.getElementById('walkBuilding');
+  if (walkBuilding) walkBuilding.value = 'real';
+  // All casts enter flat-view immediately in first person (no intermediate panel).
+  if (outdoorExplore) currentDoll = 'jailer';
+  else if (isTowerViewMode()) {
+    if (!isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) currentDoll = 'tower1';
   }
-  observer = true;
-  document.getElementById('observerMode').classList.add('active');
-  document.body.classList.add('observer');
-  document.getElementById('walkPanel').hidden = false;
-  document.querySelector('#walkBuilding option[value="anchor"]').disabled = !anchor;
-  setStatus('输入楼层和位置后进入平视。西为 x=0，东为 x=20，南为 z=0，北为 z=15。');
+  refreshCharMenu();
+  enterWalker();
 });
 document.getElementById('gatePadClose')?.addEventListener('click', () => closeGatePad());
 document.getElementById('gatePadSubmit')?.addEventListener('click', () => submitGatePad());
