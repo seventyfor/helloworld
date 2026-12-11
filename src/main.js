@@ -9991,57 +9991,54 @@ function switchWalkerTowerWorld(kind) {
 }
 
 /**
- * prep-in / prep-out keep both towers visible after green+red pad alignment.
- * Co-located opaque meshes z-fight (马赛克糊屏) — ghost the anchor tower image.
+ * prep-in / prep-out: both towers stay fully opaque after pad alignment.
+ * Coplanar z-fighting causes mosaic flicker — bias the anchor tower's depth
+ * with polygonOffset (no transparency) so overlapping faces stay sharp.
  */
-function towerAnchorShouldGhost() {
+function towerOverlapDepthBiasActive() {
   if (!towerAnchorComplex?.root || !towerAnchorMount?.visible) return false;
+  if (!towerRealityMount?.visible) return false;
   if (!showAnchor || !showReal) return false;
   return seal.phase === 'prep-in' || seal.phase === 'prep-out';
 }
 
-function syncTowerAnchorGhost() {
-  if (!towerAnchorComplex?.root) return;
-  const ghost = towerAnchorShouldGhost();
-  towerAnchorComplex.root.traverse((obj) => {
+function applyTowerDepthBias(root, biasOn, { factor = 4, units = 4 } = {}) {
+  if (!root) return;
+  root.traverse((obj) => {
     if (!obj.isMesh && !obj.isLine && !obj.isLine2 && !obj.isLineSegments2) return;
     const mats = obj.material
       ? (Array.isArray(obj.material) ? obj.material : [obj.material])
       : [];
     for (const mat of mats) {
       if (!mat) continue;
-      if (mat.userData._ghostBase == null) {
-        mat.userData._ghostBase = {
-          transparent: !!mat.transparent,
-          opacity: mat.opacity == null ? 1 : mat.opacity,
-          depthWrite: mat.depthWrite !== false,
+      if (mat.userData._depthBiasBase == null) {
+        mat.userData._depthBiasBase = {
           polygonOffset: !!mat.polygonOffset,
           polygonOffsetFactor: mat.polygonOffsetFactor || 0,
           polygonOffsetUnits: mat.polygonOffsetUnits || 0,
         };
       }
-      const base = mat.userData._ghostBase;
-      // Invisible pick volumes stay at opacity 0.
-      if (base.opacity < 0.05) continue;
-      if (ghost) {
-        mat.transparent = true;
-        mat.opacity = Math.min(0.4, base.opacity);
-        mat.depthWrite = false;
+      const base = mat.userData._depthBiasBase;
+      if (biasOn) {
         mat.polygonOffset = true;
-        mat.polygonOffsetFactor = -2;
-        mat.polygonOffsetUnits = -2;
+        mat.polygonOffsetFactor = factor;
+        mat.polygonOffsetUnits = units;
       } else {
-        mat.transparent = base.transparent;
-        mat.opacity = base.opacity;
-        mat.depthWrite = base.depthWrite;
         mat.polygonOffset = base.polygonOffset;
         mat.polygonOffsetFactor = base.polygonOffsetFactor;
         mat.polygonOffsetUnits = base.polygonOffsetUnits;
       }
       mat.needsUpdate = true;
     }
-    if (obj.isMesh) obj.renderOrder = ghost ? 3 : 0;
   });
+}
+
+function syncTowerOverlapDepthBias() {
+  const on = towerOverlapDepthBiasActive();
+  // Push anchor slightly farther in depth so equal faces resolve stably; both stay opaque.
+  applyTowerDepthBias(towerAnchorComplex?.root, on, { factor: 6, units: 6 });
+  // Reality keeps a mild opposite bias so the pair never share an identical depth.
+  applyTowerDepthBias(towerComplex?.root, on, { factor: -1, units: -1 });
 }
 
 function applyShownBuildings() {
@@ -10050,7 +10047,7 @@ function applyShownBuildings() {
   if (towerRealityMount) towerRealityMount.visible = showReal;
   if (towerAnchorMount) towerAnchorMount.visible = showAnchor;
   syncTowerSealPadVisibility();
-  syncTowerAnchorGhost();
+  syncTowerOverlapDepthBias();
   const realBtn = document.getElementById('showReal');
   const hideAnchorBtn = document.getElementById('hideAnchor');
   if (realBtn) {
