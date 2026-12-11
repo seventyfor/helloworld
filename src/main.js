@@ -3049,23 +3049,34 @@ function towerPadWorldBasis(mount, pad, dirName) {
   return { pos, dir, normal };
 }
 
-/** Align reality tower so its red pad coincides with the anchor tower's green pad. */
+/**
+ * Prep-in pad overlap for the tower.
+ *
+ * Three-storey seal moves the reality building because the doll lives in
+ * building-local space and rides along. Tower dolls use world positions, so
+ * moving the reality mount would leave the doll standing in the unmoved
+ * anchor IMAGE — feeling like reality/anchor were swapped.
+ *
+ * Keep the reality tower fixed (where the doll is) and move the anchor IMAGE
+ * so its green pad matches the reality red pad.
+ */
 function alignTowerBySeals() {
   if (!towerRealityMount || !towerAnchorMount) return false;
   const green = findTowerPad(towerSeal.greenId, towerAnchorComplex);
   const red = findTowerPad(towerSeal.redId, towerComplex);
   if (!green || !red) return false;
-  // Express red pad in reality-mount local space (pads baked in absolute coords = mount-local when mount at origin).
-  const redLocalPos = new THREE.Vector3(red.x, red.y, red.z);
-  const redPlan = towerSealDirAngle(towerSeal.redDir || red.dir || 'north');
-  const redLocalDir = new THREE.Vector3(Math.cos(redPlan), 0, Math.sin(redPlan));
-  const redLocalN = new THREE.Vector3(0, 1, 0);
-  const world = towerPadWorldBasis(towerAnchorMount, green, towerSeal.greenDir || green.dir);
-  const next = basisFrom(world.pos, world.dir, world.normal)
-    .multiply(basisFrom(redLocalPos, redLocalDir, redLocalN).invert());
-  next.decompose(towerRealityMount.position, towerRealityMount.quaternion, towerRealityMount.scale);
-  towerRealityMount.scale.set(1, 1, 1);
-  towerRealityMount.updateMatrixWorld(true);
+  // Reality stays parked; doll world pose keeps matching the interactive tower.
+  resetTowerRealityMount();
+  const redWorld = towerPadWorldBasis(towerRealityMount, red, towerSeal.redDir || red.dir);
+  const greenLocalPos = new THREE.Vector3(green.x, green.y, green.z);
+  const greenPlan = towerSealDirAngle(towerSeal.greenDir || green.dir || 'north');
+  const greenLocalDir = new THREE.Vector3(Math.cos(greenPlan), 0, Math.sin(greenPlan));
+  const greenLocalN = new THREE.Vector3(0, 1, 0);
+  const next = basisFrom(redWorld.pos, redWorld.dir, redWorld.normal)
+    .multiply(basisFrom(greenLocalPos, greenLocalDir, greenLocalN).invert());
+  next.decompose(towerAnchorMount.position, towerAnchorMount.quaternion, towerAnchorMount.scale);
+  towerAnchorMount.scale.set(1, 1, 1);
+  towerAnchorMount.updateMatrixWorld(true);
   return true;
 }
 
@@ -3076,6 +3087,15 @@ function resetTowerRealityMount() {
   towerRealityMount.quaternion.identity();
   towerRealityMount.scale.set(1, 1, 1);
   towerRealityMount.updateMatrixWorld(true);
+}
+
+/** Park the anchor-tower image back at identity (when not overlapping). */
+function resetTowerAnchorMount() {
+  if (!towerAnchorMount) return;
+  towerAnchorMount.position.set(0, 0, 0);
+  towerAnchorMount.quaternion.identity();
+  towerAnchorMount.scale.set(1, 1, 1);
+  towerAnchorMount.updateMatrixWorld(true);
 }
 
 function removeTowerAnchor() {
@@ -3100,7 +3120,7 @@ function removeTowerAnchor() {
     towerAnchorMount = null;
   }
   towerAnchorComplex = null;
-  // Same as removing the building anchor: reality tower returns to its own pose.
+  // Reality tower was kept fixed during overlap; still reset in case of older sessions.
   resetTowerRealityMount();
   syncTowerVisual();
 }
