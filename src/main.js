@@ -1348,6 +1348,20 @@ function syncExploreArrows() {
   }
 }
 
+/** Only on explore enter/leave — do not re-close if André already opened 2-5 mid-explore. */
+let lastExploreDoor25 = null;
+function syncDoor25ForExploreMode(explore) {
+  if (lastExploreDoor25 === explore) return;
+  lastExploreDoor25 = explore;
+  // Enter explore → default closed. Leave explore → restore normally-open.
+  for (const building of buildings) {
+    const door = building.doors?.find((d) => d.id === '2-5');
+    if (!door) continue;
+    if (explore && door.open) setDoorOpen(door, false);
+    if (!explore && !door.open) setDoorOpen(door, true);
+  }
+}
+
 function applyExploreMode() {
   const explore = isFloor2Explore();
   if (explore) {
@@ -1358,6 +1372,7 @@ function applyExploreMode() {
     visibleFloors.add(0).add(1).add(2);
     if (exploreLightState.corridorOn) setCorridorLight(false, { silent: true });
   }
+  syncDoor25ForExploreMode(explore);
   document.querySelectorAll('[data-floor]').forEach((btn) => {
     const floor = btn.dataset.floor;
     const active = explore ? floor === '1' : floor === 'all';
@@ -1845,6 +1860,7 @@ function doorContext(door) {
   return {
     seconds,
     doll: currentDoll,
+    exploreFloor2: isFloor2Explore(),
     side: walker && walkerCellLabel() === door.id ? 'in' : 'out',
     metalOn15: metalNearPad('1-5'),
     keyGone: doorState.keyGone,
