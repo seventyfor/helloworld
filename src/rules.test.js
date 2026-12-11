@@ -19,7 +19,8 @@ test('the meteor calls home at 08:00:01 and then every 48 hours', () => {
 test('floor doors follow who may open them', () => {
   assert.equal(forcedOpen('1-1', {}), null);
   assert.equal(forcedOpen('3-7', {}), false);
-  assert.equal(forcedOpen('2-5', { open: true, doll: 'bolchi' }), false);
+  // 2-5: normally open, any doll may open/close (not slammed shut by policy).
+  assert.equal(forcedOpen('2-5', { open: true, doll: 'bolchi' }), null);
   assert.equal(forcedOpen('2-5', { open: true, doll: 'deepak' }), null);
   assert.equal(forcedOpen('2-5', { open: true, doll: 'andre' }), null);
   assert.equal(canToggleDoor('1-1', false, { open: true }).ok, true);
@@ -27,11 +28,12 @@ test('floor doors follow who may open them', () => {
   assert.equal(canToggleDoor('1-7', false, { open: true }).ok, true);
   assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'deepak' }).ok, true);
   assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'andre' }).ok, true);
-  assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'bolchi' }).ok, false);
+  assert.equal(canToggleDoor('2-5', true, { open: false, doll: 'bolchi' }).ok, true);
+  assert.equal(canToggleDoor('2-5', false, { open: true, doll: 'cecilia' }).ok, true);
   assert.equal(canToggleDoor('2-1', true, { open: false, doll: 'andre' }).ok, true);
   assert.equal(canToggleDoor('2-1', true, { open: false, doll: 'deepak' }).ok, false);
   assert.equal(canToggleHatch('2-5', { doll: 'andre' }).ok, true);
-  assert.equal(canToggleHatch('2-5', { doll: 'cecilia' }).ok, false);
+  assert.equal(canToggleHatch('2-5', { doll: 'cecilia' }).ok, true);
   assert.equal(canToggleHatch('2-1', { doll: 'andre' }).ok, true);
   assert.equal(canToggleDoor('1-5', true, { metalOn15: false }).ok, false);
   assert.equal(canToggleDoor('1-5', true, { metalOn15: true }).ok, true);

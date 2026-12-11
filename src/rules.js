@@ -66,7 +66,8 @@ export const TOWER_DOLLS = Array.from({ length: 9 }, (_, i) => {
 });
 
 // Default open at spawn; players may freely open/close (not forced every tick).
-export const DEFAULT_OPEN = new Set(['1-1', '1-4', '1-7']);
+// 2-5 stays normally open outside floor-2 explore and is freely toggled by any doll.
+export const DEFAULT_OPEN = new Set(['1-1', '1-4', '1-7', '2-5']);
 const ALWAYS_LOCKED = new Set(['2-3', '3-1', '3-3', '3-4', '3-5', '3-6', '3-7']);
 const DOLL_DOOR = {
   '2-1': 'andre',
@@ -88,9 +89,9 @@ export function dollRooms() {
 export function canControlDollDoor(id, dollId) {
   const owner = DOLL_DOOR[id];
   if (!owner) return true;
+  // 2-5 door/hatch: any doll may open or close (not owner-locked).
+  if (id === '2-5') return true;
   if (dollId === owner) return true;
-  // André may also operate Deepak's 2-5 door and hatch.
-  if (id === '2-5' && dollId === 'andre') return true;
   return false;
 }
 
@@ -148,9 +149,6 @@ function dollDoorDenied(id, dollId) {
   const owner = DOLL_DOOR[id];
   if (!owner || canControlDollDoor(id, dollId)) return null;
   const doll = DOLLS.find((item) => item.id === owner);
-  if (id === '2-5') {
-    return { ok: false, message: '2-5 只认 Deepak，André 也可操作' };
-  }
   return { ok: false, message: `${id} 只认 ${doll.name}，其他人打不开` };
 }
 
