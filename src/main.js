@@ -3747,22 +3747,45 @@ function tagTowerDoorPicks(door, reality) {
   mark(door.leaf);
 }
 
+function applyDoorMeshRaycast(door, enabled) {
+  if (!door) return;
+  const apply = (obj) => {
+    if (!obj) return;
+    if (obj.isGroup) {
+      obj.children.forEach(apply);
+      return;
+    }
+    // Only pick volumes + leaf — never walk the whole pivot (stamps keep raycast = noop).
+    if (obj.isMesh || obj.isLine || obj.isLine2 || obj.isLineSegments2) {
+      obj.raycast = enabled ? THREE.Mesh.prototype.raycast : () => {};
+    }
+  };
+  apply(door.pick);
+  apply(door.leaf);
+}
+
 /** Anchor-tower doors are image-only: never participate in ray picks. */
 function setAnchorTowerDoorRaycast(enabled) {
   if (!towerAnchorComplex?.doors?.length) return;
-  for (const door of towerAnchorComplex.doors) {
-    const apply = (obj) => {
-      if (!obj) return;
-      if (obj.isMesh || obj.isLine || obj.isLine2 || obj.isLineSegments2) {
-        obj.raycast = enabled ? THREE.Mesh.prototype.raycast : () => {};
-      }
-      if (obj.children?.length) obj.children.forEach(apply);
-    };
-    // Whole pivot (leaf / pick / stamps) — belt-and-suspenders vs pad-aligned overlap.
-    apply(door.pivot || door.pick);
-    apply(door.pick);
-    apply(door.leaf);
+  for (const door of towerAnchorComplex.doors) applyDoorMeshRaycast(door, enabled);
+}
+
+/**
+ * While the doll stands in the reality inner disk during prep-in, outer-door
+ * pick meshes must not receive rays — pad align often parks an outer image
+ * just behind the inner leaf, and any leak becomes the outer password pad.
+ */
+function setRealityOuterDoorRaycast(enabled) {
+  for (const door of towerDoors) {
+    if (!door || door.isHatch || door.ring !== 'outer') continue;
+    applyDoorMeshRaycast(door, enabled);
   }
+}
+
+function standingInRealityInnerDisk() {
+  if (!walker) return false;
+  const r = realityTowerLocalRadius(walker.pos.x, walker.pos.y, walker.pos.z);
+  return r <= (INNER_RING_R + OUTER_RING_R) * 0.5;
 }
 
 const _towerDoorLocal = new THREE.Vector3();
@@ -3911,20 +3934,43 @@ function pickPointer(event) {
   ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
-  let hits = raycaster.intersectObjects(pickList, false).filter((h) => {
-    if (!isShown(h.object)) return false;
-    if (markMode === 'off' && h.object.userData.type === 'marker') return false;
-    return true;
-  });
+  // Prep-in overlap: re-assert tags / raycast gates every pick (do not trust stale flags).
+  const blockOuter = !!(preferRealityPicks() && standingInRealityInnerDisk());
+  if (preferRealityPicks()) {
+    for (const door of towerDoors) tagTowerDoorPicks(door, true);
+    if (towerAnchorComplex?.doors?.length) {
+      for (const door of towerAnchorComplex.doors) tagTowerDoorPicks(door, false);
+      setAnchorTowerDoorRaycast(false);
+    }
+  }
+  if (blockOuter) setRealityOuterDoorRaycast(false);
+  let hits;
+  try {
+    hits = raycaster.intersectObjects(pickList, false).filter((h) => {
+      if (!isShown(h.object)) return false;
+      if (markMode === 'off' && h.object.userData.type === 'marker') return false;
+      return true;
+    });
+  } finally {
+    if (blockOuter) setRealityOuterDoorRaycast(true);
+  }
   // Overlapping reality + image: always drop anchor picks in prep-in (never fall back to them).
   if (preferRealityPicks()) {
     hits = hits.filter((h) => {
       if (objectInAnchorWorld(h.object)) return false;
-      // Tower doors must be explicitly tagged as reality (anchor copies stay inert).
-      if (h.object?.userData?.type === 'tower-door' && h.object.userData.reality !== true) {
-        return false;
-      }
-      return true;
+      if (h.object?.userData?.type !== 'tower-door') return true;
+      // Prefer explicit reality tag; also accept untagged meshes under the reality mount.
+      if (h.object.userData.reality === false) return false;
+      if (h.object.userData.reality === true) return true;
+      return !objectInAnchorWorld(h.object);
+    });
+  }
+  // Standing in the inner disk: never keep an outer-door hit (password pad steal).
+  if (blockOuter) {
+    hits = hits.filter((h) => {
+      const d = h.object?.userData?.door;
+      if (h.object?.userData?.type !== 'tower-door' || !d) return true;
+      return d.isHatch || d.ring !== 'outer';
     });
   }
   const roomHit = roomAlongRay(raycaster.ray);
@@ -4243,10 +4289,10 @@ function activatePick(result) {
       return;
     }
     if (type === 'tower-door') {
-      const door = chosen.object.userData.door;
+      let door = chosen.object.userData.door;
       if (!door) return;
-      // Never remap an image-door click onto the reality outer twin — that popped
-      // the outer-door password pad while the player aimed at the reality inner leaf.
+      // Image door: never drive it, and never remap onto the reality outer twin
+      // (that was popping the outer-door password pad while aiming at the inner leaf).
       if (
         chosen.object.userData.reality === false
         || objectInAnchorWorld(chosen.object)
@@ -4254,6 +4300,23 @@ function activatePick(result) {
       ) {
         setStatus('锚定高塔是影像，不能改变门');
         return;
+      }
+      // Last resort: doll is inside the inner disk but the hit resolved to an outer
+      // door (pad-aligned outer image behind the inner leaf). Force the same-floor inner.
+      if (
+        door.ring === 'outer'
+        && !door.isHatch
+        && preferRealityPicks()
+        && standingInRealityInnerDisk()
+      ) {
+        const inner = towerDoors.find((d) => (
+          d.floor === door.floor && d.ring === 'inner' && !d.isHatch
+        ));
+        if (!inner) {
+          setStatus('站在内圈时应点内门；外门请到外圈或平台再操作');
+          return;
+        }
+        door = inner;
       }
       if (door.isHatch) {
         toggleTowerRoofHatch(door);
