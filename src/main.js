@@ -2760,6 +2760,7 @@ function buildTowerComplex() {
   towerDoors.length = 0;
   for (const door of towerComplex.doors || []) {
     towerDoors.push(door);
+    tagTowerDoorPicks(door, true);
     if (door.pick) {
       if (door.pick.isGroup) {
         for (const child of door.pick.children) pickList.push(child);
@@ -3164,6 +3165,9 @@ function makeTowerAnchor() {
   }
   buildTowerSealPads(towerAnchorComplex, { reality: false });
   refreshAllTowerPadVisuals();
+  // Image-only: tag + disable raycast so prep-in overlap never steals reality door clicks.
+  for (const door of towerAnchorComplex.doors || []) tagTowerDoorPicks(door, false);
+  setAnchorTowerDoorRaycast(false);
   towerAnchorMount = new THREE.Group();
   towerAnchorMount.name = 'tower-anchor-mount';
   towerAnchorMount.add(towerAnchorComplex.root);
@@ -3726,16 +3730,54 @@ function markerUnderCursor(event) {
   return best;
 }
 
+/** Tag tower door pick/leaf meshes with which world they belong to. */
+function tagTowerDoorPicks(door, reality) {
+  if (!door) return;
+  const mark = (obj) => {
+    if (!obj) return;
+    if (obj.isGroup) {
+      obj.children.forEach(mark);
+      return;
+    }
+    obj.userData.type = 'tower-door';
+    obj.userData.door = door;
+    obj.userData.reality = !!reality;
+  };
+  mark(door.pick);
+  mark(door.leaf);
+}
+
+/** Anchor-tower doors are image-only: never participate in ray picks. */
+function setAnchorTowerDoorRaycast(enabled) {
+  if (!towerAnchorComplex?.doors?.length) return;
+  for (const door of towerAnchorComplex.doors) {
+    const apply = (obj) => {
+      if (!obj) return;
+      if (obj.isGroup) {
+        obj.children.forEach(apply);
+        return;
+      }
+      obj.raycast = enabled ? THREE.Mesh.prototype.raycast : () => {};
+    };
+    apply(door.pick);
+    apply(door.leaf);
+  }
+}
+
 /** True when a pick mesh belongs to the seal/copy anchor image (building or tower). */
 function objectInAnchorWorld(obj) {
   if (!obj) return false;
+  const ud = obj.userData || {};
+  // Explicit tower-door world tag (set when the complex is built).
+  if (ud.type === 'tower-door' && ud.reality === false) return true;
+  if (ud.type === 'tower-door' && ud.reality === true) return false;
   let node = obj;
   while (node) {
     if (anchor?.root && node === anchor.root) return true;
     if (towerAnchorMount && node === towerAnchorMount) return true;
+    if (towerRealityMount && node === towerRealityMount) return false;
     node = node.parent;
   }
-  const ud = obj.userData || {};
   if (ud.door?.building?.kind === 'anchor') return true;
   if (ud.building?.kind === 'anchor') return true;
   if (ud.type === 'tower-door' && isAnchorTowerDoor(ud.door)) return true;
@@ -3749,6 +3791,25 @@ function objectInAnchorWorld(obj) {
  */
 function preferRealityPicks() {
   return !!seal.phase && !inSealAnchorPresence();
+}
+
+/**
+ * When several reality tower doors lie on the same ray (aligned towers / concentric
+ * rings), prefer the ring the doll is actually standing in.
+ */
+function preferTowerDoorAmongHits(hits) {
+  const doorHits = hits.filter((h) => h.object?.userData?.type === 'tower-door');
+  if (!doorHits.length) return null;
+  doorHits.sort((a, b) => a.distance - b.distance);
+  if (!walker || doorHits.length === 1) return doorHits[0];
+  const nearest = doorHits[0];
+  const near = doorHits.filter((h) => h.distance <= nearest.distance + 0.45);
+  if (near.length < 2) return nearest;
+  const r = radiusOf(walker.pos.x, walker.pos.z);
+  const { r0, r1 } = towerAnnulusRadii();
+  const rMid = (r0 + r1) * 0.5;
+  const wantRing = r <= rMid ? 'inner' : 'outer';
+  return near.find((h) => h.object.userData.door?.ring === wantRing) || nearest;
 }
 
 function pickPointer(event) {
@@ -3765,10 +3826,9 @@ function pickPointer(event) {
     if (markMode === 'off' && h.object.userData.type === 'marker') return false;
     return true;
   });
-  // Overlapping reality + image doors: keep image for viewing, pick reality for interaction.
+  // Overlapping reality + image: always drop anchor picks in prep-in (never fall back to them).
   if (preferRealityPicks()) {
-    const realHits = hits.filter((h) => !objectInAnchorWorld(h.object));
-    if (realHits.length) hits = realHits;
+    hits = hits.filter((h) => !objectInAnchorWorld(h.object));
   }
   const roomHit = roomAlongRay(raycaster.ray);
   const floorHit = floorAlongRay(raycaster.ray);
@@ -3777,6 +3837,11 @@ function pickPointer(event) {
     chosen = hits.find((h) => h.distance <= roomHit.exit + 0.15) || null;
   } else if (hits.length) {
     chosen = hits[0];
+  }
+  // Tower door disambiguation after pad-aligned overlap.
+  const towerPick = preferTowerDoorAmongHits(hits);
+  if (towerPick && (!chosen || chosen.object.userData.type === 'tower-door')) {
+    chosen = towerPick;
   }
   // Held barrier sits on the camera; prefer it over distant room clutter.
   const heldBarrierHit = hits.find((h) => h.object.userData.type === 'held-barrier' && h.distance <= 0.8);
@@ -4061,7 +4126,11 @@ function activatePick(result) {
     if (type === 'tower-door') {
       const door = chosen.object.userData.door;
       if (!door) return;
-      if (objectInAnchorWorld(chosen.object) || isAnchorTowerDoor(door)) {
+      if (
+        chosen.object.userData.reality === false
+        || objectInAnchorWorld(chosen.object)
+        || isAnchorTowerDoor(door)
+      ) {
         setStatus('锚定高塔是影像，不能改变门');
         return;
       }
