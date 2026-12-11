@@ -3753,15 +3753,28 @@ function setAnchorTowerDoorRaycast(enabled) {
   for (const door of towerAnchorComplex.doors) {
     const apply = (obj) => {
       if (!obj) return;
-      if (obj.isGroup) {
-        obj.children.forEach(apply);
-        return;
+      if (obj.isMesh || obj.isLine || obj.isLine2 || obj.isLineSegments2) {
+        obj.raycast = enabled ? THREE.Mesh.prototype.raycast : () => {};
       }
-      obj.raycast = enabled ? THREE.Mesh.prototype.raycast : () => {};
+      if (obj.children?.length) obj.children.forEach(apply);
     };
+    // Whole pivot (leaf / pick / stamps) — belt-and-suspenders vs pad-aligned overlap.
+    apply(door.pivot || door.pick);
     apply(door.pick);
     apply(door.leaf);
   }
+}
+
+const _towerDoorLocal = new THREE.Vector3();
+const _towerDoorInv = new THREE.Matrix4();
+
+/** Doll plan-radius in the reality tower mount's local space (pad align–safe). */
+function realityTowerLocalRadius(x, y, z) {
+  if (!towerRealityMount) return radiusOf(x, z);
+  towerRealityMount.updateWorldMatrix(true, false);
+  _towerDoorInv.copy(towerRealityMount.matrixWorld).invert();
+  _towerDoorLocal.set(x, y, z).applyMatrix4(_towerDoorInv);
+  return Math.hypot(_towerDoorLocal.x - TOWER_CENTER_X, _towerDoorLocal.z - TOWER_CENTER_Z);
 }
 
 /** True when a pick mesh belongs to the seal/copy anchor image (building or tower). */
@@ -3794,21 +3807,49 @@ function preferRealityPicks() {
 }
 
 /**
- * When several reality tower doors lie on the same ray (aligned towers / concentric
- * rings), prefer the ring the doll is actually standing in.
+ * Stacked tower-door hits (prep-in pad align / radial view): never replace a clearly
+ * nearer door with a farther ring. Only break near-ties using the doll's ring in
+ * reality-mount local space (world radiusOf is wrong after alignTowerBySeals).
  */
 function preferTowerDoorAmongHits(hits) {
-  const doorHits = hits.filter((h) => h.object?.userData?.type === 'tower-door');
+  const doorHits = hits.filter((h) => {
+    if (h.object?.userData?.type !== 'tower-door') return false;
+    if (preferRealityPicks()) {
+      if (h.object.userData.reality === false) return false;
+      if (objectInAnchorWorld(h.object)) return false;
+    }
+    return true;
+  });
   if (!doorHits.length) return null;
   doorHits.sort((a, b) => a.distance - b.distance);
-  if (!walker || doorHits.length === 1) return doorHits[0];
   const nearest = doorHits[0];
-  const near = doorHits.filter((h) => h.distance <= nearest.distance + 0.45);
+  if (!walker || doorHits.length === 1) return nearest;
+  // Tight window only — the old 0.45m override stole closer inner doors for outer.
+  const near = doorHits.filter((h) => h.distance <= nearest.distance + 0.1);
   if (near.length < 2) return nearest;
-  const r = radiusOf(walker.pos.x, walker.pos.z);
-  const { r0, r1 } = towerAnnulusRadii();
-  const rMid = (r0 + r1) * 0.5;
-  const wantRing = r <= rMid ? 'inner' : 'outer';
+  const r = realityTowerLocalRadius(walker.pos.x, walker.pos.y, walker.pos.z);
+  const wantRing = r <= (INNER_RING_R + OUTER_RING_R) * 0.5 ? 'inner' : 'outer';
+  // Prefer a hit whose own point sits on that ring; else keep nearest.
+  if (towerRealityMount) {
+    towerRealityMount.updateWorldMatrix(true, false);
+    _towerDoorInv.copy(towerRealityMount.matrixWorld).invert();
+    let best = null;
+    let bestErr = Infinity;
+    for (const h of near) {
+      const door = h.object.userData.door;
+      if (!door || door.isHatch) continue;
+      if (door.ring !== wantRing) continue;
+      _towerDoorLocal.copy(h.point).applyMatrix4(_towerDoorInv);
+      const lr = Math.hypot(_towerDoorLocal.x - TOWER_CENTER_X, _towerDoorLocal.z - TOWER_CENTER_Z);
+      const want = door.radius ?? (door.ring === 'inner' ? INNER_RING_R : OUTER_RING_R);
+      const err = Math.abs(lr - want);
+      if (err < bestErr) {
+        bestErr = err;
+        best = h;
+      }
+    }
+    if (best && bestErr <= 0.85) return best;
+  }
   return near.find((h) => h.object.userData.door?.ring === wantRing) || nearest;
 }
 
@@ -3828,7 +3869,14 @@ function pickPointer(event) {
   });
   // Overlapping reality + image: always drop anchor picks in prep-in (never fall back to them).
   if (preferRealityPicks()) {
-    hits = hits.filter((h) => !objectInAnchorWorld(h.object));
+    hits = hits.filter((h) => {
+      if (objectInAnchorWorld(h.object)) return false;
+      // Tower doors must be explicitly tagged as reality (anchor copies stay inert).
+      if (h.object?.userData?.type === 'tower-door' && h.object.userData.reality !== true) {
+        return false;
+      }
+      return true;
+    });
   }
   const roomHit = roomAlongRay(raycaster.ray);
   const floorHit = floorAlongRay(raycaster.ray);
@@ -4124,15 +4172,20 @@ function activatePick(result) {
       return;
     }
     if (type === 'tower-door') {
-      const door = chosen.object.userData.door;
+      let door = chosen.object.userData.door;
       if (!door) return;
       if (
         chosen.object.userData.reality === false
         || objectInAnchorWorld(chosen.object)
         || isAnchorTowerDoor(door)
       ) {
-        setStatus('锚定高塔是影像，不能改变门');
-        return;
+        // Pad-aligned overlap: never drive the image; retarget to the reality twin if any.
+        const twin = findTowerDoorRecord(towerDoors, door);
+        if (!twin || isAnchorTowerDoor(twin)) {
+          setStatus('锚定高塔是影像，不能改变门');
+          return;
+        }
+        door = twin;
       }
       if (door.isHatch) {
         toggleTowerRoofHatch(door);
@@ -4614,6 +4667,16 @@ function recordSeal(event) {
     list.push({ t: now - brandAt, ...event });
   };
   for (const lane of sealRecordLanes(seal)) {
+    // Pad-aligned prep-in: mirroring a fresh tower-door toggle into the live image
+    // makes the overlapping anchor outer leaf move — reads as “clicked the anchor”.
+    // Historical events already in live.events still replay; only skip new mirrors.
+    if (
+      lane === 'live'
+      && event?.type === 'tower-door'
+      && towerOverlapDepthBiasActive()
+    ) {
+      continue;
+    }
     if (lane === 'live') push(seal.live.events, seal.live.brandAt);
     else if (lane === 'next') push(seal.nextEvents, seal.nextBrandAt);
     else if (lane === 'events') push(seal.events, seal.brandAt);
@@ -11062,7 +11125,13 @@ renderer.domElement.addEventListener('pointermove', (event) => {
         : `三层建筑${which}大门：仅新狱卒可打开`);
     }
     else if (type === 'tower-door') {
-      if (door.isHatch) {
+      if (
+        chosen.object.userData.reality === false
+        || objectInAnchorWorld(chosen.object)
+        || isAnchorTowerDoor(door)
+      ) {
+        setStatus('锚定高塔是影像，不能改变门');
+      } else if (door.isHatch) {
         setStatus(door.open
           ? '天台门（已开）：按 P 或点击关闭并回到楼道'
           : '天台门：按 P 或点击打开并上到天台');
