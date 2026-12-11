@@ -2078,12 +2078,9 @@ function inBuildingGameplay() {
 /** Physically in tower shell, on drawbridge, in well, or on rope ladder. */
 function inTowerYardPlaySpace() {
   if (!walker) return false;
-  if (walker.ladderLock) return true;
-  const { x, y, z } = walker.pos;
-  if (pointOnDrawbridge(x, z, BODY_R, y)) return true;
-  if (pointInsideTowerShell(x, z, y) || pointInTower(x, z, y)) return true;
-  if (pointInWell(x, z, BODY_R) && !pointInBuildingFootprint(x, z)) return true;
-  return false;
+  return poseInTowerPlaySpace(walker.pos.x, walker.pos.y, walker.pos.z, {
+    ladder: !!walker.ladderLock,
+  });
 }
 
 /**
@@ -2100,11 +2097,23 @@ function canUseTowerControls() {
 /** Same body scale as tower 1–9 / 新狱卒. */
 const TOWER_DOLL_SCALE = 0.58;
 
-/** Shrink to 1–9 scale inside tower play space (building dolls included). */
+/** True when a pose sits in tower / well / bridge play space (reality or anchor). */
+function poseInTowerPlaySpace(x, y, z, { ladder = false } = {}) {
+  if (ladder) return true;
+  if (pointOnDrawbridge(x, z, BODY_R, y)) return true;
+  if (pointInsideTowerShell(x, z, y) || pointInTower(x, z, y)) return true;
+  if (pointInWell(x, z, BODY_R) && !(x >= 0 && x <= BUILD_L && z >= 0 && z <= BUILD_W)) return true;
+  return false;
+}
+
+/** Shrink to 1–9 scale inside tower play space (building dolls included, reality or anchor). */
 function wantsTowerBodyScale() {
   if (isTowerDoll(currentDoll) || isOutdoorDoll(currentDoll)) return true;
   if (!walker) return false;
-  return inTowerYardPlaySpace() && !inBuildingGameplay();
+  if (inBuildingGameplay()) return false;
+  return poseInTowerPlaySpace(walker.pos.x, walker.pos.y, walker.pos.z, {
+    ladder: !!walker.ladderLock,
+  });
 }
 
 function syncWalkerTowerScale() {
@@ -2112,6 +2121,18 @@ function syncWalkerTowerScale() {
   const want = wantsTowerBodyScale() ? TOWER_DOLL_SCALE : 1;
   if (Math.abs((walker.group.scale?.x || 1) - want) > 1e-4) {
     walker.group.scale.setScalar(want);
+  }
+}
+
+/** Seal echo / replay doll: tower poses use 1–9 scale even for the six building dolls. */
+function syncEchoTowerScale(body) {
+  if (!seal.echo) return;
+  const look = echoDollLook();
+  let want = 1;
+  if (isTowerDoll(look.id) || isOutdoorDoll(look.id)) want = TOWER_DOLL_SCALE;
+  else if (body && poseInTowerPlaySpace(body.x, body.y || 0, body.z)) want = TOWER_DOLL_SCALE;
+  if (Math.abs((seal.echo.scale?.x || 1) - want) > 1e-4) {
+    seal.echo.scale.setScalar(want);
   }
 }
 
@@ -5201,9 +5222,13 @@ function ensureEcho() {
     applyFigureLook(group, look, true);
     anchor.root.add(group);
     seal.echo = group;
+    syncEchoTowerScale(null);
     return;
   }
-  if (seal.echo.userData.dollId !== look.id) applyFigureLook(seal.echo, look, true);
+  if (seal.echo.userData.dollId !== look.id) {
+    applyFigureLook(seal.echo, look, true);
+    syncEchoTowerScale(null);
+  }
 }
 
 function findTowerDoorRecord(doors, spec) {
@@ -5256,6 +5281,8 @@ function tickSealReplay() {
       seal.echo.position.set(body.x, (body.y || 0) + 0.03, body.z);
       seal.echo.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(body.yaw || 0));
     }
+    // Building dolls recorded inside the tower must shrink like 1–9 in the anchor world.
+    syncEchoTowerScale(shown ? body : null);
   }
 }
 
