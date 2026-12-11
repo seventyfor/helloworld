@@ -3807,9 +3807,11 @@ function preferRealityPicks() {
 }
 
 /**
- * Stacked tower-door hits (prep-in pad align / radial view): never replace a clearly
- * nearer door with a farther ring. Only break near-ties using the doll's ring in
- * reality-mount local space (world radiusOf is wrong after alignTowerBySeals).
+ * Stacked tower-door hits during pad-aligned prep-in.
+ * Standing in the reality inner disk: if any reality inner door is on the ray,
+ * always prefer it over a farther outer (the overlapping image is often an
+ * anchor outer leaf parked just behind the inner door — click-through must not
+ * open the outer-door password pad).
  */
 function preferTowerDoorAmongHits(hits) {
   const doorHits = hits.filter((h) => {
@@ -3823,34 +3825,81 @@ function preferTowerDoorAmongHits(hits) {
   if (!doorHits.length) return null;
   doorHits.sort((a, b) => a.distance - b.distance);
   const nearest = doorHits[0];
-  if (!walker || doorHits.length === 1) return nearest;
-  // Tight window only — the old 0.45m override stole closer inner doors for outer.
+  if (!walker) return nearest;
+  const r = realityTowerLocalRadius(walker.pos.x, walker.pos.y, walker.pos.z);
+  const inInnerDisk = r <= (INNER_RING_R + OUTER_RING_R) * 0.5;
+  if (inInnerDisk || preferRealityPicks()) {
+    const innerHit = doorHits.find((h) => {
+      const d = h.object.userData.door;
+      return d && !d.isHatch && d.ring === 'inner';
+    });
+    // Prefer the nearest inner hit when one exists on this ray.
+    if (innerHit) return innerHit;
+  }
+  if (doorHits.length === 1) return nearest;
+  // Near-ties only: break with doll ring in reality-mount local space.
   const near = doorHits.filter((h) => h.distance <= nearest.distance + 0.1);
   if (near.length < 2) return nearest;
-  const r = realityTowerLocalRadius(walker.pos.x, walker.pos.y, walker.pos.z);
-  const wantRing = r <= (INNER_RING_R + OUTER_RING_R) * 0.5 ? 'inner' : 'outer';
-  // Prefer a hit whose own point sits on that ring; else keep nearest.
+  const wantRing = inInnerDisk ? 'inner' : 'outer';
+  return near.find((h) => h.object.userData.door?.ring === wantRing) || nearest;
+}
+
+const _innerDoorRayO = new THREE.Vector3();
+const _innerDoorRayD = new THREE.Vector3();
+const _innerDoorRayEnd = new THREE.Vector3();
+
+/**
+ * Analytic hit against closed reality inner doors (mount-local). Used when the
+ * feed-hole gap lets the mesh ray miss the inner leaf and fall through onto an
+ * outer door (or its remapped password pad) parked just behind in prep-in.
+ */
+function realityInnerDoorAlongRay(ray, maxDist) {
+  if (!ray || !towerDoors?.length) return null;
   if (towerRealityMount) {
     towerRealityMount.updateWorldMatrix(true, false);
     _towerDoorInv.copy(towerRealityMount.matrixWorld).invert();
-    let best = null;
-    let bestErr = Infinity;
-    for (const h of near) {
-      const door = h.object.userData.door;
-      if (!door || door.isHatch) continue;
-      if (door.ring !== wantRing) continue;
-      _towerDoorLocal.copy(h.point).applyMatrix4(_towerDoorInv);
-      const lr = Math.hypot(_towerDoorLocal.x - TOWER_CENTER_X, _towerDoorLocal.z - TOWER_CENTER_Z);
-      const want = door.radius ?? (door.ring === 'inner' ? INNER_RING_R : OUTER_RING_R);
-      const err = Math.abs(lr - want);
-      if (err < bestErr) {
-        bestErr = err;
-        best = h;
-      }
-    }
-    if (best && bestErr <= 0.85) return best;
+    _innerDoorRayO.copy(ray.origin).applyMatrix4(_towerDoorInv);
+    _innerDoorRayEnd.copy(ray.origin).add(ray.direction).applyMatrix4(_towerDoorInv);
+  } else {
+    _innerDoorRayO.copy(ray.origin);
+    _innerDoorRayEnd.copy(ray.origin).add(ray.direction);
   }
-  return near.find((h) => h.object.userData.door?.ring === wantRing) || nearest;
+  _innerDoorRayD.copy(_innerDoorRayEnd).sub(_innerDoorRayO);
+  const len = _innerDoorRayD.length();
+  if (len < 1e-6) return null;
+  _innerDoorRayD.multiplyScalar(1 / len);
+
+  let best = null;
+  let bestT = Infinity;
+  for (const door of towerDoors) {
+    if (!door || door.isHatch || door.ring !== 'inner' || door.open) continue;
+    const radius = door.radius || INNER_RING_R;
+    const mid = door.doorCenter;
+    const nx = -Math.cos(mid);
+    const nz = -Math.sin(mid);
+    const px = TOWER_CENTER_X + Math.cos(mid) * radius;
+    const pz = TOWER_CENTER_Z + Math.sin(mid) * radius;
+    const denom = _innerDoorRayD.x * nx + _innerDoorRayD.z * nz;
+    if (Math.abs(denom) < 1e-6) continue;
+    const t = ((px - _innerDoorRayO.x) * nx + (pz - _innerDoorRayO.z) * nz) / denom;
+    if (t < 0.02 || t > maxDist || t >= bestT) continue;
+    const hy = _innerDoorRayO.y + _innerDoorRayD.y * t;
+    if (hy < (door.y0 ?? 0) - 0.08 || hy > (door.y1 ?? 0) + 0.08) continue;
+    const hx = _innerDoorRayO.x + _innerDoorRayD.x * t;
+    const hz = _innerDoorRayO.z + _innerDoorRayD.z * t;
+    let da = Math.atan2(hz - TOWER_CENTER_Z, hx - TOWER_CENTER_X) - mid;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    if (Math.abs(da) > (door.halfAngle || 0.2) + 0.08) continue;
+    bestT = t;
+    best = door;
+  }
+  if (!best) return null;
+  const pickObj = best.pick?.isGroup
+    ? (best.pick.children.find((c) => c.userData?.feedClickCatcher) || best.pick.children[0])
+    : (best.pick || best.leaf);
+  if (!pickObj) return null;
+  return { object: pickObj, distance: bestT, door: best };
 }
 
 function pickPointer(event) {
@@ -3890,6 +3939,28 @@ function pickPointer(event) {
   const towerPick = preferTowerDoorAmongHits(hits);
   if (towerPick && (!chosen || chosen.object.userData.type === 'tower-door')) {
     chosen = towerPick;
+  }
+  // Feed-hole / image click-through: standing in the inner disk aiming at an inner
+  // door must not fall through onto an outer door password pad behind the leaf.
+  if (walker && preferRealityPicks()) {
+    const localR = realityTowerLocalRadius(walker.pos.x, walker.pos.y, walker.pos.z);
+    if (localR <= (INNER_RING_R + OUTER_RING_R) * 0.5) {
+      const chosenDoor = chosen?.object?.userData?.type === 'tower-door'
+        ? chosen.object.userData.door
+        : null;
+      const stoleByOuter = chosenDoor && !chosenDoor.isHatch && chosenDoor.ring === 'outer';
+      const maxDist = stoleByOuter ? chosen.distance + 0.02 : 6;
+      const innerAlong = realityInnerDoorAlongRay(raycaster.ray, maxDist);
+      if (innerAlong && (stoleByOuter || !chosen || chosen.object.userData.type === 'tower-door')) {
+        if (!chosenDoor || chosenDoor.ring !== 'inner' || (stoleByOuter && innerAlong.distance <= chosen.distance + 0.02)) {
+          chosen = {
+            object: innerAlong.object,
+            distance: innerAlong.distance,
+            point: raycaster.ray.at(innerAlong.distance, new THREE.Vector3()),
+          };
+        }
+      }
+    }
   }
   // Held barrier sits on the camera; prefer it over distant room clutter.
   const heldBarrierHit = hits.find((h) => h.object.userData.type === 'held-barrier' && h.distance <= 0.8);
@@ -4172,20 +4243,17 @@ function activatePick(result) {
       return;
     }
     if (type === 'tower-door') {
-      let door = chosen.object.userData.door;
+      const door = chosen.object.userData.door;
       if (!door) return;
+      // Never remap an image-door click onto the reality outer twin — that popped
+      // the outer-door password pad while the player aimed at the reality inner leaf.
       if (
         chosen.object.userData.reality === false
         || objectInAnchorWorld(chosen.object)
         || isAnchorTowerDoor(door)
       ) {
-        // Pad-aligned overlap: never drive the image; retarget to the reality twin if any.
-        const twin = findTowerDoorRecord(towerDoors, door);
-        if (!twin || isAnchorTowerDoor(twin)) {
-          setStatus('锚定高塔是影像，不能改变门');
-          return;
-        }
-        door = twin;
+        setStatus('锚定高塔是影像，不能改变门');
+        return;
       }
       if (door.isHatch) {
         toggleTowerRoofHatch(door);

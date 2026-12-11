@@ -614,7 +614,9 @@ function makeRingDoor({
   };
   let pick;
   if (withFeed) {
-    // Left / right full-height + panel above the 30 cm feed hole only.
+    // Left / right / top leave the feed hole visually open, but a thin full-chord
+    // catcher still owns clicks so rays cannot pass through to a door behind
+    // (prep-in pad align often parks an outer-door image just behind the inner leaf).
     const feedW = FEED_WIN;
     const sideW = Math.max(0.08, (chord - feedW) / 2);
     const pickGroup = new THREE.Group();
@@ -624,7 +626,12 @@ function makeRingDoor({
     right.position.addScaledVector(closedDir, feedW / 2 + sideW / 2);
     const topH = Math.max(0.1, DOOR_H - FEED_WIN);
     const top = mkPickBox(chord, topH, y0 + FEED_WIN + topH / 2);
-    pickGroup.add(left, right, top);
+    // Slightly toward the tower center so a player inside hits this before anything
+    // parked just outside the leaf (pad-aligned outer-door image).
+    const catcher = mkPickBox(chord, DOOR_H, y0 + DOOR_H / 2);
+    catcher.position.addScaledVector(inward, 0.05);
+    catcher.userData.feedClickCatcher = true;
+    pickGroup.add(left, right, top, catcher);
     pick = pickGroup;
     pivot.add(pickGroup);
   } else {
