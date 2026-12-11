@@ -4659,16 +4659,6 @@ function recordSeal(event) {
     list.push({ t: now - brandAt, ...event });
   };
   for (const lane of sealRecordLanes(seal)) {
-    // Pad-aligned prep-in: mirroring a fresh tower-door toggle into the live image
-    // makes the overlapping anchor outer leaf move — reads as “clicked the anchor”.
-    // Historical events already in live.events still replay; only skip new mirrors.
-    if (
-      lane === 'live'
-      && event?.type === 'tower-door'
-      && towerOverlapDepthBiasActive()
-    ) {
-      continue;
-    }
     if (lane === 'live') push(seal.live.events, seal.live.brandAt);
     else if (lane === 'next') push(seal.nextEvents, seal.nextBrandAt);
     else if (lane === 'events') push(seal.events, seal.brandAt);
