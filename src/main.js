@@ -10142,18 +10142,24 @@ function switchWalkerTowerWorld(kind) {
 }
 
 /**
- * prep-in / prep-out: both towers stay fully opaque after pad alignment.
- * Coplanar z-fighting causes mosaic flicker — bias the anchor tower's depth
- * with polygonOffset (no transparency) so overlapping faces stay sharp.
+ * prep-in / prep-out: both worlds stay fully opaque while overlapped.
+ * Coplanar z-fighting looks like a blurry mosaic — separate them with
+ * polygonOffset (no transparency). The world the doll stands in is pulled
+ * forward; the image world is pushed back.
  */
-function towerOverlapDepthBiasActive() {
-  if (!towerAnchorComplex?.root || !towerAnchorMount?.visible) return false;
-  if (!towerRealityMount?.visible) return false;
+function sealOverlapDepthBiasActive() {
   if (!showAnchor || !showReal) return false;
-  return seal.phase === 'prep-in' || seal.phase === 'prep-out';
+  if (!(seal.phase === 'prep-in' || seal.phase === 'prep-out')) return false;
+  const towerPair = !!(
+    towerAnchorComplex?.root
+    && towerAnchorMount?.visible
+    && towerRealityMount?.visible
+  );
+  const buildingPair = !!(reality?.root?.visible && anchor?.root?.visible);
+  return towerPair || buildingPair;
 }
 
-function applyTowerDepthBias(root, biasOn, { factor = 4, units = 4 } = {}) {
+function applySealDepthBias(root, biasOn, { factor = 4, units = 4 } = {}) {
   if (!root) return;
   root.traverse((obj) => {
     if (!obj.isMesh && !obj.isLine && !obj.isLine2 && !obj.isLineSegments2) return;
@@ -10184,12 +10190,21 @@ function applyTowerDepthBias(root, biasOn, { factor = 4, units = 4 } = {}) {
   });
 }
 
-function syncTowerOverlapDepthBias() {
-  const on = towerOverlapDepthBiasActive();
-  // Push anchor slightly farther in depth so equal faces resolve stably; both stay opaque.
-  applyTowerDepthBias(towerAnchorComplex?.root, on, { factor: 6, units: 6 });
-  // Reality keeps a mild opposite bias so the pair never share an identical depth.
-  applyTowerDepthBias(towerComplex?.root, on, { factor: -1, units: -1 });
+function syncSealOverlapDepthBias() {
+  const on = sealOverlapDepthBiasActive();
+  // prep-out: doll is in the anchor world — keep anchor sharp, push reality image back.
+  // prep-in: doll is in reality — keep reality sharp, push anchor image back.
+  const imageFar = { factor: 8, units: 8 };
+  const liveNear = { factor: -2, units: -2 };
+  const inAnchorImagePhase = seal.phase === 'prep-out';
+  const liveTower = inAnchorImagePhase ? towerAnchorComplex?.root : towerComplex?.root;
+  const imageTower = inAnchorImagePhase ? towerComplex?.root : towerAnchorComplex?.root;
+  const liveBuilding = inAnchorImagePhase ? anchor?.root : reality?.root;
+  const imageBuilding = inAnchorImagePhase ? reality?.root : anchor?.root;
+  applySealDepthBias(liveTower, on, liveNear);
+  applySealDepthBias(imageTower, on, imageFar);
+  applySealDepthBias(liveBuilding, on, liveNear);
+  applySealDepthBias(imageBuilding, on, imageFar);
 }
 
 function applyShownBuildings() {
@@ -10198,7 +10213,7 @@ function applyShownBuildings() {
   if (towerRealityMount) towerRealityMount.visible = showReal;
   if (towerAnchorMount) towerAnchorMount.visible = showAnchor;
   syncTowerSealPadVisibility();
-  syncTowerOverlapDepthBias();
+  syncSealOverlapDepthBias();
   const realBtn = document.getElementById('showReal');
   const hideAnchorBtn = document.getElementById('hideAnchor');
   if (realBtn) {
