@@ -9137,12 +9137,28 @@ function lookUpLocal(yaw, pitch) {
   return up.normalize();
 }
 
-function placeWalkerGroup() {
-  if (!walker?.building?.root) {
-    if (walker && reality) walker.building = reality;
-    if (!walker?.building?.root) return;
+/**
+ * Scene root for planting the doll / camera.
+ * Tower play-space lives under towerRealityMount / towerAnchorMount (pad align may
+ * move the image mount). Building play-space stays on building.root.
+ */
+function walkerPlayRoot() {
+  if (!walker) return null;
+  if (inTowerGameplay()) {
+    const mount = walker.building?.kind === 'anchor' ? towerAnchorMount : towerRealityMount;
+    if (mount) return mount;
   }
-  const root = walker.building.root;
+  return walker.building?.root || null;
+}
+
+function placeWalkerGroup() {
+  if (!walker) return;
+  if (!walker.building) {
+    if (reality) walker.building = reality;
+    if (!walker.building) return;
+  }
+  const root = walkerPlayRoot();
+  if (!root) return;
   root.updateWorldMatrix(true, false);
   const buildingQ = new THREE.Quaternion().setFromRotationMatrix(root.matrixWorld);
   const planted = walker.pos.clone();
@@ -9518,11 +9534,12 @@ function tryTowerOuterDoorPass() {
 
 function syncWalkerCamera() {
   if (nuke.cinematic || !walker) return;
-  if (!walker.building?.root) {
+  if (!walker.building) {
     walker.building = reality || walker.building;
-    if (!walker.building?.root) return;
+    if (!walker.building) return;
   }
-  const root = walker.building.root;
+  const root = walkerPlayRoot();
+  if (!root) return;
   root.updateWorldMatrix(true, false);
   const inPod = walker.pose === 'pod' && walker.podIndex >= 0;
   const towerCam = canUseTowerControls();
