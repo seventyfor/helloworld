@@ -9706,14 +9706,14 @@ function switchDoll(id) {
   if (walker.podIndex >= 0) exitSleepPod(null);
   if (chosen.cast === 'tower') {
     applyDefaultSpawn(towerDefaultSpawn());
-    setWalkerView('first');
+    setWalkerView('god');
     syncHealthBar();
     setStatus(`${chosen.name} 出现在高塔 1 层内圈（${chosen.bodyJin} 斤）`);
     return;
   }
   if (isOutdoorDoll(chosen.id)) {
     applyDefaultSpawn(hutDefaultSpawn());
-    setWalkerView('first');
+    setWalkerView('god');
     syncHealthBar();
     setStatus(`${chosen.name} 已站在小屋门外（${chosen.bodyJin} 斤）`);
     return;
@@ -9723,7 +9723,7 @@ function switchDoll(id) {
     applyDefaultSpawn(spawn);
     syncWalkPlaceToRoom('2-1');
     walker.wakeUntil = performance.now() + 1400;
-    setWalkerView('first');
+    setWalkerView('god');
     syncHealthBar();
     setStatus(`${chosen.name} 在 2-1 休眠仓醒来。二层探索模式：印章在 2-1`);
     return;
@@ -9732,7 +9732,7 @@ function switchDoll(id) {
   applyDefaultSpawn(spawn);
   syncWalkPlaceToRoom(chosen.room);
   walker.wakeUntil = performance.now() + 1400;
-  setWalkerView('first');
+  setWalkerView('god');
   syncHealthBar();
   setStatus(`${chosen.name} 在 ${chosen.room} 休眠仓旁醒来`);
 }
@@ -9792,7 +9792,7 @@ function enterWalker() {
       eye: EYE_HEIGHT,
       pose: 'stand',
       podIndex: -1,
-      view: 'first',
+      view: 'god',
       building,
     };
     scene.add(walker.group);
@@ -9806,7 +9806,7 @@ function enterWalker() {
     walker.group.userData.rad = rad;
   }
   walker.building = building;
-  walker.view = 'first';
+  walker.view = 'god';
   walker.yaw = spawn ? spawn.yaw : spot.yaw;
   walker.orbitYaw = walker.yaw;
   walker.orbitPitch = -0.28;
@@ -9837,8 +9837,8 @@ function enterWalker() {
   document.getElementById('observerMode').classList.add('active');
   setPose('stand');
   applyWalkerOutfit();
-  // Always land in first person when entering flat-view (ignore prior god toggle).
-  setWalkerView('first');
+  // Flat-view entry defaults to god view (can toggle to first person).
+  setWalkerView('god');
   syncAnchorHudTools();
   refreshStateButtons();
   updateSealHud();
@@ -10246,10 +10246,11 @@ function setWalkerView(view) {
 }
 
 function resetWalkerViewToggleUi() {
+  // Match the default flat-view entry: god view.
   const toggle = document.getElementById('viewToggle');
   const label = document.getElementById('viewToggleLabel');
-  if (toggle) toggle.classList.remove('is-god');
-  if (label) label.textContent = '第一人称';
+  if (toggle) toggle.classList.add('is-god');
+  if (label) label.textContent = '上帝视角';
 }
 
 function closeFlashMap() {
